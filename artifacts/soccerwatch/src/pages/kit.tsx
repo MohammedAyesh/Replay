@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { AlertTriangle, ArrowLeft, Battery, Check, Copy, Loader2, MapPin, Minus, Plus, QrCode, RefreshCw, Ruler, Trophy, Video, Wifi, WifiOff, Cloud } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { Button } from "@/components/ui/button";
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { KitLivePreview } from "@/components/KitLivePreview";
 import { useKitCopy } from "@/i18n/kit-strings";
@@ -20,6 +24,7 @@ import {
   usePatchSetup,
   useStartSetup,
   useStopSetup,
+  useConnectKit,
   type Kit,
   type KitPlace,
   type KitSetup,
@@ -110,6 +115,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 type Draft = { kit: Kit | null; pitchId: number | null; elsewhere: boolean; placeName: string; placeSize: string; length: string; width: string; height: string };
 type FlowStep = "pick" | "place" | "connect" | "mast";
+type ConnectCameraValues = { name: string; uid: string; password: string; user: string };
 
 export function KitSetupStart() {
   const c = useKitCopy();
@@ -124,6 +130,44 @@ export function KitSetupStart() {
   const [draft, setDraft] = useState<Draft>({ kit: null, pitchId: null, elsewhere: false, placeName: "", placeSize: "5", length: "", width: "", height: "" });
   const places = useKitPlaces(draft.kit?.id ?? null);
   const create = useCreateSetup(draft.kit?.id ?? null);
+  const connectCamera = useConnectKit();
+  const connectForm = useForm<ConnectCameraValues>({ defaultValues: { name: "", uid: "", password: "", user: "admin" } });
+  const [showConnectForm, setShowConnectForm] = useState(false);
+  const [academyId, setAcademyId] = useState("");
+  const manageableAcademies = access.data?.manageableAcademies ?? [];
+
+  useEffect(() => {
+    if (manageableAcademies.some((academy) => String(academy.id) === academyId)) return;
+    setAcademyId(manageableAcademies[0] ? String(manageableAcademies[0].id) : "");
+  }, [academyId, manageableAcademies]);
+
+  const submitConnectCamera = connectForm.handleSubmit((values) => {
+    if (!academyId) return;
+    connectCamera.mutate({
+      academyId: Number(academyId),
+      name: values.name.trim(),
+      uid: values.uid.trim(),
+      password: values.password,
+      user: values.user.trim() || "admin",
+    }, {
+      onSuccess: ({ kit: newKit }) => {
+        connectForm.reset();
+        setShowConnectForm(false);
+        setDraft((current) => ({
+          ...current,
+          kit: newKit,
+          pitchId: null,
+          elsewhere: false,
+          placeName: "",
+          placeSize: "5",
+          length: "",
+          width: "",
+          height: "",
+        }));
+        setStep("place");
+      },
+    });
+  });
 
   // A scanned sticker skips straight to the pitch.
   useEffect(() => {
@@ -175,6 +219,134 @@ export function KitSetupStart() {
             </div>
           )}
         </Step>
+        {manageableAcademies.length > 0 && (
+          <section className="mt-4 overflow-hidden rounded-2xl border border-line bg-surface">
+            <button
+              type="button"
+              onClick={() => {
+                if (showConnectForm) {
+                  connectForm.reset();
+                  connectCamera.reset();
+                }
+                setShowConnectForm((open) => !open);
+              }}
+              className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-start"
+              aria-expanded={showConnectForm}
+              data-testid="button-toggle-connect-camera"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-raised text-turf"><Plus className="h-5 w-5" /></span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">{c.main.connectNew}</span>
+                <span className="mt-0.5 block text-xs leading-5 text-muted-text">{c.main.connectNewHint}</span>
+              </span>
+            </button>
+            {showConnectForm && (
+              <Form {...connectForm}>
+                <form onSubmit={submitConnectCamera} className="space-y-3 border-t border-line p-4">
+                  {manageableAcademies.length > 1 && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="connect-camera-academy" className="text-sm font-medium">{c.main.academy}</label>
+                      <select
+                        id="connect-camera-academy"
+                        value={academyId}
+                        onChange={(event) => setAcademyId(event.target.value)}
+                        className="min-h-11 w-full rounded-xl border border-line bg-void px-3 text-sm text-text outline-none focus:border-turf"
+                        data-testid="select-connect-camera-academy"
+                      >
+                        {manageableAcademies.map((academy) => <option key={academy.id} value={academy.id}>{academy.name}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  <FormField
+                    control={connectForm.control}
+                    name="name"
+                    rules={{ required: c.main.required }}
+                    render={({ field }) => (
+                      <FormItem className="space-y-1.5">
+                        <FormLabel>{c.console.connectForm.name}</FormLabel>
+                        <FormControl>
+                          <Input {...field} data-testid="input-connect-camera-name" maxLength={40} placeholder={c.console.connectForm.namePlaceholder} />
+                        </FormControl>
+                        <FormMessage data-testid="status-connect-camera-name-error" />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={connectForm.control}
+                    name="uid"
+                    rules={{
+                      required: c.main.required,
+                      validate: (value) => /^[A-Z0-9]{12,24}$/.test(value.replace(/[\s-]/g, "").toUpperCase()) || c.console.connectForm.uidHint,
+                    }}
+                    render={({ field }) => (
+                      <FormItem className="space-y-1.5">
+                        <FormLabel>{c.console.connectForm.uid}</FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            data-testid="input-connect-camera-uid"
+                            maxLength={30}
+                            dir="ltr"
+                            autoCapitalize="characters"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            className="font-mono tracking-wider"
+                            placeholder="9527000XXXXXXXXX"
+                            onChange={(event) => field.onChange(event.target.value.toUpperCase())}
+                          />
+                        </FormControl>
+                        <FormDescription className="text-xs leading-5 text-muted-text">{c.console.connectForm.uidHint}</FormDescription>
+                        <FormMessage data-testid="status-connect-camera-uid-error" />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={connectForm.control}
+                    name="password"
+                    rules={{ required: c.main.required }}
+                    render={({ field }) => (
+                      <FormItem className="space-y-1.5">
+                        <FormLabel>{c.console.connectForm.password}</FormLabel>
+                        <FormControl>
+                          <Input {...field} data-testid="input-connect-camera-password" type="password" autoComplete="new-password" maxLength={64} />
+                        </FormControl>
+                        <FormDescription className="text-xs leading-5 text-muted-text">{c.console.connectForm.passwordHint}</FormDescription>
+                        <FormMessage data-testid="status-connect-camera-password-error" />
+                      </FormItem>
+                    )}
+                  />
+                  <details className="text-xs text-muted-text">
+                    <summary className="cursor-pointer select-none" data-testid="summary-connect-camera-options">{c.console.connectForm.more}</summary>
+                    <FormField
+                      control={connectForm.control}
+                      name="user"
+                      rules={{ maxLength: { value: 32, message: c.console.connectForm.more } }}
+                      render={({ field }) => (
+                        <FormItem className="mt-2 space-y-1.5">
+                          <FormLabel>{c.console.connectForm.user}</FormLabel>
+                          <FormControl>
+                            <Input {...field} data-testid="input-connect-camera-user" maxLength={32} dir="ltr" />
+                          </FormControl>
+                          <FormMessage data-testid="status-connect-camera-user-error" />
+                        </FormItem>
+                      )}
+                    />
+                  </details>
+                  <ErrorLine error={connectCamera.error} />
+                  <Button
+                    type="submit"
+                    disabled={!academyId || connectCamera.isPending || connectForm.formState.isSubmitting}
+                    className="min-h-11 w-full rounded-full bg-floodlight font-bold text-void hover:bg-floodlight/90"
+                    data-testid="button-connect-camera"
+                  >
+                    {connectCamera.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+                    {c.console.connectForm.connect}
+                  </Button>
+                </form>
+              </Form>
+            )}
+          </section>
+        )}
       </Page>
     );
   }

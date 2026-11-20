@@ -157,6 +157,12 @@ describe("portable cameras", () => {
     // Switched on for the academy: its owner and coach see it, a stranger still doesn't.
     await db.insert(settingsRulesTable).values({ key: "labs.portableCameras", scopeType: "academy", scopeId: academyId, value: true, priority: 0 });
     invalidateSettingsCache();
+    await request(app).get("/api/kits/access").set(auth(ownerId)).expect(200).expect((r) => {
+      expect(r.body.manageableAcademies).toEqual([{ id: academyId, name: `Kit Academy ${tag}` }]);
+    });
+    await request(app).get("/api/kits/access").set(auth(coachId)).expect(200).expect((r) => {
+      expect(r.body.manageableAcademies).toEqual([]);
+    });
     await request(app).get("/api/kits").set(auth(coachId)).expect(200).expect((r) => {
       expect(r.body.kits.map((k: { id: number }) => k.id)).toEqual([kitId]);
       expect(r.body.kits[0].token).toBeUndefined();

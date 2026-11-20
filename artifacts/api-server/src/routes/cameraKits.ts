@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import {
@@ -97,8 +97,26 @@ async function loadSetup(req: Request, res: Response, user: AcademyConsoleUser, 
 router.get("/kits/access", async (req, res): Promise<void> => {
   const user = await requireAcademyConsoleUser(req, res);
   if (!user) return;
+  const academyIds = await myAcademyIds(user.id);
+  const enabled = await portableEnabled(user, academyIds);
+  let manageableAcademies: { id: number; name: string }[] = [];
+  if (enabled && user.isAdmin) {
+    manageableAcademies = await db.select({ id: academiesTable.id, name: academiesTable.name })
+      .from(academiesTable)
+      .orderBy(asc(academiesTable.name), asc(academiesTable.id));
+  } else if (enabled && academyIds.length) {
+    const manageableIds = (await Promise.all(academyIds.map(async (academyId) =>
+      (await kitRole(user, { academyId })) === "manage" ? academyId : null
+    ))).filter((academyId): academyId is number => academyId != null);
+    if (manageableIds.length) {
+      manageableAcademies = await db.select({ id: academiesTable.id, name: academiesTable.name })
+        .from(academiesTable)
+        .where(inArray(academiesTable.id, manageableIds))
+        .orderBy(asc(academiesTable.name), asc(academiesTable.id));
+    }
+  }
   res.setHeader("Cache-Control", "no-store");
-  res.json({ enabled: await portableEnabled(user, await myAcademyIds(user.id)), isAdmin: user.isAdmin });
+  res.json({ enabled, isAdmin: user.isAdmin, manageableAcademies });
 });
 
 router.get("/kits", async (req, res): Promise<void> => {

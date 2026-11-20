@@ -83,7 +83,11 @@ export function kitSnapshotUrl(setupId: number, bust: number): string {
 export function useKitAccess(enabled = true) {
   return useQuery({
     queryKey: ["kits", "access"],
-    queryFn: () => venueCall<{ enabled: boolean; isAdmin: boolean }>("/kits/access"),
+    queryFn: () => venueCall<{
+      enabled: boolean;
+      isAdmin: boolean;
+      manageableAcademies: Array<{ id: number; name: string }>;
+    }>("/kits/access"),
     enabled,
     retry: false,
     staleTime: 5 * 60_000,
