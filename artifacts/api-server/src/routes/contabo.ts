@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import { getLocalUserId } from "../lib/clerkUserBridge";
 import { gapPullPath, remoteJobPath } from "../lib/gapStore";
 import { logger } from "../lib/logger";
-import { parseLiveCamera } from "../lib/liveCameras";
+import { liveCameraAlias, parseLiveCamera } from "../lib/liveCameras";
+import { registerCompletedAdminCameraJob } from "../lib/adminCameraRecording";
 
 const router: IRouter = Router();
 
@@ -655,8 +656,8 @@ router.post("/admin/contabo/hq/:cam", requireContaboAuth as import("express").Re
   const missing = missingSecrets();
   if (missing.length > 0) { res.status(503).json({ error: "Control server not configured", missing }); return; }
 
-  const cam = req.params.cam as string;
-  if (!["camera1", "camera2"].includes(cam)) { res.status(400).json({ error: "Invalid camera" }); return; }
+  const cam = liveCameraAlias(req.params.cam);
+  if (!cam || !["camera1", "camera2"].includes(cam)) { res.status(400).json({ error: "Invalid camera" }); return; }
 
   const source = (req.query.source as string | undefined) ?? "playback";
   if (!["sd", "playback", "ftp"].includes(source)) {
@@ -698,15 +699,32 @@ router.get("/admin/contabo/hq/:cam/:jobId", requireContaboAuth as import("expres
   const missing = missingSecrets();
   if (missing.length > 0) { res.status(503).json({ error: "Control server not configured", missing }); return; }
 
-  const cam   = req.params.cam   as string;
+  const cam   = liveCameraAlias(req.params.cam);
   const jobId = req.params.jobId as string;
 
-  if (!["camera1", "camera2"].includes(cam)) { res.status(400).json({ error: "Invalid camera" }); return; }
+  if (!cam || !["camera1", "camera2"].includes(cam)) { res.status(400).json({ error: "Invalid camera" }); return; }
 
   try {
     // 30 s — assembling/uploading stages can take a moment to respond.
     const result = await controlFetch(remoteJobPath(cam, jobId), {}, 30_000);
-    res.status(result.ok ? 200 : result.status).json(result.body);
+    let body = result.body;
+    if (result.ok && body && typeof body === "object" && !Array.isArray(body)) {
+      const remoteBody = body as Record<string, unknown>;
+      const status = typeof remoteBody.status === "string" ? remoteBody.status.toLowerCase() : "";
+      if (status === "done" || status === "completed") {
+        try {
+          const recordingImport = await registerCompletedAdminCameraJob(cam, remoteBody);
+          if (recordingImport) body = { ...remoteBody, recordingImport };
+        } catch (error) {
+          logger.warn({ cam, jobId, videoId: remoteBody.videoId, err: error }, "Completed Admin footage could not be added to recordings");
+          body = {
+            ...remoteBody,
+            recordingImport: { error: "The video is ready, but could not be added to recordings." },
+          };
+        }
+      }
+    }
+    res.status(result.ok ? 200 : result.status).json(body);
   } catch (err) {
     logger.error({ err, cam, jobId }, "Failed to reach control server (hq status)");
     res.status(502).json({ error: "Control server unreachable" });

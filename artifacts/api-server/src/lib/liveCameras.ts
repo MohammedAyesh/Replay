@@ -25,7 +25,7 @@ export function parseVarControlCamera(value: string | string[] | undefined): "ca
  * booking may store: "camera1" (owner pitches) or "cam1" (some academy pitches).
  * Null when the camera is not configured for live.
  */
-export function liveCameraAlias(value: string | null | undefined): string | null {
+export function liveCameraAlias(value: string | string[] | null | undefined): string | null {
   const direct = parseLiveCamera(value ?? undefined);
   if (direct) return direct;
   const control = parseVarControlCamera(value ?? undefined);

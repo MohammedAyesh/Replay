@@ -597,6 +597,7 @@ interface PlaybackJob {
   videoId?: string | null;
   playbackUrl?: string | null; // new field name
   playback?: string | null;    // old field name
+  recordingImport?: { recordingId: number; created: boolean } | { error: string };
   error?: string | null;
   note?: string; // old downloading note
   engine?: string; // which pull method actually ran: "playback" | "download"
@@ -5085,6 +5086,15 @@ function LiveJobCard({
       {isDone && (
         <div className="space-y-2">
           <p className="text-green-400 text-xs font-semibold">✓ Footage ready</p>
+          {job.recordingImport && "recordingId" in job.recordingImport && (
+            <p className="text-turf text-[10px]">
+              {job.recordingImport.created ? "Added to recordings" : "Already in recordings"}
+              {" · "}#{job.recordingImport.recordingId}
+            </p>
+          )}
+          {job.recordingImport && "error" in job.recordingImport && (
+            <p className="text-amber-300 text-[10px]">{job.recordingImport.error}</p>
+          )}
           {job.message && <p className="text-zinc-400 text-[10px]">{job.message}</p>}
           {playbackUrl && (
             <div className="space-y-1.5">
@@ -6931,16 +6941,17 @@ function RecordingsTab() {
     try {
       const data = await apiFetch("/admin/recordings/import", { method: "POST" }) as {
         imported: number;
-        updated: number;
-        deleted: number;
         ownerBackfilled?: number;
+        storageImported?: number;
+        storageSkipped?: number;
         warnings?: string[];
       };
       const summary = [
-        `Imported ${data.imported} new`,
-        `refreshed ${data.updated}`,
-        `removed ${data.deleted} deleted from Bunny`,
+        `Imported ${data.imported} Bunny Stream`,
+        `${data.storageImported ?? 0} Storage-only`,
         `backfilled ${data.ownerBackfilled ?? 0} owner recordings`,
+        `skipped ${data.storageSkipped ?? 0} existing Storage videos`,
+        "existing rows were not changed",
       ].join(" · ");
       setImportResult(data.warnings?.length ? `${summary} · Warnings: ${data.warnings.join(" ")}` : summary);
       await load();

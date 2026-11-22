@@ -1,10 +1,10 @@
-import { and, desc, eq, like, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, like, notInArray, or, sql } from "drizzle-orm";
 import { academySessionsTable, analysisJobsTable, db, recordingsTable, type FootageRequest } from "@workspace/db";
 import { BUNNY_CDN_HOSTNAME } from "./bunny";
 import { logger } from "./logger";
 import { getSettingValue } from "./settings";
 import { isKitField } from "./cameraKitModels";
-import { storageRenditionPlaylistUrl } from "./uhdPlayback";
+import { normalizeUhdVideoGuid, storageRenditionPlaylistUrl } from "./uhdPlayback";
 
 /**
  * Bookings analysed while they are played.
@@ -22,6 +22,45 @@ import { storageRenditionPlaylistUrl } from "./uhdPlayback";
  */
 export const LIVE_ANALYSIS_SETTING = "stats.liveAnalysis";
 
+export type RecordingVideoRowInput = {
+  fieldId: number;
+  court: string;
+  date: string;
+  timeSlot: string;
+  duration: string;
+  videoUrl: string;
+  isVisible?: boolean;
+};
+
+/**
+ * A video ID is the durable identity shared by Bunny Stream and Storage URLs.
+ * Serialize concurrent completion polls and imports so the same media cannot
+ * create two rows before either request sees the other's insert.
+ */
+export async function ensureRecordingRowForVideo(
+  rawVideoId: string,
+  values: RecordingVideoRowInput,
+): Promise<{ id: number; created: boolean }> {
+  const videoId = normalizeUhdVideoGuid(rawVideoId);
+  if (!videoId) throw new Error("Invalid recording video ID");
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${videoId}))`);
+    const [existing] = await tx
+      .select({ id: recordingsTable.id })
+      .from(recordingsTable)
+      .where(ilike(recordingsTable.videoUrl, `%/${videoId}/%`))
+      .limit(1);
+    if (existing) return { id: existing.id, created: false };
+
+    const [inserted] = await tx
+      .insert(recordingsTable)
+      .values(values)
+      .returning({ id: recordingsTable.id });
+    return { id: inserted.id, created: true };
+  });
+}
+
 export type LiveAnalysisOutcome =
   | { queued: true; jobId: number; recordingId: number }
   | { queued: false; reason: string; recordingId?: number };
@@ -38,36 +77,36 @@ function durationLabel(seconds: number): string {
 }
 
 /** Ensures a completed booking has a recordings row for its video. */
+export async function ensureRecordingForVideoWithStatus(
+  row: FootageRequest,
+  videoId: string,
+  seconds: number,
+  streamlessStorage = false,
+): Promise<{ id: number; created: boolean }> {
+  const [date, time = ""] = row.startLocal.trim().split(/\s+/);
+  return ensureRecordingRowForVideo(videoId, {
+    fieldId: row.fieldId,
+    court: courtFromCamera(row.cameraId),
+    date,
+    timeSlot: time.slice(0, 5),
+    duration: durationLabel(seconds),
+    videoUrl: streamlessStorage
+      ? storageRenditionPlaylistUrl(videoId, "8k")
+      : `https://${BUNNY_CDN_HOSTNAME}/${videoId}/playlist.m3u8`,
+    isVisible: row.academyId === null,
+  });
+}
+
 export async function ensureRecordingForVideo(
   row: FootageRequest,
   videoId: string,
   seconds: number,
   streamlessStorage = false,
 ): Promise<number> {
-  const [existing] = await db
-    .select({ id: recordingsTable.id })
-    .from(recordingsTable)
-    .where(like(recordingsTable.videoUrl, `%/${videoId}/%`))
-    .limit(1);
-  // Keep an existing visibility choice intact. Owner-requested recordings are
-  // visible on creation; admins can hide them explicitly afterwards.
-  if (existing) return existing.id;
-  const [date, time = ""] = row.startLocal.trim().split(/\s+/);
-  const [inserted] = await db
-    .insert(recordingsTable)
-    .values({
-      fieldId: row.fieldId,
-      court: courtFromCamera(row.cameraId),
-      date,
-      timeSlot: time.slice(0, 5),
-      duration: durationLabel(seconds),
-      videoUrl: streamlessStorage
-        ? storageRenditionPlaylistUrl(videoId, "8k")
-        : `https://${BUNNY_CDN_HOSTNAME}/${videoId}/playlist.m3u8`,
-      isVisible: row.academyId === null,
-    })
-    .returning({ id: recordingsTable.id });
-  return inserted.id;
+  const result = await ensureRecordingForVideoWithStatus(row, videoId, seconds, streamlessStorage);
+  // Existing visibility choices remain authoritative; the caller's default
+  // applies only when the media has not been added to the library yet.
+  return result.id;
 }
 
 /** Is "Analyse bookings during the match" on for this field? Never throws: off on error. */

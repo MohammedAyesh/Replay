@@ -278,6 +278,29 @@ function queueJob(body: Record<string, unknown> = {}) {
 }
 
 describe("renaming analysis recordings", () => {
+  it("includes hidden Storage-only recordings in the Analysis picker", async () => {
+    const storageGuid = guid(8);
+    const [storageRecording] = await db.insert(recordingsTable).values({
+      fieldId,
+      court: "cam1",
+      date: "2026-09-02",
+      timeSlot: "20:00",
+      duration: "60:00",
+      videoUrl: `https://replayjo.b-cdn.net/vod/${storageGuid}/8k.m3u8`,
+      isVisible: false,
+    }).returning({ id: recordingsTable.id });
+
+    try {
+      const listed = await request(app).get("/api/admin/analysis-jobs/recordings").expect(200);
+      expect(listed.body).toContainEqual(expect.objectContaining({
+        id: storageRecording.id,
+        videoUrl: `https://replayjo.b-cdn.net/vod/${storageGuid}/8k.m3u8`,
+      }));
+    } finally {
+      await db.delete(recordingsTable).where(eq(recordingsTable.id, storageRecording.id));
+    }
+  });
+
   it("renames the Bunny video without requiring a recording schema change", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

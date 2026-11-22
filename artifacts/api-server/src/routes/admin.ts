@@ -17,7 +17,7 @@ import {
 } from "drizzle-orm";
 import { durationToSeconds } from "../lib/analysisJobs";
 import { z } from "zod/v4";
-import { db, adsTable, adImpressionsTable, adClicksTable, usersTable, userClipsTable, userClipAuditEventsTable, fieldsTable, recordingsTable, savedClipsTable, likesTable, followsTable, clipSettingsTable, recordingSchedulesTable, recordingTrackingBundlesTable, academiesTable, academyRecordingsTable, clipsTable, fieldOwnersTable, footageRequestsTable } from "@workspace/db";
+import { db, adsTable, adImpressionsTable, adClicksTable, usersTable, userClipsTable, userClipAuditEventsTable, fieldsTable, recordingsTable, followsTable, clipSettingsTable, recordingSchedulesTable, recordingTrackingBundlesTable, academiesTable, academyRecordingsTable, clipsTable, fieldOwnersTable, footageRequestsTable } from "@workspace/db";
 import {
   CheckAdminClipSourceParams,
   CheckAdminClipSourceResponse,
@@ -49,7 +49,6 @@ import {
   BUNNY_API_KEY,
   BUNNY_LIBRARY_ID,
   BUNNY_CDN_HOSTNAME,
-  BUNNY_STORAGE_API_KEY,
   isBunnyStorageConfigured,
   isExcludedBunnyVideoTitle,
   uploadClipIntroToBunnyStorage,
@@ -60,7 +59,7 @@ import {
   getClipExportCdnUrl,
 } from "../lib/bunny";
 import { extractBunnyVideoId } from "../lib/publicFootage";
-import { ensureRecordingForVideo } from "../lib/liveAnalysis";
+import { courtFromCamera, ensureRecordingForVideo, ensureRecordingRowForVideo } from "../lib/liveAnalysis";
 import { isOwnerRequestedRecordingTitle } from "../lib/recordingVisibility";
 import { probeExportObject } from "../lib/backupExport";
 import { getStorageConfig as getBannerStorageConfig, isValidBannerId, type BannerJson } from "./banners";
@@ -77,8 +76,11 @@ import {
   hasUhdPlaylist,
   isStreamlessStorageVideoUrl,
   streamlessStoragePlaylistUrl,
+  storageRenditionPlaylistUrl,
   storageThumbnailProxyUrl,
 } from "../lib/uhdPlayback";
+import { fieldIdForCamera } from "../lib/adminCameraRecording";
+import { listStreamlessRecordingMetadata, parseAmmanLocalDateTime } from "../lib/streamlessRecordingMetadata";
 import multer from "multer";
 import { accountDeletionHttpResponse, deleteUserAccount, DELETED_PLAYER_EMAIL } from "../lib/accountDeletion";
 import {
@@ -1830,7 +1832,9 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
   const adminId = await requireAdmin(req);
   if (!adminId) { res.status(403).json({ error: "Forbidden" }); return; }
 
-  if (!BUNNY_API_KEY || !BUNNY_LIBRARY_ID || !BUNNY_CDN_HOSTNAME) {
+  const bunnyStreamConfigured = !!BUNNY_API_KEY && !!BUNNY_LIBRARY_ID && !!BUNNY_CDN_HOSTNAME;
+  const bunnyStorageConfigured = isBunnyStorageConfigured();
+  if (!bunnyStreamConfigured && !bunnyStorageConfigured) {
     res.status(503).json({ error: "Bunny not configured" }); return;
   }
 
@@ -1839,6 +1843,7 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
   type BunnyPage<T> = { items?: T[]; totalItems?: number; hasMoreItems?: boolean };
 
   const bunnyHeaders = { AccessKey: BUNNY_API_KEY, accept: "application/json" };
+  const warnings: string[] = [];
   const fetchAllBunnyItems = async <T,>(path: string): Promise<T[] | null> => {
     const items: T[] = [];
     for (let page = 1; page <= 1000; page += 1) {
@@ -1864,10 +1869,16 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
     return items;
   };
 
-  // Fetch the complete remote snapshot before touching the database. A failed
-  // collections request must never turn into a mass local deletion.
-  const collections = await fetchAllBunnyItems<BunnyCollection>("collections");
-  if (!collections) { res.status(502).json({ error: "Bunny collections API error" }); return; }
+  // The importer is additive. A Bunny Stream outage must not prevent scanning
+  // Storage, and a Storage listing failure must not remove or rewrite records.
+  let collections: BunnyCollection[] = [];
+  if (bunnyStreamConfigured) {
+    const fetchedCollections = await fetchAllBunnyItems<BunnyCollection>("collections");
+    if (fetchedCollections) collections = fetchedCollections;
+    else warnings.push("Could not read Bunny Stream collections; those videos were not scanned.");
+  } else {
+    warnings.push("Bunny Stream is not configured; Stream videos were not scanned.");
+  }
 
   const dbFields = await db.select().from(fieldsTable);
   const fieldByGuid = new Map(dbFields.filter((f) => f.bunnyGuid).map((f) => [f.bunnyGuid!, f]));
@@ -1921,8 +1932,6 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
       court,
       date,
       timeSlot,
-      hasFilenameMetadata: !!camMatch
-        && /(\d{4}-\d{2}-\d{2})_(\d{1,2}:\d{2})|(\d{8})(\d{6})/.test(title),
       duration: `${mins}:${String(secs).padStart(2, "0")}`,
       videoUrl: `https://${BUNNY_CDN_HOSTNAME}/${guid}/playlist.m3u8`,
       isVisibleByDefault: isOwnerRequestedRecordingTitle(title),
@@ -1931,9 +1940,6 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
 
   type RemoteRecording = ReturnType<typeof recordingFromBunny>;
   const remoteByGuid = new Map<string, RemoteRecording>();
-  const knownRemoteGuids = new Set<string>();
-  const successfullyReadFieldIds = new Set<number>();
-  const warnings: string[] = [];
 
   for (const collectionGuid of collectionGuids) {
     const field = fieldByGuid.get(collectionGuid);
@@ -1947,25 +1953,14 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
       continue;
     }
 
-    successfullyReadFieldIds.add(field.id);
     for (const video of videos) {
       if (typeof video.guid !== "string") continue;
       if (isExcludedBunnyVideoTitle(video.title)) continue;
-      knownRemoteGuids.add(video.guid);
       if (video.status === undefined || video.status === 4) {
-        remoteByGuid.set(video.guid, recordingFromBunny(video, field.id));
+        remoteByGuid.set(video.guid.toLowerCase(), recordingFromBunny(video, field.id));
       }
     }
   }
-
-  // A field whose Bunny collection disappeared is a confirmed empty source,
-  // unlike a field whose video request failed. It is safe to reconcile its
-  // Bunny-backed recordings as deleted, while preserving non-Bunny/manual rows.
-  const missingCollectionFieldIds = new Set(
-    dbFields
-      .filter((field) => field.bunnyGuid && !collectionGuids.has(field.bunnyGuid))
-      .map((field) => field.id),
-  );
 
   const existingRecordings = await db
     .select()
@@ -1974,9 +1969,10 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
   for (const recording of existingRecordings) {
     const guid = bunnyGuidFromUrl(recording.videoUrl);
     if (!guid) continue;
-    const rows = existingByGuid.get(guid) ?? [];
+    const normalizedGuid = guid.toLowerCase();
+    const rows = existingByGuid.get(normalizedGuid) ?? [];
     rows.push(recording);
-    existingByGuid.set(guid, rows);
+    existingByGuid.set(normalizedGuid, rows);
   }
 
   // Academy recordings are an explicit join, so importing a recording row
@@ -1996,93 +1992,36 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
   }
 
   let imported = 0;
-  let updated = 0;
-  let deleted = 0;
-
-  await db.transaction(async (tx) => {
-    for (const remote of remoteByGuid.values()) {
-      const matches = existingByGuid.get(remote.guid) ?? [];
-      const recordingIds: number[] = [];
-      if (matches.length === 0) {
-        const [inserted] = await tx.insert(recordingsTable).values({
-            fieldId: remote.fieldId,
-            court: remote.court,
-            date: remote.date,
-            timeSlot: remote.timeSlot,
-            duration: remote.duration,
-            videoUrl: remote.videoUrl,
-            // Owner-requested games were explicitly ordered by the field
-            // owner, so make new imports visible without a second admin step.
-            // Existing rows retain their explicit visibility choice below.
-            isVisible: remote.isVisibleByDefault,
-          })
-          .returning({ id: recordingsTable.id });
-        if (inserted) recordingIds.push(inserted.id);
+  for (const remote of remoteByGuid.values()) {
+    const guid = remote.guid.toLowerCase();
+    const matches = existingByGuid.get(guid) ?? [];
+    const recordingIds = matches.map((recording) => recording.id);
+    if (recordingIds.length === 0) {
+      const result = await ensureRecordingRowForVideo(guid, {
+        fieldId: remote.fieldId,
+        court: remote.court,
+        date: remote.date,
+        timeSlot: remote.timeSlot,
+        duration: remote.duration,
+        videoUrl: remote.videoUrl,
+        isVisible: remote.isVisibleByDefault,
+      });
+      if (result.created) {
         imported++;
-      } else {
-        for (const existing of matches) {
-          recordingIds.push(existing.id);
-          // A custom Bunny title no longer carries the machine-readable camera,
-          // date, and time fields. Keep those imported values stable on future
-          // syncs while still refreshing the field, duration, and playback URL.
-          const nextCourt = remote.hasFilenameMetadata ? remote.court : existing.court;
-          const nextDate = remote.hasFilenameMetadata ? remote.date : existing.date;
-          const nextTimeSlot = remote.hasFilenameMetadata ? remote.timeSlot : existing.timeSlot;
-          const changed = existing.fieldId !== remote.fieldId
-            || existing.court !== nextCourt
-            || existing.date !== nextDate
-            || existing.timeSlot !== nextTimeSlot
-            || existing.duration !== remote.duration
-            || existing.videoUrl !== remote.videoUrl;
-          if (!changed) continue;
-
-          await tx.update(recordingsTable)
-            .set({
-              fieldId: remote.fieldId,
-              court: nextCourt,
-              date: nextDate,
-              timeSlot: nextTimeSlot,
-              duration: remote.duration,
-              videoUrl: remote.videoUrl,
-            })
-            .where(eq(recordingsTable.id, existing.id));
-          updated++;
-        }
       }
-
-      const academyIds = academyIdsByField.get(remote.fieldId) ?? [];
-      for (const recordingId of recordingIds) {
-        for (const academyId of academyIds) {
-          await tx
-            .insert(academyRecordingsTable)
-            .values({ academyId, recordingId })
-            .onConflictDoNothing();
-        }
-      }
+      recordingIds.push(result.id);
     }
 
-    for (const existing of existingRecordings) {
-      const guid = bunnyGuidFromUrl(existing.videoUrl);
-      if (!guid || knownRemoteGuids.has(guid)) continue;
-      if (!successfullyReadFieldIds.has(existing.fieldId) && !missingCollectionFieldIds.has(existing.fieldId)) continue;
-
-      // clips.recording_id predates cascade deletion. Remove only those
-      // derived clip rows and their join rows before removing the source
-      // recording, so stale Bunny recordings cannot leave broken references.
-      const clipRows = await tx
-        .select({ id: clipsTable.id })
-        .from(clipsTable)
-        .where(eq(clipsTable.recordingId, existing.id));
-      const clipIds = clipRows.map((clip) => clip.id);
-      if (clipIds.length > 0) {
-        await tx.delete(savedClipsTable).where(inArray(savedClipsTable.clipId, clipIds));
-        await tx.delete(likesTable).where(inArray(likesTable.clipId, clipIds));
-        await tx.delete(clipsTable).where(eq(clipsTable.recordingId, existing.id));
+    const academyIds = academyIdsByField.get(remote.fieldId) ?? [];
+    for (const recordingId of recordingIds) {
+      for (const academyId of academyIds) {
+        await db
+          .insert(academyRecordingsTable)
+          .values({ academyId, recordingId })
+          .onConflictDoNothing();
       }
-      await tx.delete(recordingsTable).where(eq(recordingsTable.id, existing.id));
-      deleted++;
     }
-  });
+  }
 
   let ownerBackfilled = 0;
   const completedOwnerRequests = await db.select().from(footageRequestsTable)
@@ -2095,7 +2034,7 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
     const videoId = ownerRequest.videoId?.trim().toLowerCase();
     if (!videoId) continue;
     const existing = await db.select({ id: recordingsTable.id }).from(recordingsTable)
-      .where(like(recordingsTable.videoUrl, `%/${videoId}/%`))
+      .where(ilike(recordingsTable.videoUrl, `%/${videoId}/%`))
       .limit(1);
 
     try {
@@ -2112,11 +2051,57 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
     }
   }
 
+  let storageImported = 0;
+  let storageSkipped = 0;
+  if (bunnyStorageConfigured) {
+    try {
+      const storageScan = await listStreamlessRecordingMetadata();
+      warnings.push(...storageScan.warnings);
+      for (const metadata of storageScan.recordings) {
+        const start = parseAmmanLocalDateTime(metadata.startAmman);
+        const end = parseAmmanLocalDateTime(metadata.endAmman);
+        if (!start || !end || end.wallClockMs <= start.wallClockMs) {
+          warnings.push(`Storage video ${metadata.videoId} has an invalid Amman window.`);
+          continue;
+        }
+
+        let fieldId: number;
+        try {
+          fieldId = await fieldIdForCamera(metadata.camera);
+        } catch (error) {
+          warnings.push(`Storage video ${metadata.videoId} was skipped because its camera is not mapped to exactly one field.`);
+          logger.warn({ videoId: metadata.videoId, camera: metadata.camera, error }, "Storage recording has no unique field mapping");
+          continue;
+        }
+
+        const durationSeconds = metadata.durationSeconds
+          ?? (end.wallClockMs - start.wallClockMs) / 1000;
+        const roundedSeconds = Math.max(1, Math.round(durationSeconds));
+        const result = await ensureRecordingRowForVideo(metadata.videoId, {
+          fieldId,
+          court: courtFromCamera(metadata.camera),
+          date: start.date,
+          timeSlot: start.time,
+          duration: `${Math.floor(roundedSeconds / 60)}:${String(roundedSeconds % 60).padStart(2, "0")}`,
+          videoUrl: storageRenditionPlaylistUrl(metadata.videoId, "8k"),
+          isVisible: false,
+        });
+        if (result.created) storageImported++;
+        else storageSkipped++;
+      }
+    } catch (error) {
+      warnings.push("Could not list Bunny Storage VOD metadata; existing recordings were left unchanged.");
+      logger.warn({ error }, "Bunny Storage recording import failed");
+    }
+  }
+
   res.json({
     imported,
-    updated,
-    deleted,
+    updated: 0,
+    deleted: 0,
     ownerBackfilled,
+    storageImported,
+    storageSkipped,
     warnings,
   });
 });
