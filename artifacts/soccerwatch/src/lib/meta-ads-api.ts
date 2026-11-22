@@ -295,8 +295,8 @@ export type AdminAdRequest = AdRequest & {
   fundsToStart: number | null;
 };
 
-export function useAdminAdRequests() {
-  return useQuery({ queryKey: ["admin-ad-requests"], queryFn: () => call<AdminAdRequest[]>("/admin/meta-ads/requests"), retry: false });
+export function useAdminAdRequests(enabled = true) {
+  return useQuery({ queryKey: ["admin-ad-requests"], queryFn: () => call<AdminAdRequest[]>("/admin/meta-ads/requests"), enabled, retry: false });
 }
 
 export function useReviewAdRequest() {
@@ -367,8 +367,8 @@ export type AdminWallets = {
   pending: Array<WalletEntry & { academyId: number; academyName: string }>;
 };
 
-export function useAdminWallets() {
-  return useQuery({ queryKey: ["admin-ad-wallets"], queryFn: () => call<AdminWallets>("/admin/meta-ads/wallets"), retry: false });
+export function useAdminWallets(enabled = true) {
+  return useQuery({ queryKey: ["admin-ad-wallets"], queryFn: () => call<AdminWallets>("/admin/meta-ads/wallets"), enabled, retry: false });
 }
 
 export function useAdminWalletAction() {

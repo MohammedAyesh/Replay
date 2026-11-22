@@ -686,6 +686,7 @@ function AppRouter() {
         <Route path="/admin/debug" component={AdminDebug} />
         <Route path="/admin/setup" component={AdminSetup} />
         <Route path="/admin/recordings/:id/identities" component={IdentityBoard} />
+        <Route path="/admin/*?" component={Admin} />
         <Route component={NotFound} />
       </Switch>
       </Suspense>

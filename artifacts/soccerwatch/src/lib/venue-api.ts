@@ -354,8 +354,8 @@ export function useAdminVenues() {
   return useQuery({ queryKey: ["admin-venues"], queryFn: () => venueCall<{ venues: AdminVenue[] }>("/admin/venues") });
 }
 
-export function useAdminVenuePayments() {
-  return useQuery({ queryKey: ["admin-venues", "payments"], queryFn: () => venueCall<{ bookings: Booking[] }>("/admin/venues/payments"), refetchInterval: 60_000 });
+export function useAdminVenuePayments(enabled = true) {
+  return useQuery({ queryKey: ["admin-venues", "payments"], queryFn: () => venueCall<{ bookings: Booking[] }>("/admin/venues/payments"), enabled, refetchInterval: 60_000 });
 }
 
 export function useAdminVenueMutations() {

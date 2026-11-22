@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type FormEvent, type ReactNode } from "react";
-import { FieldConsolesTab } from "@/components/admin/field-consoles-tab";
+import { FieldConsolePaymentsQueue, FieldConsolesTab } from "@/components/admin/field-consoles-tab";
 import { ReviewerSignInLinksPanel } from "@/components/admin/ReviewerSignInLinksPanel";
 import { useAuth } from "@/lib/auth";
 import { useLocation } from "wouter";
@@ -47,6 +47,13 @@ import BrandingTab from "@/components/admin/BrandingTab";
 import CreativeMusicTab from "@/components/admin/CreativeMusicTab";
 import TemplateLibraryTab from "@/components/admin/TemplateLibraryTab";
 import { WeeklyHighlightsTab } from "@/components/admin/WeeklyHighlightsTab";
+import { adminNavigationCopy } from "@/components/admin/admin-navigation-copy";
+import { ADMIN_DEFAULT_PATH, getLegacyAdminRedirect } from "@/components/admin/admin-routes";
+import { AdminWallets } from "@/components/admin/MetaAdsWalletTemplates";
+import { AdApprovals } from "@/components/admin/MetaAdsTab";
+import { useAdminAdRequests, useAdminWallets } from "@/lib/meta-ads-api";
+import { useAdminStatUnlocks } from "@/lib/match-api";
+import { useAdminVenuePayments } from "@/lib/venue-api";
 import {
   getGetFeedQueryKey,
   getListClipsQueryKey,
@@ -75,7 +82,6 @@ import {
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
-type Tab = "clips" | "accounts" | "access" | "fields" | "owners" | "banners" | "academies" | "live" | "recordings" | "var" | "stat-payments" | "reports" | "claim-disputes" | "analysis" | "branding" | "settings" | "demo-leads" | "weekly-highlights" | "whatsapp" | "meta-ads" | "field-consoles" | "creative-music" | "template-library";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1188,6 +1194,7 @@ function ClipsTab() {
 
   return (
     <div className="space-y-4">
+      <GlobalClipIntroPanel />
       <Camera4kReclipBatchPanel />
       <section className="rounded-xl border border-zinc-700 bg-zinc-900/70 p-4 space-y-3">
         <div>
@@ -1418,7 +1425,7 @@ function ClipsTab() {
 
 // ─── Accounts Tab ─────────────────────────────────────────────────────────────
 
-function AccountsTab() {
+function AccountsTab({ showAdminSwitch = true }: { showAdminSwitch?: boolean }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [academies, setAcademies] = useState<{ id: number; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1589,18 +1596,20 @@ function AccountsTab() {
                     </button>
                     {!isSelf && (
                       <>
-                        <button
-                          onClick={() => patchToggle(user, { isAdmin: !user.isAdmin })}
-                          className={cn(
-                            "p-2 rounded-lg transition-colors",
-                            user.isAdmin
-                              ? "bg-primary/20 text-primary hover:bg-primary/30"
-                              : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-white"
-                          )}
-                          title={user.isAdmin ? "Remove admin" : "Make admin"}
-                        >
-                          {user.isAdmin ? <Shield className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}
-                        </button>
+                        {showAdminSwitch && (
+                          <button
+                            onClick={() => patchToggle(user, { isAdmin: !user.isAdmin })}
+                            className={cn(
+                              "p-2 rounded-lg transition-colors",
+                              user.isAdmin
+                                ? "bg-primary/20 text-primary hover:bg-primary/30"
+                                : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-white"
+                            )}
+                            title={user.isAdmin ? "Remove admin" : "Make admin"}
+                          >
+                            {user.isAdmin ? <Shield className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}
+                          </button>
+                        )}
                         <button
                           onClick={() => patchToggle(user, { isDisabled: !user.isDisabled })}
                           className={cn(
@@ -1883,6 +1892,19 @@ function AccessTab() {
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+function UsersTab() {
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-lg font-semibold text-white">Users</h2>
+        <p className="mt-1 text-xs text-zinc-500">Manage accounts, access, academy links, and field ownership.</p>
+      </div>
+      <AccountsTab showAdminSwitch={false} />
+      <AccessTab />
     </div>
   );
 }
@@ -2678,6 +2700,75 @@ const DAY_LABELS: Record<string, string> = {
   friday: "Fri", saturday: "Sat", sunday: "Sun",
 };
 
+function GlobalClipIntroPanel() {
+  const [introUrl, setIntroUrl] = useState<string | null>(null);
+  const [introLoading, setIntroLoading] = useState(true);
+  const [introUploading, setIntroUploading] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/admin/clip-intro")
+      .then((data) => setIntroUrl(data?.introVideoUrl ?? null))
+      .catch(() => {})
+      .finally(() => setIntroLoading(false));
+  }, []);
+
+  const uploadIntro = async (file: File) => {
+    setIntroUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("video", file);
+      const response = await fetch(`${basePath}/api/admin/clip-intro`, {
+        method: "POST", credentials: "include", body: formData,
+      });
+      if (!response.ok) throw new Error("Upload failed");
+      const data = await response.json();
+      setIntroUrl(data.introVideoUrl);
+    } catch { /* keep current intro */ }
+    setIntroUploading(false);
+  };
+
+  const removeIntro = async () => {
+    await apiFetch("/admin/clip-intro", { method: "DELETE" });
+    setIntroUrl(null);
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+      <div className="mb-1 flex items-center gap-2">
+        <Video className="h-4 w-4 text-primary" />
+        <h3 className="text-sm font-semibold text-white">Clip intro video</h3>
+      </div>
+      <p className="mb-3 text-xs text-zinc-500">This video is prepended to every newly exported player clip.</p>
+      {introLoading ? (
+        <p className="text-xs text-zinc-500">Loading…</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="cursor-pointer rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-black hover:bg-primary/90">
+            {introUploading ? "Uploading…" : introUrl ? "Replace intro" : "Choose intro video"}
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime"
+              className="hidden"
+              disabled={introUploading}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void uploadIntro(file);
+                event.target.value = "";
+              }}
+            />
+          </label>
+          {introUrl && (
+            <button type="button" onClick={() => void removeIntro()} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs text-red-400 hover:bg-zinc-700">
+              Remove
+            </button>
+          )}
+          <span className="text-xs text-zinc-500">{introUrl ? "✓ Active" : "No intro selected"}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AcademiesTab() {
   const [academies, setAcademies] = useState<AdminAcademy[]>([]);
   const [fields, setFields] = useState<AdminField[]>([]);
@@ -2695,11 +2786,6 @@ function AcademiesTab() {
   const [recLoading, setRecLoading] = useState<number | null>(null);
   const [addingRec, setAddingRec] = useState<number | null>(null);
   const [removingRec, setRemovingRec] = useState<string | null>(null);
-
-  // Intro video
-  const [introUrl, setIntroUrl] = useState<string | null>(null);
-  const [introLoading, setIntroLoading] = useState(true);
-  const [introUploading, setIntroUploading] = useState(false);
 
   // Add-recording from field videos
   const [allBunnyVideos, setAllBunnyVideos] = useState<FieldVideo[]>([]);
@@ -2728,33 +2814,6 @@ function AcademiesTab() {
       setForm((current) => current.fieldId ? current : { ...current, fieldId: firstFieldId });
     }
   }, [editing, fields, form.fieldId]);
-
-  useEffect(() => {
-    apiFetch("/admin/clip-intro")
-      .then((data) => setIntroUrl(data?.introVideoUrl ?? null))
-      .catch(() => {})
-      .finally(() => setIntroLoading(false));
-  }, []);
-
-  const uploadIntro = async (file: File) => {
-    setIntroUploading(true);
-    try {
-      const formData = new FormData();
-      formData.append("video", file);
-      const response = await fetch(`${basePath}/api/admin/clip-intro`, {
-        method: "POST", credentials: "include", body: formData,
-      });
-      if (!response.ok) throw new Error("Upload failed");
-      const data = await response.json();
-      setIntroUrl(data.introVideoUrl);
-    } catch { /* keep current intro */ }
-    setIntroUploading(false);
-  };
-
-  const removeIntro = async () => {
-    await apiFetch("/admin/clip-intro", { method: "DELETE" });
-    setIntroUrl(null);
-  };
 
   const linkVideo = async (academy: AdminAcademy) => {
     const video = allBunnyVideos.find((v) => v.guid === selectedVideoGuid);
@@ -2922,43 +2981,6 @@ function AcademiesTab() {
 
   return (
     <div className="space-y-4">
-      {/* Clip intro video */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-        <div className="flex items-center gap-2 mb-1">
-          <Video className="w-4 h-4 text-primary" />
-          <h3 className="text-sm font-semibold text-white">Clip intro video</h3>
-        </div>
-        <p className="text-xs text-zinc-500 mb-3">
-          This video is prepended to every newly exported player clip.
-        </p>
-        {introLoading ? (
-          <p className="text-xs text-zinc-500">Loading…</p>
-        ) : (
-          <div className="flex items-center gap-2 flex-wrap">
-            <label className="cursor-pointer rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-black hover:bg-primary/90">
-              {introUploading ? "Uploading…" : introUrl ? "Replace intro" : "Choose intro video"}
-              <input
-                type="file"
-                accept="video/mp4,video/webm,video/quicktime"
-                className="hidden"
-                disabled={introUploading}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void uploadIntro(file);
-                  event.target.value = "";
-                }}
-              />
-            </label>
-            {introUrl && (
-              <button type="button" onClick={() => void removeIntro()} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs text-red-400 hover:bg-zinc-700">
-                Remove
-              </button>
-            )}
-            <span className="text-xs text-zinc-500">{introUrl ? "✓ Active" : "No intro selected"}</span>
-          </div>
-        )}
-      </div>
-
       {/* Header row */}
       <div className="flex items-center justify-between">
         <span className="text-zinc-500 text-xs">{academies.length} {academies.length === 1 ? "academy" : "academies"}</span>
@@ -3103,7 +3125,7 @@ function AcademiesTab() {
                             if (fieldRecs.length === 0) {
                               return (
                                 <p className="text-zinc-600 text-xs py-2">
-                                  No recordings for this field yet. Use “Import from Bunny” below to register them.
+                                  No recordings for this field yet. Use the Bunny video action below to add one to this academy.
                                 </p>
                               );
                             }
@@ -3166,10 +3188,10 @@ function AcademiesTab() {
                           })()}
                         </div>
 
-                        {/* Import from Bunny — always visible so the admin can register new videos */}
+                        {/* Bunny videos available to add to this academy */}
                         <div className="pt-1 border-t border-zinc-800/60">
                           <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2">
-                            Import from Bunny
+                            Bunny videos
                           </p>
                           {videosLoading === academy.fieldId ? (
                             <p className="text-zinc-600 text-xs py-1">Loading videos…</p>
@@ -3197,10 +3219,10 @@ function AcademiesTab() {
                                 <button
                                   onClick={() => void linkVideo(academy)}
                                   disabled={!selectedVideoGuid || linkingRec}
-                                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-black text-xs font-bold hover:bg-primary/90 disabled:opacity-50 transition-colors flex-shrink-0"
+                                  className="flex min-h-10 max-w-48 items-center justify-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-center text-xs font-bold leading-tight text-black transition-colors hover:bg-primary/90 disabled:opacity-50"
                                 >
                                   {linkingRec ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                                  Import
+                                  Add a Bunny video to this academy
                                 </button>
                               </div>
                             );
@@ -5799,7 +5821,7 @@ function SdPullSection({ adminPassword }: { adminPassword: string }) {
   );
 }
 
-function LiveTab() {
+function LiveTab({ view = "live" }: { view?: "live" | "schedule" | "pull" }) {
   const adminPassword = "";
   const [configMissing, setConfigMissing] = useState<string[]>([]);
 
@@ -5842,24 +5864,28 @@ function LiveTab() {
         </div>
       )}
 
-      {/* ── Live Control ───────────────────────────────────── */}
-      <section>
-        <div className="flex items-center gap-2 mb-3">
-          <Radio className="w-4 h-4 text-red-500" />
-          <h2 className="text-white font-bold text-base">Live Control</h2>
-        </div>
-        <div className="grid grid-cols-1 gap-3">
-          {CAMERAS.map((cam) => (
-            <CameraCard key={cam} camera={cam} adminPassword={adminPassword} />
-          ))}
-        </div>
-      </section>
+      {view === "live" && (
+        <section>
+          <div className="flex items-center gap-2 mb-3">
+            <Radio className="w-4 h-4 text-red-500" />
+            <h2 className="text-white font-bold text-base">Live Control</h2>
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            {CAMERAS.map((cam) => (
+              <CameraCard key={cam} camera={cam} adminPassword={adminPassword} />
+            ))}
+          </div>
+        </section>
+      )}
 
-      {/* ── Live Schedules ────────────────────────────────── */}
-      <LiveSchedulesSection adminPassword={adminPassword} />
+      {view === "schedule" && (
+        <>
+          <RecordingsTab view="schedule" />
+          <LiveSchedulesSection adminPassword={adminPassword} />
+        </>
+      )}
 
-      {/* ── Request 4K Footage ────────────────────────────── */}
-      <SdPullSection adminPassword={adminPassword} />
+      {view === "pull" && <SdPullSection adminPassword={adminPassword} />}
 
     </div>
   );
@@ -6574,6 +6600,7 @@ function StreamlessRecordingPreview({
 
 function FieldScheduleSection({
   fieldId, fieldName, recordings, schedules, onSchedulesChange, onVisibilityChange, onVideoReplaced, onTitleChanged,
+  showSchedule, showRecordingControls,
 }: {
   fieldId: number;
   fieldName: string;
@@ -6583,6 +6610,8 @@ function FieldScheduleSection({
   onVisibilityChange: (recordingId: number, isVisible: boolean) => Promise<void>;
   onVideoReplaced: (recordingId: number, videoUrl: string) => void;
   onTitleChanged: (recordingId: number, title: string) => void;
+  showSchedule: boolean;
+  showRecordingControls: boolean;
 }) {
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [month, setMonth] = useState(() => {
@@ -6650,6 +6679,7 @@ function FieldScheduleSection({
       </div>
 
       <div className="p-3 space-y-3 bg-zinc-950/40">
+        {showRecordingControls && (
         <div className="space-y-2">
           <p className="text-zinc-500 text-[11px] uppercase tracking-wider font-semibold">
             Claim Your Match bundles
@@ -6679,6 +6709,8 @@ function FieldScheduleSection({
             </div>
           ))}
         </div>
+        )}
+        {showSchedule && <>
         <p className="text-zinc-500 text-[11px] uppercase tracking-wider font-semibold">
           Whitelisted dates
         </p>
@@ -6765,6 +6797,7 @@ function FieldScheduleSection({
             {saving ? "Saving…" : `Whitelist ${selectedDate}`}
           </button>
         </div>
+        </>}
       </div>
     </div>
   );
@@ -6888,7 +6921,7 @@ function AdminOwnerFootageSection({ recordings }: { recordings: AdminOwnerRecord
   );
 }
 
-function RecordingsTab() {
+function RecordingsTab({ view = "all" }: { view?: "all" | "owner" | "schedule" }) {
   const queryClient = useQueryClient();
   const [recordings, setRecordings] = useState<AdminRecording[]>([]);
   const [ownerRecordings, setOwnerRecordings] = useState<AdminOwnerRecording[]>([]);
@@ -7032,8 +7065,7 @@ function RecordingsTab() {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3">
+      {view === "all" && <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-white text-sm font-semibold">
             {recordings.length} recording{recordings.length !== 1 ? "s" : ""}
@@ -7055,7 +7087,7 @@ function RecordingsTab() {
           <RefreshCw className={cn("w-4 h-4", importing && "animate-spin")} />
           {importing ? "Importing…" : "Import from Bunny"}
         </button>
-      </div>
+      </div>}
 
       {importResult && (
         <div className={cn(
@@ -7067,20 +7099,23 @@ function RecordingsTab() {
           {importResult}
         </div>
       )}
-      {ownerRecordingsError && (
+      {view === "owner" && ownerRecordingsError && (
         <div role="alert" className="rounded-xl border border-amber-900/50 bg-amber-950/30 px-3 py-2 text-sm text-amber-300">
           Private owner recordings could not be loaded.
         </div>
       )}
 
-      {loading ? (
+      {view !== "owner" && loading ? (
         <div className="text-center py-16 text-zinc-500">Loading…</div>
+      ) : view === "owner" ? (
+        <AdminOwnerFootageSection recordings={ownerRecordings} />
       ) : (
         <>
-          {fieldGroups.length === 0 && ownerRecordings.length === 0 && (
+          {view === "schedule" && <h2 className="text-sm font-semibold text-white">Recording schedule</h2>}
+          {fieldGroups.length === 0 && (
             <div className="text-center py-16 space-y-2">
               <p className="text-zinc-400 font-medium">No fields yet</p>
-              <p className="text-zinc-600 text-sm">Sync your fields first to manage recording dates</p>
+              <p className="text-zinc-600 text-sm">{view === "schedule" ? "Sync your fields first to manage recording dates" : "Sync your fields first to manage recordings"}</p>
             </div>
           )}
           {fieldGroups.map(({ fieldId, fieldName, recordings: fieldRecs }) => (
@@ -7099,9 +7134,10 @@ function RecordingsTab() {
                   ...updated,
                 ])
               }
+              showSchedule={view === "schedule"}
+              showRecordingControls={view === "all"}
             />
           ))}
-          <AdminOwnerFootageSection recordings={ownerRecordings} />
         </>
       )}
     </div>
@@ -7349,7 +7385,7 @@ function formatJod(fils: number): string {
   return `${(fils / 1000).toFixed(3)} JOD`;
 }
 
-function OwnersBillingTab() {
+function OwnersBillingTab({ view = "billing" }: { view?: "billing" | "refunds" | "failed-footage" }) {
   const [owners, setOwners] = useState<FootageOwnerAssignment[]>([]);
   const [billingFields, setBillingFields] = useState<FootageBillingField[]>([]);
   const [payments, setPayments] = useState<FootagePayment[]>([]);
@@ -7546,8 +7582,8 @@ function OwnersBillingTab() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-white text-sm font-semibold">Field owners and footage billing</p>
-          <p className="text-zinc-500 text-xs mt-0.5">Manage access, record JOD payments, and review the current balance.</p>
+          <p className="text-white text-sm font-semibold">{view === "billing" ? "Field owners and footage billing" : view === "refunds" ? "Refund requests" : "Failed footage requests"}</p>
+          <p className="text-zinc-500 text-xs mt-0.5">{view === "billing" ? "Manage access, record JOD payments, and review the current balance." : view === "refunds" ? "Review delivered-footage cancellation requests." : "Re-check failed camera jobs from the last three days."}</p>
         </div>
         <button
           type="button"
@@ -7567,6 +7603,7 @@ function OwnersBillingTab() {
         <div className="py-16 text-center text-zinc-500">Loading…</div>
       ) : (
         <>
+          {view === "billing" && <>
           <div className="grid grid-cols-3 gap-2">
             {[
               ["Charged", totals.totalChargedFils],
@@ -7677,7 +7714,10 @@ function OwnersBillingTab() {
               ))}
             </div>
           </section>
+          </>}
 
+          {(view === "refunds" || view === "failed-footage") && <>
+          {view === "refunds" && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -7710,10 +7750,15 @@ function OwnersBillingTab() {
               ))}
             </div>
           </section>
+          )}
 
+          {view === "failed-footage" && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4" data-testid="admin-failed-footage-requests">
             <div>
-              <h2 className="text-sm font-semibold text-white">Recent failed footage requests</h2>
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  Recent failed footage requests
+                  <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">{failedFootageRequests.length}</span>
+                </h2>
               <p className="mt-1 text-xs text-zinc-500">Re-check failed camera jobs from the last three days.</p>
             </div>
             {failedFootageNotice && <p className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200" role="status">{failedFootageNotice}</p>}
@@ -7746,7 +7791,10 @@ function OwnersBillingTab() {
               ))}
             </div>
           </section>
+          )}
+          </>}
 
+          {view === "billing" && <>
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
             <h2 className="text-sm font-semibold text-white">Recent payments</h2>
             <div className="mt-3 space-y-2">
@@ -7761,6 +7809,7 @@ function OwnersBillingTab() {
               ))}
             </div>
           </section>
+          </>}
         </>
       )}
     </div>
@@ -7946,52 +7995,211 @@ function AcademyMembersTab() {
     </div>
   );
 }
-/**
- * One list, not two.
- *
- * The label list and the render switch used to be separate, and Academies fell
- * out of the label list while its `{tab === "academies" && <AcademiesTab />}`
- * line stayed — so the tab existed, rendered correctly, and had no button
- * anywhere that could reach it. Nothing failed; it was simply gone.
- *
- * `Record<Tab, ...>` makes that a compile error: every member of the Tab union
- * must appear here, and anything here must be a member of it. Insertion order
- * is the display order.
- */
-const TABS: Record<Tab, { label: string; render: () => ReactNode }> = {
-  clips: { label: "Clips", render: () => <ClipsTab /> },
-  accounts: { label: "Accounts", render: () => <AccountsTab /> },
-  access: { label: "Access", render: () => <AccessTab /> },
-  fields: { label: "Fields", render: () => <FieldsTab /> },
-  owners: { label: "Owners & Billing", render: () => <OwnersBillingTab /> },
-  academies: { label: "Academies", render: () => <AcademiesTab /> },
-  banners: { label: "Banners", render: () => <BannersTab /> },
-  recordings: { label: "Recordings", render: () => <RecordingsTab /> },
-  live: { label: "Live Control", render: () => <LiveTab /> },
-  var: { label: "VAR", render: () => <AdminVarTab /> },
-  "stat-payments": { label: "Payments", render: () => <StatPaymentsTab /> },
-  reports: { label: "Reports", render: () => <ReportsTab /> },
-  "claim-disputes": { label: "Claim Disputes", render: () => <ClaimDisputesTab /> },
-  analysis: { label: "Analysis", render: () => <AnalysisTab /> },
-  branding: { label: "Branding", render: () => <BrandingTab /> },
-  settings: { label: "Settings", render: () => <SettingsTab /> },
-  "demo-leads": { label: "Demo leads", render: () => <DemoLeadsTab /> },
-  "weekly-highlights": { label: "Weekly highlights", render: () => <WeeklyHighlightsTab /> },
-  whatsapp: { label: "WhatsApp", render: () => <WhatsappTab /> },
-  "meta-ads": { label: "Meta ads", render: () => <MetaAdsTab /> },
-  "field-consoles": { label: "Field consoles", render: () => <FieldConsolesTab /> },
-  "creative-music": { label: "Creative music", render: () => <CreativeMusicTab /> },
-  "template-library": { label: "Template library", render: () => <TemplateLibraryTab /> },
+type AdminTodoCounts = {
+  payments: number;
+  fieldPayments: number;
+  refunds: number;
+  failedFootage: number;
+  reports: number;
+  disputes: number;
+  adApprovals: number;
+  demoLeads: number;
+  total: number;
 };
 
-const TAB_ORDER = Object.keys(TABS) as Tab[];
+function useAdminTodoCounts(enabled: boolean): AdminTodoCounts {
+  const payments = useAdminStatUnlocks(enabled);
+  const fieldPayments = useAdminVenuePayments(enabled);
+  const wallets = useAdminWallets(enabled);
+  const adRequests = useAdminAdRequests(enabled);
+  const reports = useAdminReports("open", enabled);
+  const refunds = useQuery({
+    queryKey: ["admin-footage-refund-queue"],
+    queryFn: () => apiFetch("/admin/footage-cancellation-requests") as Promise<FootageCancellationRequest[]>,
+    enabled,
+    refetchInterval: 60_000,
+  });
+  const failedFootage = useQuery({
+    queryKey: ["admin-failed-footage-queue"],
+    queryFn: () => apiFetch("/admin/footage-requests") as Promise<AdminFailedFootageRequest[]>,
+    enabled,
+    refetchInterval: 60_000,
+  });
+  const disputes = useQuery({
+    queryKey: ["admin-claim-disputes-queue"],
+    queryFn: () => apiFetch("/admin/claim-match/disputes") as Promise<ClaimDispute[]>,
+    enabled,
+    refetchInterval: 60_000,
+  });
+  const demoLeads = useQuery({
+    queryKey: ["admin-demo-lead-queue"],
+    queryFn: () => apiFetch("/admin/demo-leads") as Promise<{ ready: boolean; leads: Array<{ handled: boolean }> }>,
+    enabled,
+    refetchInterval: 60_000,
+  });
 
+  const counts = {
+    payments: (payments.data?.length ?? 0) + (wallets.data?.pending.length ?? 0),
+    fieldPayments: fieldPayments.data?.bookings.length ?? 0,
+    refunds: refunds.data?.filter((request) => request.status === "pending").length ?? 0,
+    failedFootage: failedFootage.data?.length ?? 0,
+    reports: reports.data?.length ?? 0,
+    disputes: disputes.data?.length ?? 0,
+    adApprovals: adRequests.data?.filter((request) => request.status === "pending_approval").length ?? 0,
+    demoLeads: demoLeads.data?.leads.filter((lead) => !lead.handled).length ?? 0,
+  };
+  return { ...counts, total: Object.values(counts).reduce((sum, count) => sum + count, 0) };
+}
+
+function TodoGroup({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-line bg-surface" data-testid="admin-todo-group">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 className="text-sm font-semibold text-text">{title}</h2>
+        <span className="inline-flex min-w-6 items-center justify-center rounded-full bg-floodlight px-2 py-1 text-xs font-bold text-void" aria-label={`${count} waiting`}>
+          {count}
+        </span>
+      </div>
+      <div className="p-3">{children}</div>
+    </section>
+  );
+}
+
+function AdminToDoTab({ counts, locale }: { counts: AdminTodoCounts; locale: "en" | "ar" }) {
+  const copy = adminNavigationCopy[locale].todoItems;
+  return (
+    <div className="space-y-4" dir={locale === "ar" ? "rtl" : "ltr"} data-testid="admin-todo">
+      {counts.total === 0 && (
+        <p className="rounded-2xl border border-dashed border-line bg-surface p-6 text-center text-sm font-semibold text-muted-text" role="status">
+          {copy.nothingWaiting}
+        </p>
+      )}
+      <TodoGroup title={copy.payments} count={counts.payments}>
+        <div className="space-y-4">
+          <StatPaymentsTab />
+          <AdminWallets view="pending" />
+        </div>
+      </TodoGroup>
+      <TodoGroup title={copy.fieldPayments} count={counts.fieldPayments}>
+        <FieldConsolePaymentsQueue />
+      </TodoGroup>
+      <TodoGroup title={copy.refunds} count={counts.refunds}>
+        <OwnersBillingTab view="refunds" />
+      </TodoGroup>
+      <TodoGroup title={copy.failedFootage} count={counts.failedFootage}>
+        <OwnersBillingTab view="failed-footage" />
+      </TodoGroup>
+      <TodoGroup title={copy.reports} count={counts.reports}>
+        <ReportsTab />
+      </TodoGroup>
+      <TodoGroup title={copy.disputes} count={counts.disputes}>
+        <ClaimDisputesTab />
+      </TodoGroup>
+      <TodoGroup title={copy.adApprovals} count={counts.adApprovals}>
+        <AdApprovals />
+      </TodoGroup>
+      <TodoGroup title={copy.demoLeads} count={counts.demoLeads}>
+        <DemoLeadsTab mode="open" />
+      </TodoGroup>
+    </div>
+  );
+}
+
+type AdminSectionId = "todo" | "cameras" | "recordings" | "content" | "fieldsOwners" | "people" | "marketing";
+type AdminTabConfig = {
+  id: string;
+  path: string;
+  labelKey: string;
+  render: (counts: AdminTodoCounts, locale: "en" | "ar") => ReactNode;
+};
+type AdminSectionConfig = {
+  id: AdminSectionId;
+  labelKey: string;
+  tabs: AdminTabConfig[];
+  auxiliaryLinks?: Array<{ id: "debug" | "setup"; path: string; labelKey: string }>;
+};
+
+const ADMIN_SECTIONS: AdminSectionConfig[] = [
+  {
+    id: "todo",
+    labelKey: "todo",
+    tabs: [{ id: "todo", path: "/admin/to-do", labelKey: "todo", render: (counts, locale) => <AdminToDoTab counts={counts} locale={locale} /> }],
+  },
+  {
+    id: "cameras",
+    labelKey: "cameras",
+    tabs: [
+      { id: "live", path: "/admin/cameras/live", labelKey: "live", render: () => <LiveTab view="live" /> },
+      { id: "var", path: "/admin/cameras/var", labelKey: "var", render: () => <AdminVarTab /> },
+      { id: "schedule", path: "/admin/cameras/schedule", labelKey: "schedule", render: () => <LiveTab view="schedule" /> },
+      { id: "pull", path: "/admin/cameras/pull-footage", labelKey: "pullFootage", render: () => <LiveTab view="pull" /> },
+    ],
+  },
+  {
+    id: "recordings",
+    labelKey: "recordings",
+    tabs: [
+      { id: "all", path: "/admin/recordings/all", labelKey: "allRecordings", render: () => <RecordingsTab view="all" /> },
+      { id: "owner", path: "/admin/recordings/owner-footage", labelKey: "ownerFootage", render: () => <RecordingsTab view="owner" /> },
+      { id: "analysis", path: "/admin/recordings/analysis", labelKey: "analysis", render: () => <AnalysisTab /> },
+    ],
+  },
+  {
+    id: "content",
+    labelKey: "content",
+    tabs: [
+      { id: "clips", path: "/admin/clips-and-content/clips", labelKey: "clips", render: () => <ClipsTab /> },
+      { id: "weekly", path: "/admin/clips-and-content/weekly-highlights", labelKey: "weeklyHighlights", render: () => <WeeklyHighlightsTab /> },
+      { id: "banners", path: "/admin/clips-and-content/banners", labelKey: "banners", render: () => <BannersTab /> },
+      { id: "branding", path: "/admin/clips-and-content/branding", labelKey: "branding", render: () => <BrandingTab /> },
+      { id: "music", path: "/admin/clips-and-content/music", labelKey: "music", render: () => <CreativeMusicTab /> },
+      { id: "templates", path: "/admin/clips-and-content/templates", labelKey: "templates", render: () => <TemplateLibraryTab /> },
+    ],
+  },
+  {
+    id: "fieldsOwners",
+    labelKey: "fieldsOwners",
+    tabs: [
+      { id: "fields", path: "/admin/fields-and-owners/fields", labelKey: "fields", render: () => <FieldsTab /> },
+      { id: "owners", path: "/admin/fields-and-owners/owners-billing", labelKey: "ownersBilling", render: () => <OwnersBillingTab /> },
+      { id: "fieldConsoles", path: "/admin/fields-and-owners/field-consoles", labelKey: "fieldConsoles", render: () => <FieldConsolesTab /> },
+    ],
+  },
+  {
+    id: "people",
+    labelKey: "people",
+    tabs: [
+      { id: "users", path: "/admin/people/users", labelKey: "users", render: () => <UsersTab /> },
+      { id: "academies", path: "/admin/people/academies", labelKey: "academies", render: () => <AcademiesTab /> },
+    ],
+  },
+  {
+    id: "marketing",
+    labelKey: "marketing",
+    auxiliaryLinks: [
+      { id: "debug", path: "/admin/debug", labelKey: "debug" },
+      { id: "setup", path: "/admin/setup", labelKey: "setup" },
+    ],
+    tabs: [
+      { id: "metaAds", path: "/admin/marketing-and-system/meta-ads", labelKey: "metaAds", render: () => <MetaAdsTab /> },
+      { id: "whatsapp", path: "/admin/marketing-and-system/whatsapp", labelKey: "whatsapp", render: () => <WhatsappTab /> },
+      { id: "demoLeads", path: "/admin/marketing-and-system/demo-leads", labelKey: "demoLeads", render: () => <DemoLeadsTab mode="history" /> },
+      { id: "settings", path: "/admin/marketing-and-system/settings", labelKey: "settings", render: () => <SettingsTab /> },
+    ],
+  },
+];
+
+const ADMIN_TAB_LIST = ADMIN_SECTIONS.flatMap((section) => section.tabs.map((tab) => ({ ...tab, sectionId: section.id })));
 export default function Admin() {
   const { user, isLoading, isAdmin } = useAuth();
+  const { locale } = useLocale();
   const { t } = useTranslation();
-  const [, setLocation] = useLocation();
-  const [tab, setTab] = useState<Tab>("clips");
-  const openReports = useAdminReports("open", Boolean(user) && isAdmin && !isLoading);
+  const [location, setLocation] = useLocation();
+  const enabled = Boolean(user) && isAdmin && !isLoading;
+  const todoCounts = useAdminTodoCounts(enabled);
+  const language = locale === "ar" ? "ar" : "en";
+  const copy = adminNavigationCopy[language];
+  const pathname = location.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
 
   useEffect(() => {
     if (!isLoading && (!user || !isAdmin)) {
@@ -7999,65 +8207,115 @@ export default function Admin() {
     }
   }, [isLoading, user, isAdmin, setLocation]);
 
+  useEffect(() => {
+    const destination = getLegacyAdminRedirect(location);
+    if (destination && destination !== pathname) {
+      setLocation(destination, { replace: true });
+    } else if (pathname.startsWith("/admin/") && !ADMIN_TAB_LIST.some((tab) => tab.path === pathname)) {
+      setLocation(ADMIN_DEFAULT_PATH, { replace: true });
+    }
+  }, [location, pathname, setLocation]);
+
   if (isLoading || !user || !isAdmin) {
     return null;
   }
 
+  const activeTab = ADMIN_TAB_LIST.find((tab) => tab.path === pathname) ?? ADMIN_TAB_LIST[0];
+  const activeSection = ADMIN_SECTIONS.find((section) => section.id === activeTab.sectionId) ?? ADMIN_SECTIONS[0];
+
   return (
-    <div className="admin-page flex-1 flex flex-col bg-background min-h-0 overflow-hidden">
+    <div className="admin-page flex-1 flex min-h-0 flex-col overflow-hidden bg-background" dir={language === "ar" ? "rtl" : "ltr"}>
       {/* Header */}
-      <div className="admin-page-header pt-safe px-4 pt-5 pb-3 bg-void border-b border-line flex-shrink-0">
+      <div className="admin-page-header flex-shrink-0 border-b border-line bg-void px-4 pb-3 pt-safe pt-5">
         <p className="text-muted-text text-xs uppercase tracking-widest font-semibold mb-0.5">Admin Console</p>
-          <div className="flex items-end justify-between gap-3">
-            <h1 className="font-display font-black text-3xl text-text uppercase tracking-tight">REPLAY</h1>
-            <button
-              type="button"
-              onClick={() => setLocation("/owner")}
-              className="rounded-lg bg-floodlight px-3 py-2 text-xs font-semibold text-void"
-            >
-              Owner console
-            </button>
-          </div>
+        <div className="flex items-end justify-between gap-3">
+          <h1 className="font-display text-3xl font-black uppercase tracking-tight text-text">REPLAY</h1>
+          <button
+            type="button"
+            onClick={() => setLocation("/owner")}
+            className="min-h-10 rounded-lg bg-floodlight px-3 py-2 text-xs font-semibold text-void"
+          >
+            {copy.todoItems.ownerConsole}
+          </button>
+        </div>
       </div>
 
-      {/* Tabs */}
-      <div className="admin-page-tabs flex border-b border-line bg-void flex-shrink-0 px-2 overflow-x-auto no-scrollbar">
-        {TAB_ORDER.map((id) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            className={cn(
-              "px-4 py-3 text-sm font-semibold transition-colors relative whitespace-nowrap flex-shrink-0",
-              tab === id ? "text-turf" : "text-muted-text hover:text-text"
-            )}
-          >
-            {id === "weekly-highlights" ? t.weeklyHighlights.adminTab : TABS[id].label}
-            {id === "reports" && (openReports.data?.length ?? 0) > 0 && (
-              <span
-                data-testid="badge-open-report-count"
-                className="ms-2 inline-flex min-w-5 items-center justify-center rounded-full bg-turf px-1.5 py-0.5 text-[10px] font-bold leading-none text-void"
-              >
-                {openReports.data?.length}
-              </span>
-            )}
-            {tab === id && (
-              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-turf rounded-full" />
-            )}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setLocation("/admin/debug")}
-          data-testid="link-admin-debug"
-          className="px-4 py-3 text-sm font-semibold transition-colors relative whitespace-nowrap flex-shrink-0 text-muted-text hover:text-text"
+      <nav aria-label="Admin sections" className="admin-page-tabs flex-shrink-0 border-b border-line bg-void px-2 py-2">
+        <label className="sr-only" htmlFor="admin-section-select">Admin section</label>
+        <select
+          id="admin-section-select"
+          value={activeSection.id}
+          onChange={(event) => {
+            const next = ADMIN_SECTIONS.find((section) => section.id === event.target.value);
+            if (next) setLocation(next.tabs[0].path);
+          }}
+          className="min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-text sm:hidden"
+          data-testid="admin-mobile-section-menu"
         >
-          Debug
-        </button>
-      </div>
+          {ADMIN_SECTIONS.map((section) => (
+            <option key={section.id} value={section.id}>{copy.sections[section.labelKey]}{section.id === "todo" ? ` (${todoCounts.total})` : ""}</option>
+          ))}
+        </select>
+        <div className="hidden items-center gap-1 overflow-x-auto no-scrollbar sm:flex">
+          {ADMIN_SECTIONS.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              onClick={() => setLocation(section.tabs[0].path)}
+              aria-current={activeSection.id === section.id ? "page" : undefined}
+              className={cn(
+                "relative flex min-h-10 flex-shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold transition-colors",
+                activeSection.id === section.id ? "bg-raised text-turf" : "text-muted-text hover:bg-raised/70 hover:text-text",
+              )}
+            >
+              {copy.sections[section.labelKey]}
+              {section.id === "todo" && (
+                <span data-testid="badge-admin-todo-total" className="inline-flex min-w-5 items-center justify-center rounded-full bg-floodlight px-1.5 py-0.5 text-[10px] font-bold leading-none text-void">
+                  {todoCounts.total}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {(activeSection.tabs.length > 1 || activeSection.auxiliaryLinks?.length) && (
+        <nav aria-label="Admin pages" className="flex flex-shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-void px-2 no-scrollbar">
+          {activeSection.tabs.map((tab) => {
+            const label = copy.tabs[tab.labelKey] ?? tab.labelKey;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setLocation(tab.path)}
+                aria-current={activeTab.id === tab.id ? "page" : undefined}
+                className={cn(
+                  "relative min-h-11 flex-shrink-0 whitespace-nowrap px-3 text-xs font-semibold transition-colors sm:px-4 sm:text-sm",
+                  activeTab.id === tab.id ? "text-turf" : "text-muted-text hover:text-text",
+                )}
+              >
+                {tab.id === "weekly" ? t.weeklyHighlights.adminTab : label}
+                {activeTab.id === tab.id && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-turf" />}
+              </button>
+            );
+          })}
+          {activeSection.auxiliaryLinks?.map((link) => (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => setLocation(link.path)}
+              data-testid={`link-admin-${link.id}`}
+              className="min-h-11 flex-shrink-0 whitespace-nowrap px-3 text-xs font-semibold text-muted-text hover:text-text sm:px-4 sm:text-sm"
+            >
+              {copy.todoItems[link.labelKey]}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {/* Content */}
-      <div className="admin-page-content flex-1 overflow-y-auto no-scrollbar px-4 py-4 pb-24">
-        {TABS[tab].render()}
+      <div className="admin-page-content min-h-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-4">
+        {activeTab.render(todoCounts, language)}
       </div>
     </div>
   );

@@ -10,7 +10,6 @@ import { jod, useAdminVenueMutations, useAdminVenuePayments, useAdminVenues, ven
  */
 export function FieldConsolesTab() {
   const venues = useAdminVenues();
-  const payments = useAdminVenuePayments();
   const m = useAdminVenueMutations();
   const fields = useQuery({ queryKey: ["admin-venues", "fields"], queryFn: () => venueCall<Array<{ id: number; name: string; cameraId?: string | null }>>("/fields") });
   const [name, setName] = useState("");
@@ -27,29 +26,6 @@ export function FieldConsolesTab() {
 
   return (
     <div className="space-y-5 p-4" data-testid="admin-field-consoles">
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-        <h2 className="text-sm font-semibold text-white">CliQ payments to Replay waiting for you</h2>
-        {payments.isLoading ? <p className="mt-2 text-xs text-zinc-500">Loading…</p> : (payments.data?.bookings.length ?? 0) === 0 ? <p className="mt-2 text-xs text-zinc-500">Nothing waiting.</p> : (
-          <div className="mt-3 space-y-2">
-            {payments.data!.bookings.map((b) => (
-              <div key={b.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-sm">
-                <span className="font-mono font-bold text-white">{b.reference}</span>
-                <span className="text-zinc-300">{b.venueName} · {b.startLocal}</span>
-                <span className="text-zinc-400">{b.customerName} · +{b.customerPhone}</span>
-                <span className="font-bold text-white">{jod(b.dueOnlineFils, "en")}</span>
-                <span className={b.paymentStatus === "receipt" ? "rounded-full bg-violet-500/20 px-2 text-xs text-violet-200" : "rounded-full bg-zinc-800 px-2 text-xs text-zinc-400"}>{b.paymentStatus === "receipt" ? "receipt sent" : "no receipt yet"}</span>
-                {b.receiptUrl && <a href={b.receiptUrl} target="_blank" rel="noreferrer" className="text-xs text-sky-300 underline">receipt</a>}
-                {b.receiptCheck && <span className="text-xs text-zinc-400">read: {b.receiptCheck.amountFils != null ? jod(b.receiptCheck.amountFils, "en") : "?"} to {b.receiptCheck.receiver ?? "?"}{b.receiptCheck.referenceOk ? " · code ✓" : ""}</span>}
-                <span className="ms-auto flex gap-2">
-                  <button type="button" onClick={() => m.payment.mutate({ id: b.id, action: "confirm" })} className="rounded-lg bg-lime-300 px-3 py-1.5 text-xs font-bold text-black">Received</button>
-                  <button type="button" onClick={() => m.payment.mutate({ id: b.id, action: "reject" })} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300">Not received</button>
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
         <h2 className="text-sm font-semibold text-white">Field consoles</h2>
         {venues.isLoading ? <p className="mt-2 text-xs text-zinc-500">Loading…</p> : (
@@ -105,5 +81,35 @@ export function FieldConsolesTab() {
         </form>
       </section>
     </div>
+  );
+}
+
+export function FieldConsolePaymentsQueue() {
+  const payments = useAdminVenuePayments();
+  const m = useAdminVenueMutations();
+
+  return (
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4" data-testid="field-console-payment-queue">
+      <h2 className="text-sm font-semibold text-white">CliQ payments to Replay waiting for you</h2>
+      {payments.isLoading ? <p className="mt-2 text-xs text-zinc-500">Loading…</p> : (payments.data?.bookings.length ?? 0) === 0 ? <p className="mt-2 text-xs text-zinc-500">Nothing waiting.</p> : (
+        <div className="mt-3 space-y-2">
+          {payments.data!.bookings.map((b) => (
+            <div key={b.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 text-sm">
+              <span className="font-mono font-bold text-white">{b.reference}</span>
+              <span className="text-zinc-300">{b.venueName} · {b.startLocal}</span>
+              <span className="text-zinc-400">{b.customerName} · +{b.customerPhone}</span>
+              <span className="font-bold text-white">{jod(b.dueOnlineFils, "en")}</span>
+              <span className={b.paymentStatus === "receipt" ? "rounded-full bg-violet-500/20 px-2 text-xs text-violet-200" : "rounded-full bg-zinc-800 px-2 text-xs text-zinc-400"}>{b.paymentStatus === "receipt" ? "receipt sent" : "no receipt yet"}</span>
+              {b.receiptUrl && <a href={b.receiptUrl} target="_blank" rel="noreferrer" className="text-xs text-sky-300 underline">receipt</a>}
+              {b.receiptCheck && <span className="text-xs text-zinc-400">read: {b.receiptCheck.amountFils != null ? jod(b.receiptCheck.amountFils, "en") : "?"} to {b.receiptCheck.receiver ?? "?"}{b.receiptCheck.referenceOk ? " · code ✓" : ""}</span>}
+              <span className="ms-auto flex gap-2">
+                <button type="button" onClick={() => m.payment.mutate({ id: b.id, action: "confirm" })} className="rounded-lg bg-lime-300 px-3 py-1.5 text-xs font-bold text-black">Received</button>
+                <button type="button" onClick={() => m.payment.mutate({ id: b.id, action: "reject" })} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300">Not received</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

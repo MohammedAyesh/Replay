@@ -26,7 +26,9 @@ function waDigits(phone: string): string {
  * Call-me-back requests left on the public demo (/demo). Newest first; mark
  * one handled once someone has called.
  */
-export default function DemoLeadsTab() {
+export type DemoLeadsMode = "all" | "open" | "history";
+
+export default function DemoLeadsTab({ mode = "all" }: { mode?: DemoLeadsMode }) {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [ready, setReady] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -64,7 +66,11 @@ export default function DemoLeadsTab() {
     if (!response?.ok) void load();
   };
 
-  const visible = leads.filter((lead) => showHandled || !lead.handled);
+  const visible = mode === "open"
+    ? leads.filter((lead) => !lead.handled)
+    : mode === "history"
+      ? leads.filter((lead) => lead.handled)
+      : leads.filter((lead) => showHandled || !lead.handled);
   const open = leads.filter((lead) => !lead.handled).length;
 
   return (
@@ -75,10 +81,12 @@ export default function DemoLeadsTab() {
           <p className="text-xs text-muted-text">Call-me-back requests from replayjo.com/demo · {open} open</p>
         </div>
         <div className="flex items-center gap-2">
-          <label className="flex items-center gap-2 text-xs text-muted-text">
-            <input type="checkbox" checked={showHandled} onChange={(e) => setShowHandled(e.target.checked)} />
-            Show handled
-          </label>
+          {mode === "all" && (
+            <label className="flex items-center gap-2 text-xs text-muted-text">
+              <input type="checkbox" checked={showHandled} onChange={(e) => setShowHandled(e.target.checked)} />
+              Show handled
+            </label>
+          )}
           <button type="button" onClick={() => void load()} className="min-h-10 rounded-lg border border-line px-3 text-xs font-semibold text-text">
             Refresh
           </button>

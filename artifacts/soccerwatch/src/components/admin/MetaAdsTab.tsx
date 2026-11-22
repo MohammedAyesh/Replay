@@ -46,8 +46,7 @@ export default function MetaAdsTab() {
         <p className="text-sm text-red-400">Could not load Meta ads{query.error ? `: ${(query.error as Error).message}` : "."}</p>
       ) : (
         <>
-          <AdApprovals />
-          <AdminWallets />
+          <AdminWallets view="history" />
 
           <section className="rounded-2xl border border-line bg-surface p-4 text-sm">
             <p className="font-semibold text-text">Academies connected to Meta</p>
@@ -173,7 +172,7 @@ export default function MetaAdsTab() {
 }
 
 /** Ads academies built to run on Replay's ad account: Replay pays, so each one needs a yes here. */
-function AdApprovals() {
+export function AdApprovals() {
   const requests = useAdminAdRequests();
   const review = useReviewAdRequest();
   const [reason, setReason] = useState<Record<number, string>>({});

@@ -35,24 +35,38 @@ export function ApprovalMedia({ request }: { request: AdminAdRequest }) {
   );
 }
 
-/** Prepaid ad wallets: confirm CliQ top-ups, see balances and what Replay earned. */
-export function AdminWallets() {
+/** Prepaid ad wallets, with the review queue separated from wallet history. */
+export function AdminWallets({ view = "all" }: { view?: "all" | "pending" | "history" }) {
   const query = useAdminWallets();
   const act = useAdminWalletAction();
   const [received, setReceived] = useState<Record<number, string>>({});
   const [adjust, setAdjust] = useState<{ academyId: number | null; amount: string; note: string }>({ academyId: null, amount: "", note: "" });
   const data = query.data;
+  const showPending = view !== "history";
+  const showHistory = view !== "pending";
   return (
     <section className="rounded-2xl border border-line bg-surface p-4 text-sm" data-testid="admin-ad-wallets">
-      <p className="font-semibold text-text">Ad wallets {data && data.pending.length > 0 && <span className="ms-1 rounded-full bg-amber-300/15 px-2 text-amber-200">{data.pending.length}</span>}</p>
-      <p className="mt-0.5 text-xs text-muted-text">
-        Academies prepay ads on Replay's account. Spend is charged at Meta's figure × {data ? (data.jodPerUsd).toFixed(3) : "0.709"} JOD/USD × {data ? (1 + data.margin).toFixed(2) : "1.07"}.
-        Owners only ever see the charged amount.
-      </p>
+      {showPending && (
+        <>
+          <p className="font-semibold text-text">Ad wallet top-ups waiting for review {data && data.pending.length > 0 && <span className="ms-1 rounded-full bg-amber-300/15 px-2 text-amber-200">{data.pending.length}</span>}</p>
+          <p className="mt-0.5 text-xs text-muted-text">Confirm CliQ top-ups only after the transfer arrives.</p>
+        </>
+      )}
+      {showHistory && (
+        <>
+          <p className="font-semibold text-text">Ad wallets</p>
+          <p className="mt-0.5 text-xs text-muted-text">
+            Academies prepay ads on Replay&apos;s account. Spend is charged at Meta&apos;s figure × {data ? (data.jodPerUsd).toFixed(3) : "0.709"} JOD/USD × {data ? (1 + data.margin).toFixed(2) : "1.07"}.
+            Owners only ever see the charged amount.
+          </p>
+        </>
+      )}
       {query.isError && <p className="mt-2 text-xs text-red-400">{(query.error as Error).message}</p>}
+      {query.isLoading && <p className="mt-2 text-xs text-muted-text">Loading…</p>}
       {data && (
         <>
-          {data.pending.length > 0 && (
+          {showPending && data.pending.length === 0 && <p className="mt-3 text-xs text-muted-text">Nothing waiting.</p>}
+          {showPending && data.pending.length > 0 && (
             <ul className="mt-3 space-y-2">
               {data.pending.map((p) => (
                 <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-floodlight/40 p-2 text-xs">
@@ -70,7 +84,7 @@ export function AdminWallets() {
               ))}
             </ul>
           )}
-          {data.wallets.length > 0 && (
+          {showHistory && data.wallets.length > 0 && (
             <div className="mt-3 overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="text-muted-text"><tr className="text-start">
@@ -93,7 +107,7 @@ export function AdminWallets() {
               </table>
             </div>
           )}
-          <form className="mt-3 flex flex-wrap items-center gap-2 text-xs" onSubmit={(e) => {
+          {showHistory && <form className="mt-3 flex flex-wrap items-center gap-2 text-xs" onSubmit={(e) => {
             e.preventDefault();
             if (!adjust.academyId || !Number(adjust.amount) || !adjust.note.trim()) return;
             act.mutate({ kind: "adjust", academyId: adjust.academyId, amount: Number(adjust.amount), note: adjust.note.trim() }, { onSuccess: () => setAdjust({ academyId: null, amount: "", note: "" }) });
@@ -103,7 +117,7 @@ export function AdminWallets() {
             <input value={adjust.amount} onChange={(e) => setAdjust({ ...adjust, amount: e.target.value })} placeholder="JOD (− to debit)" className="h-8 w-32 rounded-lg border border-input bg-raised px-2 text-text" />
             <input value={adjust.note} onChange={(e) => setAdjust({ ...adjust, note: e.target.value })} placeholder="Note" className="h-8 min-w-40 flex-1 rounded-lg border border-input bg-raised px-2 text-text" />
             <button type="submit" disabled={act.isPending} className="rounded-lg bg-floodlight px-3 py-1.5 font-bold text-void">Save</button>
-          </form>
+          </form>}
           {act.isError && <p className="mt-2 text-xs text-red-400">{(act.error as Error).message}</p>}
         </>
       )}
