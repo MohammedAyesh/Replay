@@ -30,6 +30,7 @@ const TARGET_STREAMLESS_GUID = "d7f36704-5f58-42e1-8a1b-8e452e60c150";
 const EXISTING_BUNNY_GUID = `65a477cd-6639-42dd-ad06-${GUID_SUFFIX}`;
 const STALE_BUNNY_GUID = `55a477cd-6639-42dd-ad06-${GUID_SUFFIX}`;
 const NEW_BUNNY_GUID = `45a477cd-6639-42dd-ad06-${GUID_SUFFIX}`;
+const VISIBLE_BUNNY_GUID = `35a477cd-6639-42dd-ad06-${GUID_SUFFIX}`;
 let adminId: number;
 let fieldId: number;
 let recordingId: number;
@@ -153,7 +154,7 @@ describe("streamless recording admin import", () => {
     ))).toBe(false);
   });
 
-  it("imports the supplied streamless VOD metadata as a hidden 8K recording", async () => {
+  it("imports the supplied streamless VOD metadata as a visible 8K recording", async () => {
     storageDirectory = [{ ObjectName: TARGET_STREAMLESS_GUID, IsDirectory: true }];
     storageMetadata.set(TARGET_STREAMLESS_GUID, {
       id: TARGET_STREAMLESS_GUID,
@@ -180,7 +181,7 @@ describe("streamless recording admin import", () => {
       timeSlot: "18:00",
       duration: "60:00",
       videoUrl: `https://replayjo.b-cdn.net/vod/${TARGET_STREAMLESS_GUID}/8k.m3u8`,
-      isVisible: false,
+      isVisible: true,
     });
     importedRecordingIds.push(rows[0].id);
 
@@ -192,6 +193,28 @@ describe("streamless recording admin import", () => {
     expect(repeated.body).toMatchObject({ storageImported: 0, storageSkipped: 1 });
     expect(await db.select().from(recordingsTable)
       .where(like(recordingsTable.videoUrl, `%/${TARGET_STREAMLESS_GUID}/%`))).toHaveLength(1);
+  });
+
+  it("imports new Bunny Stream recordings as visible", async () => {
+    bunnyVideos = [{
+      guid: VISIBLE_BUNNY_GUID,
+      title: "cam1_2026-11-22_20:00",
+      length: 3600,
+      status: 4,
+    }];
+
+    const response = await request(app).post("/api/admin/recordings/import").send({}).expect(200);
+    expect(response.body.imported).toBe(1);
+    const [recording] = await db.select().from(recordingsTable)
+      .where(like(recordingsTable.videoUrl, `%/${VISIBLE_BUNNY_GUID}/%`));
+    expect(recording).toMatchObject({
+      fieldId,
+      court: "cam1",
+      date: "2026-11-22",
+      timeSlot: "20:00",
+      isVisible: true,
+    });
+    importedRecordingIds.push(recording.id);
   });
 
   it("never overwrites or deletes existing Bunny recordings during import", async () => {

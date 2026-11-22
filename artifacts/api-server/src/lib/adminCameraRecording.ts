@@ -151,7 +151,7 @@ export async function registerCompletedAdminCameraJob(
     timeSlot: start.time,
     duration: secondsLabel(durationSeconds),
     videoUrl,
-    isVisible: false,
+    isVisible: true,
   });
   return { recordingId: result.id, created: result.created };
 }

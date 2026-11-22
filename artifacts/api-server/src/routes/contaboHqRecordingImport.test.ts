@@ -130,7 +130,7 @@ describe("completed Admin HQ jobs", () => {
       timeSlot: "18:00",
       duration: "60:00",
       videoUrl: `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/8k.m3u8`,
-      isVisible: false,
+      isVisible: true,
     });
     recordingIds.push(recording.id);
 
@@ -156,7 +156,7 @@ describe("completed Admin HQ jobs", () => {
       timeSlot: "20:00",
       duration: "60:00",
       videoUrl: `https://replayjo.b-cdn.net/${STREAM_VIDEO_ID}/playlist.m3u8`,
-      isVisible: false,
+      isVisible: true,
     });
     recordingIds.push(recording.id);
   });

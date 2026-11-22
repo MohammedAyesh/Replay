@@ -60,7 +60,6 @@ import {
 } from "../lib/bunny";
 import { extractBunnyVideoId } from "../lib/publicFootage";
 import { courtFromCamera, ensureRecordingForVideo, ensureRecordingRowForVideo } from "../lib/liveAnalysis";
-import { isOwnerRequestedRecordingTitle } from "../lib/recordingVisibility";
 import { probeExportObject } from "../lib/backupExport";
 import { getStorageConfig as getBannerStorageConfig, isValidBannerId, type BannerJson } from "./banners";
 import { logger } from "../lib/logger";
@@ -1934,7 +1933,7 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
       timeSlot,
       duration: `${mins}:${String(secs).padStart(2, "0")}`,
       videoUrl: `https://${BUNNY_CDN_HOSTNAME}/${guid}/playlist.m3u8`,
-      isVisibleByDefault: isOwnerRequestedRecordingTitle(title),
+      isVisibleByDefault: true,
     };
   }
 
@@ -2084,7 +2083,7 @@ router.post("/admin/recordings/import", async (req, res): Promise<void> => {
           timeSlot: start.time,
           duration: `${Math.floor(roundedSeconds / 60)}:${String(roundedSeconds % 60).padStart(2, "0")}`,
           videoUrl: storageRenditionPlaylistUrl(metadata.videoId, "8k"),
-          isVisible: false,
+          isVisible: true,
         });
         if (result.created) storageImported++;
         else storageSkipped++;
