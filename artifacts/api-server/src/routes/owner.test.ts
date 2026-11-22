@@ -425,7 +425,7 @@ describe("owner request status sync", () => {
       .where(like(recordingsTable.videoUrl, `%/${completedVideoId}/%`));
     expect(recording).toMatchObject({
       fieldId: fieldAId,
-      isVisible: false,
+      isVisible: true,
     });
     expect(recording.videoUrl).toContain(`/${completedVideoId}/playlist.m3u8`);
   });

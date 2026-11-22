@@ -37,7 +37,7 @@ function durationLabel(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Ensures a completed booking has a hidden recordings row for its video. */
+/** Ensures a completed booking has a recordings row for its video. */
 export async function ensureRecordingForVideo(
   row: FootageRequest,
   videoId: string,
@@ -45,18 +45,13 @@ export async function ensureRecordingForVideo(
   streamlessStorage = false,
 ): Promise<number> {
   const [existing] = await db
-    .select({ id: recordingsTable.id, isVisible: recordingsTable.isVisible })
+    .select({ id: recordingsTable.id })
     .from(recordingsTable)
     .where(like(recordingsTable.videoUrl, `%/${videoId}/%`))
     .limit(1);
-  if (existing) {
-    if (row.academyId === null && existing.isVisible) {
-      await db.update(recordingsTable)
-        .set({ isVisible: false })
-        .where(eq(recordingsTable.id, existing.id));
-    }
-    return existing.id;
-  }
+  // Keep an existing visibility choice intact. Owner-requested recordings are
+  // visible on creation; admins can hide them explicitly afterwards.
+  if (existing) return existing.id;
   const [date, time = ""] = row.startLocal.trim().split(/\s+/);
   const [inserted] = await db
     .insert(recordingsTable)
@@ -69,7 +64,7 @@ export async function ensureRecordingForVideo(
       videoUrl: streamlessStorage
         ? storageRenditionPlaylistUrl(videoId, "8k")
         : `https://${BUNNY_CDN_HOSTNAME}/${videoId}/playlist.m3u8`,
-      isVisible: false,
+      isVisible: row.academyId === null,
     })
     .returning({ id: recordingsTable.id });
   return inserted.id;

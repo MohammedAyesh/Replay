@@ -118,7 +118,7 @@ describe("streamless recording admin import", () => {
     ))).toBe(false);
   });
 
-  it("backfills missing ready and partial owner rows once, keeping them hidden", async () => {
+  it("backfills owner rows visible by default and preserves explicit hides", async () => {
     const [ready] = await db.insert(footageRequestsTable).values({
       fieldId,
       cameraId: "cam1",
@@ -170,28 +170,32 @@ describe("streamless recording admin import", () => {
     expect(readyRows).toHaveLength(1);
     expect(partialRows).toHaveLength(1);
     const [existingOwnerRow] = await db.select().from(recordingsTable).where(eq(recordingsTable.id, recordingId));
-    expect(existingOwnerRow.isVisible).toBe(false);
+    expect(existingOwnerRow.isVisible).toBe(true);
     expect(readyRows[0]).toMatchObject({
       fieldId,
       court: "cam1",
       date: "2026-11-16",
       timeSlot: "21:30",
-      isVisible: false,
+      isVisible: true,
     });
     expect(readyRows[0].videoUrl).toContain(`/vod/${OWNER_VIDEO_GUID}/8k.m3u8`);
-    expect(partialRows[0]).toMatchObject({ court: "cam2", isVisible: false });
+    expect(partialRows[0]).toMatchObject({ court: "cam2", isVisible: true });
     backfilledRecordingIds = [readyRows[0].id, partialRows[0].id];
     const listed = await request(app).get("/api/admin/recordings").expect(200);
     expect(listed.body.find((row: { id: number }) => row.id === readyRows[0].id)).toMatchObject({
       ownerBookingTitle: `cam1_owner-${ready.id}_2026-11-16_21:30`,
       hasUhdPlayback: true,
       has8kPlayback: true,
-      isVisible: false,
+      isVisible: true,
     });
 
+    await request(app).patch(`/api/admin/recordings/${readyRows[0].id}`)
+      .send({ isVisible: false }).expect(200);
     const repeated = await request(app).post("/api/admin/recordings/import").send({}).expect(200);
     expect(repeated.body.ownerBackfilled).toBe(0);
-    expect(await db.select().from(recordingsTable)
-      .where(like(recordingsTable.videoUrl, `%/${OWNER_VIDEO_GUID}/%`))).toHaveLength(1);
+    const afterHide = await db.select().from(recordingsTable)
+      .where(like(recordingsTable.videoUrl, `%/${OWNER_VIDEO_GUID}/%`));
+    expect(afterHide).toHaveLength(1);
+    expect(afterHide[0].isVisible).toBe(false);
   });
 });

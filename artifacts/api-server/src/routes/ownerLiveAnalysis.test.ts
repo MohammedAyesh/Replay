@@ -237,7 +237,7 @@ describe("analysing bookings during the match", () => {
     expect(done.status).toBe("ready");
     const { recs, jobs } = await jobsFor(GUID_ON);
     expect(recs).toHaveLength(1);
-    expect(recs[0]).toMatchObject({ fieldId, court: "cam1", date: "2020-01-02", timeSlot: "22:00", isVisible: false });
+    expect(recs[0]).toMatchObject({ fieldId, court: "cam1", date: "2020-01-02", timeSlot: "22:00", isVisible: true });
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ recordingId: recs[0].id, status: "queued", matchStartSeconds: 0 });
     expect(jobs[0].sourceRecordingIds).toEqual([recs[0].id]);
@@ -411,7 +411,7 @@ describe("analysing bookings during the match", () => {
     expect(recordPosts).toHaveLength(0);
   });
 
-  it("creates a hidden Storage recording but queues no analysis while the setting is off", async () => {
+  it("creates a visible owner Storage recording but queues no analysis while the setting is off", async () => {
     await setLive(false);
     const row = await booking(`vps-off-${TAG}`);
     videoForJob.set(row.vpsJobId!, GUID_OFF);
@@ -423,7 +423,7 @@ describe("analysing bookings during the match", () => {
     expect(done.status).toBe("ready");
     const { recs, jobs } = await jobsFor(GUID_OFF);
     expect(recs).toHaveLength(1);
-    expect(recs[0]).toMatchObject({ isVisible: false, fieldId, court: "cam1", date: "2020-01-02", timeSlot: "22:00" });
+    expect(recs[0]).toMatchObject({ isVisible: true, fieldId, court: "cam1", date: "2020-01-02", timeSlot: "22:00" });
     expect(recs[0].videoUrl).toMatch(new RegExp(`/vod/${GUID_OFF}/8k\\.m3u8$`));
     expect(jobs).toHaveLength(0);
   });
