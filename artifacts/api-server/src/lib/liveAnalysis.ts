@@ -41,15 +41,22 @@ export async function ensureRecordingRowForVideo(
   rawVideoId: string,
   values: RecordingVideoRowInput,
 ): Promise<{ id: number; created: boolean }> {
-  const videoId = normalizeUhdVideoGuid(rawVideoId);
+  const trimmedVideoId = rawVideoId.trim();
+  // New Storage imports and Admin camera jobs use Bunny GUIDs. Older owner
+  // footage records can carry opaque path-safe IDs, so keep supporting those
+  // instead of making the shared recording helper break legacy completions.
+  const videoId = normalizeUhdVideoGuid(trimmedVideoId)
+    ?? (/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(trimmedVideoId) ? trimmedVideoId : null);
   if (!videoId) throw new Error("Invalid recording video ID");
+  const lockId = videoId.toLowerCase();
+  const likeVideoId = videoId.replace(/[\\%_]/g, "\\$&");
 
   return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${videoId}))`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockId}))`);
     const [existing] = await tx
       .select({ id: recordingsTable.id })
       .from(recordingsTable)
-      .where(ilike(recordingsTable.videoUrl, `%/${videoId}/%`))
+      .where(ilike(recordingsTable.videoUrl, `%/${likeVideoId}/%`))
       .limit(1);
     if (existing) return { id: existing.id, created: false };
 
