@@ -75,6 +75,7 @@ import {
   isUhdPlaylistAvailable,
   isStreamlessStorageUrl,
   hasSavedPlaybackPreference,
+  readPlaylistFrameRate,
   readUhdPlaybackPreference,
   directStoragePlaylistForSourceUrl,
   writeUhdPlaybackPreference,
@@ -95,7 +96,7 @@ import {
   type HlsQualityLevel,
 } from "./qualityPicker";
 import {
-  FRAME_DURATION_SECONDS,
+  DEFAULT_FRAME_RATE,
   PLAYBACK_SPEEDS,
   playbackSpeedForKey,
   playbackStepForKey,
@@ -155,6 +156,8 @@ export type ClipPlayerProps = {
   proxySrc?: string;
   /** Quality to use when no explicit playback preference has been saved. */
   defaultPlaybackQuality?: "8k" | "4k" | "hd";
+  /** Source rate from the recording manifest, when the caller already has it. */
+  frameRate?: number;
   /** Same-origin progressive MP4 fallback, tried only after an HLS retry fails. */
   fallbackSrc?: string;
   /** Authorized original camera HLS playlist; Stream remains the fallback/export source. */
@@ -339,6 +342,7 @@ export function ClipPlayer({
   src,
   proxySrc,
   defaultPlaybackQuality,
+  frameRate,
   fallbackSrc,
   uhdPlaybackUrl: suppliedUhdPlaybackUrl,
   directStoragePlayback,
@@ -594,9 +598,15 @@ export function ClipPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [qualityLevels, setQualityLevels] = useState<Array<{ width: number; height: number; bitrate: number; index: number }>>([]);
+  const [qualityLevels, setQualityLevels] = useState<Array<{ width: number; height: number; bitrate: number; frameRate?: number; index: number }>>([]);
   const [activeQuality, setActiveQuality] = useState(-1);
   const [playingQuality, setPlayingQuality] = useState(-1);
+  const detectedFrameRate = qualityLevels.find((level) => level.index === playingQuality)?.frameRate
+    ?? qualityLevels.find((level) => level.frameRate && level.frameRate > 0)?.frameRate;
+  const knownSourceFrameRate = typeof frameRate === "number" && Number.isFinite(frameRate) && frameRate > 0
+    ? frameRate
+    : detectedFrameRate;
+  const sourceFrameRate = knownSourceFrameRate ?? DEFAULT_FRAME_RATE;
   const [showQualityPicker, setShowQualityPicker] = useState(false);
   const [sourceStage, setSourceStageState] = useState<PlaybackSourceStage>(initialSourceStage);
   const [uhdAvailable, setUhdAvailable] = useState(false);
@@ -700,12 +710,13 @@ export function ClipPlayer({
     }
 
     void (async () => {
+      const capabilityFrameRate = knownSourceFrameRate ?? (await readPlaylistFrameRate(src)) ?? DEFAULT_FRAME_RATE;
       const [available4k, available8k, availableH264] = await Promise.all([
         uhdSrc
-          ? Promise.all([canDecodeUhd(element), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
+          ? Promise.all([canDecodeUhd(element, undefined, capabilityFrameRate), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
           : Promise.resolve(false),
-        canUse8kPlayback(element, eightKSrc),
-        canUseH264Playback(element, h264Src),
+        canUse8kPlayback(element, eightKSrc, undefined, undefined, capabilityFrameRate),
+        canUseH264Playback(element, h264Src, undefined, undefined, capabilityFrameRate),
       ]);
       if (!active) return;
       setUhdAvailable(available4k);
@@ -738,6 +749,7 @@ export function ClipPlayer({
     isLive,
     playbackAttempt,
     setPlaybackSourceStage,
+    sourceFrameRate,
     src,
     streamSourceStage,
     streamlessStorage,
@@ -1402,7 +1414,7 @@ export function ClipPlayer({
           setQualityLevels(allowed
             .map((index) => {
               const level = hls.levels[index];
-              return { width: level.width, height: level.height, bitrate: level.bitrate, index };
+              return { width: level.width, height: level.height, bitrate: level.bitrate, frameRate: level.frameRate, index };
             })
             .sort((a, b) => b.width - a.width || b.height - a.height || b.bitrate - a.bitrate));
         });
@@ -1602,7 +1614,7 @@ export function ClipPlayer({
     const target = event.target as HTMLElement;
     if (clipMode !== "idle" || target.closest("input, select, textarea, [contenteditable='true']")) return;
     const shortcutSpeed = playbackSpeedForKey(event.key);
-    const shortcutStep = playbackStepForKey(event.key, event.shiftKey);
+    const shortcutStep = playbackStepForKey(event.key, event.shiftKey, sourceFrameRate);
     if (target.closest("button") && shortcutSpeed == null && shortcutStep == null) return;
     if (shortcutSpeed != null) {
       event.preventDefault();

@@ -34,7 +34,7 @@ function cropsForTrack(crops: Record<string, string>, trackId: string): FrameCro
 
 /** Select a crop from this exact track, preferring crops inside the piece's span. */
 export function pictureForPiece(
-  chunk: Pick<Chunk, "crops" | "start">,
+  chunk: Pick<Chunk, "crops" | "start" | "startFrame" | "frameRate">,
   piece: AnyPiece | null | undefined,
   targetTime: number,
   frameRate: number,
@@ -44,7 +44,9 @@ export function pictureForPiece(
   const trackId = piece.manual ? piece.src : piece.id;
   if (!trackId) return null;
 
-  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
+  const fps = chunk.frameRate && chunk.frameRate > 0
+    ? chunk.frameRate
+    : Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
   const start = Math.min(piece.t0, piece.t1);
   const end = Math.max(piece.t0, piece.t1);
   const target = Number.isFinite(targetTime) ? targetTime : (start + end) / 2;
@@ -54,7 +56,9 @@ export function pictureForPiece(
   const rangeStart = Math.max(start, Math.min(end, requestedRange[0]));
   const rangeEnd = Math.max(rangeStart, Math.max(start, Math.min(end, requestedRange[1])));
   const candidates = cropsForTrack(chunk.crops, trackId).map(({ key, frame }) => {
-    const localTime = frame / fps - chunk.start;
+    const localTime = chunk.startFrame === undefined
+      ? frame / fps - chunk.start
+      : (frame - chunk.startFrame) / fps;
     const inSpan = localTime >= rangeStart - 0.01 && localTime <= rangeEnd + 0.01;
     const spanDistance = Math.max(rangeStart - localTime, 0, localTime - rangeEnd);
     return { key, localTime, inSpan, spanDistance };

@@ -852,14 +852,15 @@ describe("gameFromManifest", () => {
     videoStartSeconds: 30,
     matchOffset: 5,
     segments: [
-      { index: 1, startSeconds: 600, endSeconds: 1200 },
-      { index: 0, startSeconds: 0, endSeconds: 600 },
+      { index: 1, startFrame: 12000, startSeconds: 600, endSeconds: 1200, frameRate: 25 },
+      { index: 0, startFrame: 0, startSeconds: 0, endSeconds: 600, frameRate: 20 },
     ],
   } as unknown as TrackingManifest;
 
   it("orders chunks and marks the gaps between in-play spans as out of play", () => {
     const g = gameFromManifest(manifest, [[10, 300], [302, 900], [1000, 1150]]);
     expect(g.chunks.map((c) => c.k)).toEqual([0, 1]);
+    expect(g.chunks.map((c) => c.frameRate)).toEqual([20, 25]);
     expect(g.total).toBe(1200);
     // the 2 s gap is too short to mark
     expect(g.outOfPlay).toEqual([[0, 10], [900, 1000], [1150, 1200]]);
@@ -953,6 +954,24 @@ describe("buildChunk at the end of a block", () => {
     const chunk = buildChunk({ k: 0, start: 0, dur: 600, frameRate: fps, tracks: [{ id: "A", boxes }], crossings: [], sprites: {} });
     // Otherwise "Where were you?" asks about a hole at 9:59.65 that is the same player.
     expect(chunk.pieces.A.t1).toBeGreaterThan(599.9);
+  });
+
+  it("uses a segment's start frame and source rate for local overlay time", () => {
+    const chunk = buildChunk({
+      k: 1,
+      start: 10,
+      startFrame: 250,
+      dur: 2,
+      frameRate: 25,
+      tracks: [{
+        id: "A",
+        boxes: [250, 275, 300].map((frame) => ({ frame, x: 100, y: 400, w: 40, h: 100 })),
+      }],
+      crossings: [{ frame: 275, trackId: "A", otherTrackId: "B" }],
+      sprites: {},
+    });
+    expect(chunk.ov.A.map(([time]) => time)).toEqual([0, 1, 2]);
+    expect(chunk.crossings).toEqual([{ t: 1, a: "A", b: "B" }]);
   });
 });
 

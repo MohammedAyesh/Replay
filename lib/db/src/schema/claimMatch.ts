@@ -102,6 +102,8 @@ export type TrackingManifest = {
     endFrame: number;
     startSeconds: number;
     endSeconds: number;
+    /** Source rate for this segment, when it differs from the manifest-wide rate. */
+    frameRate?: number;
     objectPath: string;
     /** crop strips for the identity board, when the bundle carried them */
     spritesPath?: string;

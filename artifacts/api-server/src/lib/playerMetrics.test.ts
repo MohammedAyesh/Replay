@@ -4,7 +4,7 @@ import { buildPlayerMetrics, type ClaimedRange } from "./playerMetrics";
 
 // A long 4000×200 px strip of 400×20 m: 1 px = 0.1 m in both directions, room for a minute of running.
 const FPS = 20;
-const manifest = {
+const manifestData = {
   frameRate: FPS,
   width: 4000,
   height: 200,
@@ -20,7 +20,8 @@ const manifest = {
       [{ x: 0, y: 20 }, { x: 400, y: 20 }],
     ],
   },
-} as never;
+};
+const manifest = manifestData as never;
 
 type Box = { frame: number; x: number; y: number; w: number; h: number };
 
@@ -43,6 +44,40 @@ function topSpeed(tracks: Array<{ id: string; boxes: Box[] }>, claimed: ClaimedR
 const whole = (id: string, boxes: Box[]): ClaimedRange => ({ trackId: id, fromFrame: boxes[0].frame, toFrame: boxes.at(-1)!.frame });
 
 describe("top speed", () => {
+  it("uses each segment's frame rate and time anchor for speed and distance", () => {
+    const fps = 25;
+    const boxes = Array.from({ length: 30 * fps + 1 }, (_, index) =>
+      box(1_000 + index, 20 + (index / fps) * 5 * 10));
+    const segmentManifest = {
+      ...manifestData,
+      segments: [{
+        index: 2,
+        startFrame: 1_000,
+        endFrame: 1_000 + boxes.length,
+        startSeconds: 50,
+        endSeconds: 80,
+        frameRate: fps,
+      }],
+    } as never;
+    const segments = [{
+      segmentIndex: 2,
+      tracks: [{ id: "s2:t1", boxes }],
+    }] as never;
+    const metrics = buildPlayerMetrics(
+      segmentManifest,
+      segments,
+      [{ trackId: "s2:t1", fromFrame: 1_000, toFrame: 1_000 + boxes.length - 1 }],
+      30, 0, 0, 0, 0, 0, 0, [],
+      { bucketOfFrame: (_frame, segmentIndex) => segmentIndex ?? -1 },
+    );
+
+    expect(metrics.adminPlayerStats.topSpeedMetresPerSecond).toBeCloseTo(5, 1);
+    expect(metrics.distanceMetres).toBeGreaterThan(130);
+    expect(metrics.distanceMetres).toBeLessThan(160);
+    expect(metrics.timing?.topSpeedSegmentIndex).toBe(2);
+    expect(Object.keys(metrics.timing?.distanceByBucket ?? {})).toContain("2");
+  });
+
   it("reads a steady run", () => {
     const boxes = run(0, 30, 6);
     const result = topSpeed([{ id: "t1", boxes }], [whole("t1", boxes)], 30);

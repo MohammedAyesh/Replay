@@ -1222,6 +1222,7 @@ router.post("/recordings/:id/claim-match/chain/tap", async (req, res): Promise<v
   const current = chainOf(ctx.manifest, ctx.identityId);
   const next = extendChain(current, ctx.tracksById, trackId, frame, {
     decisions: ctx.manifest.identityDecisions,
+    frameRate: ctx.manifest.frameRate,
     identities: (ctx.manifest.identities ?? [])
       .filter((item) => item.id !== ctx.identityId)
       .map((item) => ({ id: item.id, parts: item.parts })),

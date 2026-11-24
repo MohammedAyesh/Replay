@@ -14,6 +14,32 @@ import { OUT, overlapSeconds, union, type ManualPiece } from "./model";
 export type ChainPartOut = { trackId: string; fromFrame: number; toFrame: number };
 export type RosterPartIn = { trackId: string; fromFrame: number; toFrame: number };
 
+function chunkRate(ctx: Ctx, k: number): number {
+  const rate = ctx.CH[k]?.frameRate ?? ctx.game.chunks.find((chunk) => chunk.k === k)?.frameRate ?? ctx.game.frameRate;
+  return Number.isFinite(rate) && rate > 0 ? rate : 20;
+}
+
+function frameAtChunkTime(ctx: Ctx, k: number, time: number): number {
+  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const fps = chunkRate(ctx, k);
+  const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
+  return anchor + Math.round((time - (meta?.start ?? 0)) * fps);
+}
+
+function frameAtChunkTimeCeil(ctx: Ctx, k: number, time: number): number {
+  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const fps = chunkRate(ctx, k);
+  const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
+  return anchor + Math.ceil((time - (meta?.start ?? 0)) * fps);
+}
+
+function timeAtChunkFrame(ctx: Ctx, k: number, frame: number): number {
+  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const fps = chunkRate(ctx, k);
+  const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
+  return (meta?.start ?? 0) + (frame - anchor) / fps;
+}
+
 /** Drop sub-10-second roster fragments that overlap a longer piece in the same card/chunk. */
 export function dropOverlappingShortRosterParts(
   parts: RosterPartIn[],
@@ -43,7 +69,7 @@ export function materializeRosterParts(ctx: Ctx, k: number): void {
   const answers = Y(ctx, k);
   const pending = answers.rosterParts ?? [];
   const unresolved: typeof pending = [];
-  const fps = ctx.game.frameRate > 0 ? ctx.game.frameRate : 20;
+  const fps = chunk.frameRate > 0 ? chunk.frameRate : chunkRate(ctx, k);
 
   for (const part of pending) {
     const id = rosterManualId(part);
@@ -53,8 +79,9 @@ export function materializeRosterParts(ctx: Ctx, k: number): void {
       unresolved.push(part);
       continue;
     }
-    const t0 = Math.max(source.t0, part.fromFrame / fps - chunk.start);
-    const t1 = Math.min(source.t1, part.toFrame / fps - chunk.start);
+    const anchor = chunk.startFrame ?? Math.round(chunk.start * fps);
+    const t0 = Math.max(source.t0, (part.fromFrame - anchor) / fps);
+    const t1 = Math.min(source.t1, (part.toFrame - anchor) / fps);
     if (t1 <= t0) {
       unresolved.push(part);
       continue;
@@ -90,10 +117,10 @@ export function seedRosterParts(ctx: Ctx, k: number, parts: RosterPartIn[]): voi
 export function rosterPartSeconds(ctx: Ctx, k: number, parts: RosterPartIn[]): number {
   const chunk = ctx.game.chunks.find((candidate) => candidate.k === k);
   if (!chunk || !parts.length) return 0;
-  const fps = ctx.game.frameRate > 0 ? ctx.game.frameRate : 20;
+  const fps = chunkRate(ctx, k);
   const ranges = union(parts.flatMap((part) => {
-    const start = Math.max(chunk.start, part.fromFrame / fps);
-    const end = Math.min(chunk.start + chunk.dur, part.toFrame / fps);
+    const start = Math.max(chunk.start, timeAtChunkFrame(ctx, k, part.fromFrame));
+    const end = Math.min(chunk.start + chunk.dur, timeAtChunkFrame(ctx, k, part.toFrame));
     return end > start ? [[start, end] as [number, number]] : [];
   }));
   const out = union(ctx.S.off.filter((range) => OUT(range[2])).map(([start, end]) => [start, end] as [number, number]));
@@ -126,13 +153,12 @@ export function firstRosterChunk(
 }
 
 export function chainParts(ctx: Ctx): ChainPartOut[] {
-  const fps = ctx.game.frameRate > 0 ? ctx.game.frameRate : 20;
   const windows = ctx.S.windowRanges ?? [];
-  const clip = (fromFrame: number, toFrame: number): Array<[number, number]> => {
+  const clip = (k: number, fromFrame: number, toFrame: number): Array<[number, number]> => {
     if (!windows.length) return [[fromFrame, toFrame]];
     return windows.flatMap(([start, end]) => {
-      const from = Math.max(fromFrame, Math.ceil(start * fps));
-      const to = Math.min(toFrame, Math.ceil(end * fps) - 1);
+      const from = Math.max(fromFrame, frameAtChunkTimeCeil(ctx, k, start));
+      const to = Math.min(toFrame, frameAtChunkTimeCeil(ctx, k, end) - 1);
       return to > from ? [[from, to] as [number, number]] : [];
     });
   };
@@ -141,22 +167,23 @@ export function chainParts(ctx: Ctx): ChainPartOut[] {
     const k = Number(key);
     const y = ctx.S.you[key];
     const chunk = ctx.CH[k];
+    const fps = chunkRate(ctx, k);
     if (y.skipped) continue;
     if (chunk) {
       for (const p of kept(ctx, k)) {
         const trackId = p.manual ? p.src : p.id;
         if (!trackId) continue;
-        const from = Math.round((chunk.start + p.t0) * fps);
-        const to = Math.round((chunk.start + p.t1) * fps);
+        const from = frameAtChunkTime(ctx, k, chunk.start + p.t0);
+        const to = frameAtChunkTime(ctx, k, chunk.start + p.t1);
         if (to <= from) continue;
-        byTrack.set(trackId, [...(byTrack.get(trackId) ?? []), ...clip(from, to)]);
+        byTrack.set(trackId, [...(byTrack.get(trackId) ?? []), ...clip(k, from, to)]);
       }
     }
     for (const part of y.rosterParts ?? []) {
       if (part.toFrame <= part.fromFrame) continue;
       byTrack.set(part.trackId, [
         ...(byTrack.get(part.trackId) ?? []),
-        ...clip(part.fromFrame, part.toFrame),
+        ...clip(k, part.fromFrame, part.toFrame),
       ]);
     }
   }

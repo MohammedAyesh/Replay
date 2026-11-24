@@ -9219,6 +9219,10 @@ components:
         endSeconds:
           type: number
           minimum: 0
+        frameRate:
+          type: number
+          exclusiveMinimum: 0
+          description: The source frame rate for this segment; falls back to the manifest rate when absent.
         objectPath:
           type: string
         spritesPath:

@@ -63,6 +63,16 @@ describe("detected game sessions", () => {
     )).toBe(50);
   });
 
+  it("converts claimed frames with the rate and time anchor of their segment", () => {
+    expect(claimCoverageForWindow(
+      [{ trackId: "s2:player", fromFrame: 100, toFrame: 199 }],
+      20,
+      [20, 24],
+      [],
+      (frame) => 20 + (frame - 100) / 25,
+    )).toBe(100);
+  });
+
   it("formats a detected game's clock range in Amman across midnight", () => {
     expect(detectedGameTimeRange(
       { ...games[0], startSeconds: 3_600, endSeconds: 5_400 },

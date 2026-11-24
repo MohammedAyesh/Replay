@@ -78,9 +78,10 @@ export function buildBallPath(
   if (!(fps > 0) || !(manifest.width > 0) || !(manifest.height > 0)) return null;
   const offset = manifest.videoStartSeconds ?? 0;
   const samples = sidecars.flatMap((raw, i) => {
-    const parsed = parseBallSidecar(raw, i);
+    const segmentFrameRate = manifest.segments?.find((segment) => segment.index === i)?.frameRate ?? fps;
+    const parsed = parseBallSidecar(raw, i, segmentFrameRate);
     return (parsed?.ball ?? []).map(([frame, x, y]) => [
-      Math.round((frame / fps + offset) * 100) / 100,
+      Math.round((frame / (parsed?.fps ?? segmentFrameRate) + offset) * 100) / 100,
       Math.round((x / manifest.width) * 1000) / 1000,
       Math.round((y / manifest.height) * 1000) / 1000,
     ] as [number, number, number]);

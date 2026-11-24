@@ -1243,6 +1243,8 @@ export const getClaimMatchResponseManifestSegmentsItemStartSecondsMin = 0;
 
 export const getClaimMatchResponseManifestSegmentsItemEndSecondsMin = 0;
 
+export const getClaimMatchResponseManifestSegmentsItemFrameRateExclusiveMin = 0;
+
 
 export const getClaimMatchResponseManifestPitchModelCalibratedAspectRatioExclusiveMin = 0;
 
@@ -1305,6 +1307,7 @@ export const GetClaimMatchResponse = zod.object({
   "endFrame": zod.number().min(getClaimMatchResponseManifestSegmentsItemEndFrameMin),
   "startSeconds": zod.number().min(getClaimMatchResponseManifestSegmentsItemStartSecondsMin),
   "endSeconds": zod.number().min(getClaimMatchResponseManifestSegmentsItemEndSecondsMin),
+  "frameRate": zod.number().gt(getClaimMatchResponseManifestSegmentsItemFrameRateExclusiveMin).optional().describe('The source frame rate for this segment; falls back to the manifest rate when absent.'),
   "objectPath": zod.string(),
   "spritesPath": zod.string().optional().describe('Object path of the crop strips for the identity board, when the bundle carried them.'),
   "jerseyPath": zod.string().optional().describe('Object path of normalized shirt-number readings for this segment, when present.')
@@ -1981,6 +1984,8 @@ export const replaceTrackingBundleResponseSegmentRangesItemStartSecondsMin = 0;
 
 export const replaceTrackingBundleResponseSegmentRangesItemEndSecondsMin = 0;
 
+export const replaceTrackingBundleResponseSegmentRangesItemFrameRateExclusiveMin = 0;
+
 export const replaceTrackingBundleResponsePitchModelOneGridRowsMin = 2;
 
 export const replaceTrackingBundleResponsePitchModelOneGridColumnsMin = 2;
@@ -2006,6 +2011,7 @@ export const ReplaceTrackingBundleResponse = zod.object({
   "endFrame": zod.number().min(replaceTrackingBundleResponseSegmentRangesItemEndFrameMin),
   "startSeconds": zod.number().min(replaceTrackingBundleResponseSegmentRangesItemStartSecondsMin),
   "endSeconds": zod.number().min(replaceTrackingBundleResponseSegmentRangesItemEndSecondsMin),
+  "frameRate": zod.number().gt(replaceTrackingBundleResponseSegmentRangesItemFrameRateExclusiveMin).optional().describe('The source frame rate for this segment; falls back to the manifest rate when absent.'),
   "objectPath": zod.string(),
   "spritesPath": zod.string().optional().describe('Object path of the crop strips for the identity board, when the bundle carried them.'),
   "jerseyPath": zod.string().optional().describe('Object path of normalized shirt-number readings for this segment, when present.')

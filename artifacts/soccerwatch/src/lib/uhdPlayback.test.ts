@@ -10,6 +10,7 @@ import {
   canUseUhdPlayback,
   createUhdStallGuard,
   isUhdPlaylistAvailable,
+  readPlaylistFrameRate,
   isStreamlessStorageUrl,
   readUhdPlaybackPreference,
   RECORDED_PLAYBACK_STAGE_ORDER,
@@ -129,6 +130,22 @@ describe("recorded UHD playback eligibility and fallback", () => {
     expect(await canDecodeUhd({
       canPlayType: (type: string) => type === "application/vnd.apple.mpegurl" ? "maybe" : "",
     })).toBe(false);
+  });
+
+  it("uses a known recording rate for decode capability checks", async () => {
+    const decodingInfo = vi.fn().mockResolvedValue({ supported: true, smooth: true });
+    await canDecodeUhd({ canPlayType: () => "" }, { decodingInfo }, 25);
+    expect(decodingInfo).toHaveBeenCalledWith(expect.objectContaining({
+      video: expect.objectContaining({ framerate: 25 }),
+    }));
+  });
+
+  it("reads the declared source rate from an HLS master playlist", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,FRAME-RATE=25.000\n",
+    });
+    await expect(readPlaylistFrameRate("/master.m3u8", fetcher)).resolves.toBe(25);
   });
 
   it("requires MediaCapabilities to confirm smooth HEVC decoding for MSE", async () => {

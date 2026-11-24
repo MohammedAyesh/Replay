@@ -224,16 +224,56 @@ export async function roomsForRecording(recordingId: number): Promise<Array<{ ro
 
 function partsOf(manifest: TrackingManifest, userId: number, recordingId: number): ClaimedPart[] {
   const identity = (manifest.identities ?? []).find((item) => item.id === claimIdentityId(userId, recordingId));
-  return (identity?.parts ?? []).map((p) => ({ trackId: p.trackId, fromFrame: p.fromFrame, toFrame: p.toFrame }));
+  return (identity?.parts ?? []).map((p) => {
+    const segmentIndex = /^s(\d+):/.exec(p.trackId)?.[1];
+    return {
+      trackId: p.trackId,
+      fromFrame: p.fromFrame,
+      toFrame: p.toFrame,
+      ...(segmentIndex === undefined ? {} : { segmentIndex: Number(segmentIndex) }),
+    };
+  });
 }
 
 /** Claimed parts clipped to a window of the recording (a booking shorter than the hour). */
-function clipParts(parts: ClaimedPart[], fromSeconds: number, toSeconds: number, fps: number): ClaimedPart[] {
-  const a = Math.floor(fromSeconds * fps);
-  const b = Math.ceil(toSeconds * fps);
-  return parts
-    .map((p) => ({ trackId: p.trackId, fromFrame: Math.max(p.fromFrame, a), toFrame: Math.min(p.toFrame, b) }))
-    .filter((p) => p.toFrame > p.fromFrame);
+function clipParts(parts: ClaimedPart[], fromSeconds: number, toSeconds: number, manifest: TrackingManifest): ClaimedPart[] {
+  return parts.map((part) => {
+    const segment = part.segmentIndex === undefined
+      ? undefined
+      : manifest.segments?.find((item) => item.index === part.segmentIndex);
+    const declaredRate = segment?.frameRate ?? manifest.frameRate;
+    const fps = declaredRate > 0 ? declaredRate : 20;
+    const startFrame = segment?.startFrame ?? 0;
+    const startSeconds = segment?.startSeconds ?? 0;
+    const from = Math.floor(startFrame + (fromSeconds - startSeconds) * fps);
+    const to = Math.ceil(startFrame + (toSeconds - startSeconds) * fps);
+    return {
+      ...part,
+      fromFrame: Math.max(part.fromFrame, from),
+      toFrame: Math.min(part.toFrame, to),
+    };
+  }).filter((part) => part.toFrame > part.fromFrame);
+}
+
+function claimedPartTime(part: ClaimedPart, manifest: TrackingManifest, frame: number): number {
+  const segment = part.segmentIndex === undefined
+    ? undefined
+    : manifest.segments?.find((item) => item.index === part.segmentIndex);
+  const declaredRate = segment?.frameRate ?? manifest.frameRate;
+  const fps = declaredRate > 0 ? declaredRate : 20;
+  return segment
+    ? segment.startSeconds + (frame - segment.startFrame) / fps
+    : frame / fps;
+}
+
+function quantizeRecordingTime(seconds: number, manifest: TrackingManifest): number {
+  const segment = manifest.segments?.find((item) =>
+    seconds >= item.startSeconds && seconds <= item.endSeconds);
+  const declaredRate = segment?.frameRate ?? manifest.frameRate;
+  const fps = declaredRate > 0 ? declaredRate : 20;
+  return segment
+    ? segment.startSeconds + Math.round((seconds - segment.startSeconds) * fps) / fps
+    : Math.round(seconds * fps) / fps;
 }
 
 /**
@@ -342,13 +382,11 @@ function cacheFingerprints(
       parts: ClaimedPart[];
     }> = [];
     for (const link of sourceLinks.values()) {
-      const fps = link.manifest.frameRate;
-      if (!Number.isFinite(fps) || fps <= 0) continue;
       const parts = clipParts(
         partsOf(link.manifest, player.userId, link.recordingId),
         link.fromSeconds,
         link.toSeconds,
-        fps,
+        link.manifest,
       );
       if (!parts.length) continue;
       sources.push({
@@ -505,9 +543,9 @@ function sideKits(room: MatchRoom, roster: MatchPlayer[], play: RecordingPlay, r
   for (const side of sides) {
     const parts = roster
       .filter((p) => p.userId)
-      .flatMap((p) => clipParts(partsOf(play.manifest, p.userId!, recordingId), window.fromSeconds, window.toSeconds, play.fps)
+      .flatMap((p) => clipParts(partsOf(play.manifest, p.userId!, recordingId), window.fromSeconds, window.toSeconds, play.manifest)
         .filter((part) => {
-          const at = (part.fromFrame + part.toFrame) / 2 / play.fps;
+          const at = claimedPartTime(part, play.manifest, (part.fromFrame + part.toFrame) / 2);
           return (sidesForPlayer ? sidesForPlayer(p, at) : p.team) === side && (!validPlayerAt || validPlayerAt(p, at));
         }));
     const measured = kitOfParts(parts, play.sidecars, play.fps);
@@ -574,8 +612,8 @@ export async function joinMatchesFromClaim(userId: number, recordingId: number, 
   const [user] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, userId));
   let joined = 0;
   for (const { room, fromSeconds, toSeconds } of rooms) {
-    const own = play ? kitOfParts(clipParts(chain, fromSeconds, toSeconds, play.fps), play.sidecars, play.fps) : null;
-    if (play && !clipParts(chain, fromSeconds, toSeconds, play.fps).length) continue; // claimed, but not during this booking
+    const own = play ? kitOfParts(clipParts(chain, fromSeconds, toSeconds, play.manifest), play.sidecars, play.fps) : null;
+    if (play && !clipParts(chain, fromSeconds, toSeconds, play.manifest).length) continue; // claimed, but not during this booking
     const roster = await rosterFor(room.id);
     let team: string | null = null;
     if (own && play) {
@@ -713,7 +751,7 @@ async function linkPlays(ctx: RoomContext, roster: MatchPlayer[], keepSegments: 
     }
     // All claim parts and tracking touches are frame-based; align split points
     // so adjacent windows neither double-count nor drop a frame.
-    const boundaries = [...new Set(points.map((at) => Math.round(at * play.fps) / play.fps))].sort((a, b) => a - b);
+    const boundaries = [...new Set(points.map((at) => quantizeRecordingTime(at, play.manifest)))].sort((a, b) => a - b);
     for (let i = 0; i < boundaries.length - 1; i++) {
       const from = boundaries[i], to = boundaries[i + 1];
       if (to <= from) continue;
@@ -958,10 +996,10 @@ export async function matchStats(ctx: RoomContext, includePlayers: boolean, game
     if (!includePlayers) continue;
     for (const p of roster) {
       if (!p.userId) continue;
-      const parts = clipParts(partsOf(play.manifest, p.userId, link.recordingId), link.fromSeconds, link.toSeconds, play.fps);
+      const parts = clipParts(partsOf(play.manifest, p.userId, link.recordingId), link.fromSeconds, link.toSeconds, play.manifest);
       const eligibleParts = game
         ? parts.filter((part) => {
-          const at = (part.fromFrame + part.toFrame) / 2 / play.fps;
+          const at = claimedPartTime(part, play.manifest, (part.fromFrame + part.toFrame) / 2);
           const matchOffset = at + link.recordingOffsetSec;
           const playerSpans = spans.get(p.id) ?? [];
           const side = playerSpans.length ? teamFor(p.team, playerSpans, matchOffset) : p.team;
@@ -972,7 +1010,7 @@ export async function matchStats(ctx: RoomContext, includePlayers: boolean, game
           return side === null || side === game.teamX || side === game.teamY;
         })
         : parts.filter((part) => {
-          const at = (part.fromFrame + part.toFrame) / 2 / play.fps;
+          const at = claimedPartTime(part, play.manifest, (part.fromFrame + part.toFrame) / 2);
           const matchOffset = at + link.recordingOffsetSec;
           const playerSpans = spans.get(p.id) ?? [];
           if (!playerSpans.length) return true;
@@ -987,20 +1025,37 @@ export async function matchStats(ctx: RoomContext, includePlayers: boolean, game
       row.claimed = true;
       // Time on camera, not the sum of the parts: one person split into two tracks that
       // alternate (recording 392: 135.8 "minutes" in a 120-minute recording) was counted twice.
-      const seconds = mergeSpans(eligibleParts.map((x) => [x.fromFrame / play.fps, x.toFrame / play.fps] as [number, number]))
-        .reduce((s, [a, b]) => s + (b - a), 0);
-      row.minutes = Math.round(((row.minutes ?? 0) + seconds / 60) * 10) / 10;
       const report = game ? null : reportFor(p.id);
-      const bookingSeconds = (frame: number) => frame / play.fps + link.recordingOffsetSec;
+      const segmentMetadata = new Map((play.manifest.segments ?? []).map((segment) => [segment.index, segment]));
+      const recordingSeconds = (frame: number, segmentIndex?: number) => {
+        const segment = segmentIndex === undefined ? undefined : segmentMetadata.get(segmentIndex);
+        const declaredRate = segment?.frameRate ?? play.manifest.frameRate;
+        const frameRate = declaredRate > 0 ? declaredRate : 20;
+        return segment
+          ? segment.startSeconds + (frame - segment.startFrame) / frameRate
+          : frame / frameRate;
+      };
+      const bookingSeconds = (frame: number, segmentIndex?: number) =>
+        recordingSeconds(frame, segmentIndex) + link.recordingOffsetSec;
+      const seconds = mergeSpans(eligibleParts.map((part) => [
+        recordingSeconds(part.fromFrame, part.segmentIndex),
+        recordingSeconds(part.toFrame, part.segmentIndex),
+      ] as [number, number]))
+        .reduce((sum, [start, end]) => sum + (end - start), 0);
+      row.minutes = Math.round(((row.minutes ?? 0) + seconds / 60) * 10) / 10;
       if (report) {
         report.beginRecording();
-        for (const part of eligibleParts) report.addSpan(bookingSeconds(part.fromFrame), bookingSeconds(part.toFrame));
+        for (const part of eligibleParts) {
+          report.addSpan(bookingSeconds(part.fromFrame, part.segmentIndex), bookingSeconds(part.toFrame, part.segmentIndex));
+        }
       }
       if (play.segments) {
-        const frameRate = Math.max(play.manifest.frameRate, 0.001);
         const m = buildPlayerMetrics(
           play.manifest, play.segments, eligibleParts, seconds, 0, 0, 0, 0, 0, 0, [],
-          report ? { bucketOfFrame: (frame) => Math.floor(Math.max(0, frame / frameRate + link.recordingOffsetSec) / REPORT_BLOCK_SECONDS) } : undefined,
+          report ? {
+            bucketOfFrame: (frame, segmentIndex) =>
+              Math.floor(Math.max(0, bookingSeconds(frame, segmentIndex)) / REPORT_BLOCK_SECONDS),
+          } : undefined,
         );
         if (m.distanceMetres !== null) row.distanceKm = Math.round(((row.distanceKm ?? 0) + m.distanceMetres / 1000) * 100) / 100;
         const top = m.adminPlayerStats.topSpeedMetresPerSecond;
@@ -1011,7 +1066,10 @@ export async function matchStats(ctx: RoomContext, includePlayers: boolean, game
             report.addDistance(m.timing?.distanceByBucket ?? {});
           }
           const topFrame = m.timing?.topSpeedFrame ?? null;
-          report.addTopSpeed(typeof top === "number" ? top * 3.6 : null, topFrame === null ? null : topFrame / frameRate + link.recordingOffsetSec);
+          report.addTopSpeed(
+            typeof top === "number" ? top * 3.6 : null,
+            topFrame === null ? null : bookingSeconds(topFrame, m.timing?.topSpeedSegmentIndex ?? undefined),
+          );
           report.addHeatmap(m.heatmap.coordinateSpace, m.heatmap.cells, seconds);
         }
       }
@@ -1194,7 +1252,7 @@ export async function matchReplay(ctx: RoomContext, viewerUserId: number | null 
   for (const { link, play, pick, kits, review: found, shots: sh } of plays) {
     const claimed = roster
       .filter((p) => p.userId)
-      .map((p) => ({ p, test: mineTest(clipParts(partsOf(play.manifest, p.userId!, link.recordingId), link.fromSeconds, link.toSeconds, play.fps)) }));
+      .map((p) => ({ p, test: mineTest(clipParts(partsOf(play.manifest, p.userId!, link.recordingId), link.fromSeconds, link.toSeconds, play.manifest)) }));
     for (const g of found) {
       const atSeconds = Math.max(0, g.t + link.recordingOffsetSec);
       const game = games.find((candidate) =>

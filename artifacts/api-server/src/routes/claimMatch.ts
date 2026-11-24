@@ -355,7 +355,8 @@ function normalizeBundle(
   const source = asRecord(input);
   const metadata = asRecord(source.metadata ?? source.video);
   const dimensions = asRecord(source.dimensions ?? metadata.dimensions);
-  const frameRate = firstNumber(source.frameRate, source.fps, source.videoFps, metadata.frameRate, metadata.fps);
+  const declaredFrameRate = firstNumber(source.frameRate, source.fps, source.videoFps, metadata.frameRate, metadata.fps);
+  const frameRate = declaredFrameRate !== undefined && declaredFrameRate > 0 ? declaredFrameRate : 20;
   const frameCount = firstNumber(source.frameCount, source.frames, metadata.frameCount, metadata.frames);
   const duration = firstNumber(source.duration, source.videoDuration, metadata.duration, metadata.videoDuration);
   const width = firstNumber(source.width, source.videoWidth, dimensions.width, metadata.width);
@@ -484,8 +485,8 @@ function normalizeBundle(
       label: firstString(source.label, source.name, metadata.label) ?? "Match tracking",
       width: Math.max(1, Math.round(width ?? 1920)),
       height: Math.max(1, Math.round(height ?? 1080)),
-      frameRate: frameRate ?? 25,
-      frameCount: Math.max(1, Math.round(frameCount ?? Math.max(1, (duration ?? 1) * (frameRate ?? 25)))),
+      frameRate,
+      frameCount: Math.max(1, Math.round(frameCount ?? Math.max(1, (duration ?? 1) * frameRate))),
       duration: duration ?? 1,
       matchOffset,
     },
@@ -710,13 +711,20 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
   const rawMetadata = asRecord(source.manifest ?? input);
   const nestedMetadata = asRecord(rawMetadata.metadata ?? rawMetadata.video);
   const dimensions = asRecord(rawMetadata.dimensions ?? nestedMetadata.dimensions);
-  const suppliedFrameRate = firstNumber(
+  const rawSegments = Array.isArray(rawMetadata.segments) ? rawMetadata.segments : [];
+  const segmentRates = rawSegments
+    .map((raw) => firstNumber(asRecord(raw).frameRate, asRecord(raw).fps, asRecord(raw).videoFps))
+    .filter((rate): rate is number => rate !== undefined && rate > 0);
+  const declaredFrameRate = firstNumber(
     rawMetadata.frameRate,
     rawMetadata.fps,
     rawMetadata.videoFps,
     nestedMetadata.frameRate,
     nestedMetadata.fps,
   );
+  const suppliedFrameRate = declaredFrameRate !== undefined && declaredFrameRate > 0
+    ? declaredFrameRate
+    : segmentRates[0] ?? 20;
   const suppliedWidth = firstNumber(
     rawMetadata.width,
     rawMetadata.videoWidth,
@@ -729,7 +737,6 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
     dimensions.height,
     nestedMetadata.height,
   );
-  if (suppliedFrameRate === undefined) return { upload: null, error: "Manifest frame rate is required" };
   if (suppliedWidth === undefined) return { upload: null, error: "Manifest width is required" };
   if (suppliedHeight === undefined) return { upload: null, error: "Manifest height is required" };
   // A pitch model in an uploaded bundle is ignored, not validated.
@@ -739,15 +746,19 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
   // meant a bundle could be refused over a field nothing would ever read --
   // which is what happened: the fitter on vps1 emits a bare grid with no
   // calibrationId, and every upload failed on it.
-  const rawSegments = Array.isArray(rawMetadata.segments) ? rawMetadata.segments : [];
   if (rawSegments.length > 0) {
     const segments: TrackingSegmentPayload[] = [];
+    const segmentFrameRates: number[] = [];
     for (let index = 0; index < rawSegments.length; index++) {
       const entry = asRecord(rawSegments[index]);
+      const declaredSegmentRate = firstNumber(entry.frameRate, entry.fps, entry.videoFps);
+      const segmentFrameRate = declaredSegmentRate !== undefined && declaredSegmentRate > 0
+        ? declaredSegmentRate
+        : suppliedFrameRate;
       const startFrame = Math.max(0, Math.round(firstNumber(entry.startFrame, entry.start_frame) ?? 0));
       const endFrame = Math.max(startFrame, Math.round(firstNumber(entry.endFrame, entry.end_frame) ?? startFrame));
-      const startSeconds = Math.max(0, firstNumber(entry.startSeconds, entry.start_seconds) ?? startFrame / suppliedFrameRate);
-      const endSeconds = Math.max(startSeconds, firstNumber(entry.endSeconds, entry.end_seconds) ?? (endFrame + 1) / suppliedFrameRate);
+      const startSeconds = Math.max(0, firstNumber(entry.startSeconds, entry.start_seconds) ?? startFrame / segmentFrameRate);
+      const endSeconds = Math.max(startSeconds, firstNumber(entry.endSeconds, entry.end_seconds) ?? (endFrame + 1) / segmentFrameRate);
       const payload = asRecord(entry.payload).tracks ? entry.payload : entry;
       const segment = parseSegment(payload, index, firstString(entry.name) ?? `segment-${String(index + 1).padStart(2, "0")}`, startFrame, endFrame, startSeconds, endSeconds);
       if (!segment) return {
@@ -755,6 +766,7 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
         error: `Segment ${index + 1} does not match the tracking schema`,
       };
       segments.push(namespaceSegment(segment));
+      segmentFrameRates.push(segmentFrameRate);
     }
     const firstSegment = segments[0];
     return { upload: {
@@ -784,6 +796,7 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
           endFrame: segment.endFrame,
           startSeconds: segment.startSeconds,
           endSeconds: segment.endSeconds,
+          frameRate: segmentFrameRates[segment.segmentIndex],
           objectPath: "",
         })),
       },
@@ -821,6 +834,7 @@ export function parseUploadedBundleDetailed(input: unknown): { upload: UploadBun
         endFrame: segment.endFrame,
         startSeconds: segment.startSeconds,
         endSeconds: segment.endSeconds,
+        frameRate: suppliedFrameRate,
         objectPath: "",
       }],
     },
@@ -858,10 +872,19 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
     return { upload: null, error: "The manifest is not valid JSON" };
   }
   const rawManifest = asRecord(manifest);
-  const zipFrameRate = firstNumber(rawManifest.frameRate, rawManifest.fps, rawManifest.videoFps);
+  const rawSegments = Array.isArray(rawManifest.segments) ? rawManifest.segments : [];
+  const firstSegmentFrameRate = rawSegments
+    .map((raw) => {
+      const entry = asRecord(raw);
+      return firstNumber(entry.frameRate, entry.fps, entry.videoFps);
+    })
+    .find((rate): rate is number => rate !== undefined && rate > 0);
+  const declaredZipRate = firstNumber(rawManifest.frameRate, rawManifest.fps, rawManifest.videoFps);
+  const zipFrameRate = declaredZipRate !== undefined && declaredZipRate > 0
+    ? declaredZipRate
+    : firstSegmentFrameRate ?? 20;
   const zipWidth = firstNumber(rawManifest.width, rawManifest.videoWidth);
   const zipHeight = firstNumber(rawManifest.height, rawManifest.videoHeight);
-  if (zipFrameRate === undefined) return { upload: null, error: "Manifest frame rate is required" };
   if (zipWidth === undefined) return { upload: null, error: "Manifest width is required" };
   if (zipHeight === undefined) return { upload: null, error: "Manifest height is required" };
   // A pitch model in an uploaded bundle is ignored, not validated.
@@ -871,7 +894,6 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
   // meant a bundle could be refused over a field nothing would ever read --
   // which is what happened: the fitter on vps1 emits a bare grid with no
   // calibrationId, and every upload failed on it.
-  const rawSegments = Array.isArray(rawManifest.segments) ? rawManifest.segments : [];
   if (rawSegments.length === 0) {
     return { upload: null, error: "The manifest must list at least one segment" };
   }
@@ -888,6 +910,7 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
 
   const selectedEntries = new Set([manifestName]);
   const segments: TrackingSegmentPayload[] = [];
+  const segmentFrameRates: number[] = [];
   const sprites: Record<number, unknown> = {};
   const ball: Record<number, BallSidecar> = {};
   const people: Record<number, PeopleSidecar> = {};
@@ -897,10 +920,14 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
   if (matchRosterEntry) selectedEntries.add(matchRosterEntry);
   for (let index = 0; index < rawSegments.length; index++) {
     const entry = asRecord(rawSegments[index]);
+    const declaredSegmentRate = firstNumber(entry.frameRate, entry.fps, entry.videoFps);
+    const segmentFrameRate = declaredSegmentRate !== undefined && declaredSegmentRate > 0
+      ? declaredSegmentRate
+      : zipFrameRate;
     const startFrame = Math.max(0, Math.round(firstNumber(entry.startFrame, entry.start_frame) ?? 0));
     const endFrame = Math.max(startFrame, Math.round(firstNumber(entry.endFrame, entry.end_frame) ?? startFrame));
-    const startSeconds = Math.max(0, firstNumber(entry.startSeconds, entry.start_seconds) ?? startFrame / zipFrameRate);
-    const endSeconds = Math.max(startSeconds, firstNumber(entry.endSeconds, entry.end_seconds) ?? (endFrame + 1) / zipFrameRate);
+    const startSeconds = Math.max(0, firstNumber(entry.startSeconds, entry.start_seconds) ?? startFrame / segmentFrameRate);
+    const endSeconds = Math.max(startSeconds, firstNumber(entry.endSeconds, entry.end_seconds) ?? (endFrame + 1) / segmentFrameRate);
     const name = firstString(entry.name) ?? `segment-${String(index + 1).padStart(2, "0")}`;
     if (!isSafeBundleEntryName(name) || name.includes("/")) {
       return { upload: null, error: `Segment ${index + 1} has an unsafe name` };
@@ -937,6 +964,7 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
       return { upload: null, error: `Segment ${index + 1} does not match the tracking schema` };
     }
     segments.push(namespaceSegment(segment));
+    segmentFrameRates.push(segmentFrameRate);
 
     const spriteCandidates = [...new Set([
       `sprites/${name}.json`,
@@ -975,7 +1003,7 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
     if (entries[ballEntry] && !selectedEntries.has(ballEntry)) {
       selectedEntries.add(ballEntry);
       try {
-        const parsed = parseBallSidecar(JSON.parse(strFromU8(entries[ballEntry])), index);
+        const parsed = parseBallSidecar(JSON.parse(strFromU8(entries[ballEntry])), index, segmentFrameRate);
         if (parsed) ball[index] = parsed;
       } catch {
         // Ball data is optional too.
@@ -1069,6 +1097,7 @@ export function parseZipBundleDetailed(buffer: Buffer): { upload: UploadBundle |
           endFrame: segment.endFrame,
           startSeconds: segment.startSeconds,
           endSeconds: segment.endSeconds,
+          frameRate: segmentFrameRates[segment.segmentIndex],
           objectPath: "",
         })),
       },
@@ -2746,7 +2775,11 @@ router.put("/admin/recordings/:id/tracking-bundle/extras", bundleUploadSingle, a
       }
       const ballBytes = entries[`ball/${segment.name}.json`];
       if (ballBytes) {
-        const parsed = parseBallSidecar(JSON.parse(strFromU8(ballBytes)), segment.index);
+        const parsed = parseBallSidecar(
+          JSON.parse(strFromU8(ballBytes)),
+          segment.index,
+          segment.frameRate ?? existing.manifest.frameRate,
+        );
         if (parsed) {
           const stored = await writeClaimSegment(`${recordingId}/${randomUUID()}-${segment.index}-ball.json.gz`, parsed);
           written.push(stored.objectPath);
@@ -2975,7 +3008,7 @@ export function rosterInsideMatchWindow(roster: MatchRoster, manifest: TrackingM
     players: roster.players
       .map((player) => ({
         ...player,
-        parts: player.parts.filter((part) => framesTouchMatchWindow(part.fromFrame, part.toFrame, manifest)),
+        parts: player.parts.filter((part) => framesTouchMatchWindow(part.fromFrame, part.toFrame, manifest, part.segmentIndex)),
       }))
       .filter((player) => player.parts.length > 0),
   };

@@ -54,6 +54,15 @@ describe("ball path response", () => {
     expect(buildBallPath(manifest, [null, { ball: [] }])).toBeNull();
   });
 
+  it("uses a segment's source rate when converting ball frames to seconds", () => {
+    const segmentManifest = {
+      ...manifest,
+      frameRate: 20,
+      segments: [{ index: 0, frameRate: 25 }],
+    } as unknown as TrackingManifest;
+    expect(buildBallPath(segmentManifest, [{ ball: [[2500, 960, 540]] }])?.samples).toEqual([[105, 0.25, 0.5]]);
+  });
+
   it("rechecks exact GUIDs after a LIKE lookup could treat underscores as wildcards", () => {
     const falseMatch = { videoUrl: "https://cdn.example/abcXdef/playlist.m3u8", id: 1, manifest, updatedAt: new Date(1) };
     const exactMatch = { videoUrl: "https://cdn.example/abc_def/playlist.m3u8", id: 2, manifest, updatedAt: new Date(2) };

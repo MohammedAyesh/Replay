@@ -2,6 +2,7 @@ export type HlsQualityLevel = {
   width?: number | null;
   height?: number | null;
   bitrate?: number | null;
+  frameRate?: number | null;
   index: number;
 };
 

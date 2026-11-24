@@ -169,9 +169,9 @@ export const CHAIN_TUNING = {
   /**
    * Frames either side of a crossing used to measure a trajectory. Too short
    * and one noisy box dominates; too long and a genuine turn looks like a
-   * swap. Eight frames is roughly 0.4 s at 20 fps.
+    * swap. The window is 0.4 seconds at the source frame rate.
    */
-  velocityWindowFrames: 8,
+  velocityWindowSeconds: 0.4,
   /**
    * How much better the swapped hypothesis must fit before we interrupt.
    * A crossing is common and an interruption is expensive, so this is a
@@ -190,7 +190,7 @@ export const CHAIN_TUNING = {
    */
   lowConfidenceBelow: 0.35,
   /** A detection gap longer than this ends the part rather than bridging it. */
-  maxBridgeGapFrames: 12,
+  maxBridgeGapSeconds: 0.6,
   /**
    * How far ahead a following part may start and still count as continuing
    * this one.
@@ -203,14 +203,14 @@ export const CHAIN_TUNING = {
    * 130 > 101, no successor, and the claimant was stopped at a join a human had
    * already made. Only an exactly-adjacent join suppressed a stop.
    *
-   * 200 frames is 10 s at 20 fps and 8 s at 25 fps, so it covers the board's
-   * whole permitted range. It is deliberately generous: every part in a chain
+    * Ten seconds at the source frame rate covers the board's whole permitted
+    * range. It is deliberately generous: every part in a chain
    * is there because a person tapped it or because a person joined it on the
    * board, and neither is worth re-asking. Coverage is unaffected — the gap
    * between two parts is still not claimed, because `chainIntervals` measures
    * each part separately.
    */
-  successorGapFrames: 200,
+  successorGapSeconds: 10,
   /**
    * Most parts one tap may add.
    *
@@ -232,7 +232,7 @@ export const CHAIN_TUNING = {
  * as running to the end. One second: the detector often drops a player on the
  * final frames as the clip is cut, and there is nothing to tap after them.
  */
-export const END_OF_RECORDING_FRAMES = 25;
+export const END_OF_RECORDING_SECONDS = 1;
 
 /* ------------------------------------------------------------------ *
  * Board decisions
@@ -361,8 +361,10 @@ export function swapEvidence(
   mine: Track,
   other: Track,
   crossingFrame: number,
-  window = CHAIN_TUNING.velocityWindowFrames,
+  frameRate = 20,
 ): number | null {
+  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
+  const window = Math.max(1, Math.round(CHAIN_TUNING.velocityWindowSeconds * fps));
   const myBefore = trajectory(mine, crossingFrame - window, crossingFrame);
   const myAfter = trajectory(mine, crossingFrame, crossingFrame + window);
   const otherBefore = trajectory(other, crossingFrame - window, crossingFrame);
@@ -472,10 +474,11 @@ export function openUncertainties(
    * second of this frame is not raised.
    */
   endFrame?: number,
-  frameRate = 25,
+  frameRate = 20,
 ): Uncertainty[] {
   const ordered = [...chain].sort((a, b) => a.fromFrame - b.fromFrame);
   const candidates: Uncertainty[] = [];
+  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
 
   for (const part of ordered) {
     const floor = Math.max(fromFrame, partFloor(part));
@@ -546,7 +549,7 @@ export function openUncertainties(
       if (!other) continue;
       if (isStruckOff(decisions, otherId, crossing.frame)) continue;
 
-      const evidence = swapEvidence(track, other, crossing.frame);
+      const evidence = swapEvidence(track, other, crossing.frame, fps);
       const lowConfidence = typeof crossing.confidence === "number"
         && crossing.confidence < CHAIN_TUNING.lowConfidenceBelow;
 
@@ -579,7 +582,7 @@ export function openUncertainties(
     // is that the linker decided the two are one player.
     const successor = ordered.find((other) =>
       other !== part
-      && other.fromFrame <= part.toFrame + CHAIN_TUNING.successorGapFrames
+      && other.fromFrame <= part.toFrame + Math.round(CHAIN_TUNING.successorGapSeconds * fps)
       && other.toFrame > part.toFrame);
     const continues = successor !== undefined;
     // A track end one frame behind an answered frame is what "not me from
@@ -589,7 +592,7 @@ export function openUncertainties(
     const answeredHere = answeredFrames?.has(part.toFrame) || answeredFrames?.has(part.toFrame + 1);
     // The recording ran out, not the tracker.
     const atRecordingEnd = typeof endFrame === "number"
-      && part.toFrame >= endFrame - END_OF_RECORDING_FRAMES;
+      && part.toFrame >= endFrame - Math.round(END_OF_RECORDING_SECONDS * fps);
     if (!continues && part.toFrame >= floor && !answeredHere && !atRecordingEnd) {
       candidates.push({
         kind: "track-end",
@@ -649,7 +652,7 @@ export function nextUncertainty(
   decisions?: IdentityDecision[],
   answeredFrames?: Set<number>,
   endFrame?: number,
-  frameRate = 25,
+  frameRate = 20,
 ): Uncertainty | null {
   return openUncertainties(
     chain, tracksById, crossings, fromFrame, decisions, answeredFrames, endFrame, frameRate,
@@ -719,9 +722,10 @@ export function candidatesAtFrame(
   return out.sort();
 }
 
-function sampleTrack(track: Track | undefined, frame: number): TrackSample | null {
+function sampleTrack(track: Track | undefined, frame: number, frameRate: number): TrackSample | null {
   if (!track) return null;
-  const window = CHAIN_TUNING.velocityWindowFrames;
+  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
+  const window = Math.max(1, Math.round(CHAIN_TUNING.velocityWindowSeconds * fps));
   const near = track.boxes
     .filter((b) => Math.abs(b.frame - frame) <= 2)
     .sort((a, b) => Math.abs(a.frame - frame) - Math.abs(b.frame - frame))[0];
@@ -760,10 +764,12 @@ export function captureDecisionGeometry(
   let swap: number | null = null;
   let crossingConfidence: number | null = null;
   if (chosen && rejected) {
-    swap = swapEvidence(rejected, chosen, frame);
+    swap = swapEvidence(rejected, chosen, frame, opts.frameRate);
   }
+  const frameRate = Number.isFinite(opts.frameRate) && opts.frameRate > 0 ? opts.frameRate : 20;
+  const window = Math.max(1, Math.round(CHAIN_TUNING.velocityWindowSeconds * frameRate));
   for (const crossing of opts.crossings ?? []) {
-    if (Math.abs(crossing.frame - frame) > CHAIN_TUNING.velocityWindowFrames) continue;
+    if (Math.abs(crossing.frame - frame) > window) continue;
     const ids = [crossing.trackId, crossing.otherTrackId];
     if (opts.chosenTrackId && !ids.includes(opts.chosenTrackId)
       && opts.rejectedTrackId && !ids.includes(opts.rejectedTrackId)) continue;
@@ -774,15 +780,15 @@ export function captureDecisionGeometry(
   const alternatives = offered
     .filter((id) => !skip.has(id))
     .slice(0, opts.maxAlternatives ?? 12)
-    .map((id) => sampleTrack(tracksById.get(id), frame))
+    .map((id) => sampleTrack(tracksById.get(id), frame, frameRate))
     .filter((sample): sample is TrackSample => sample !== null);
 
   return {
     frame,
     frameRate: opts.frameRate,
     offeredCount: offered.length,
-    chosen: sampleTrack(chosen, frame),
-    rejected: sampleTrack(rejected, frame),
+    chosen: sampleTrack(chosen, frame, frameRate),
+    rejected: sampleTrack(rejected, frame, frameRate),
     alternatives,
     detector: {
       swapEvidence: swap,
@@ -1080,7 +1086,7 @@ function before(part: ChainPart, nextStart: number): ChainPart | null {
  *
  * The new part runs from that frame to wherever the track stops being usable:
  * its own end, the first frame struck off on the board, the far side of a
- * detection gap longer than `maxBridgeGapFrames` (past that gap the tracker
+ * detection gap longer than `maxBridgeGapSeconds` at the source rate (past that gap the tracker
  * has lost continuity and we should not claim through it silently) -- or the
  * start of the next part the person had already claimed, see `openAt`.
  *
@@ -1092,7 +1098,7 @@ export function extendChain(
   tracksById: ReadonlyMap<string, Track>,
   trackId: string,
   frame: number,
-  opts: { decisions?: IdentityDecision[]; identities?: ChainIdentity[] } = {},
+  opts: { decisions?: IdentityDecision[]; identities?: ChainIdentity[]; frameRate?: number } = {},
 ): ChainPart[] {
   const { decisions, identities } = opts;
   const track = tracksById.get(trackId);
@@ -1100,6 +1106,7 @@ export function extendChain(
   if (isStruckOff(decisions, trackId, frame)) return normaliseChain(chain, tracksById);
 
   const { kept, nextStart } = openAt(settleBefore(chain, frame), frame);
+  const fps = Number.isFinite(opts.frameRate) && (opts.frameRate ?? 0) > 0 ? opts.frameRate! : 20;
   const stamp = { tapFrame: frame, reviewedThrough: frame + 1 };
 
   // If the board has already merged this track into a person, the tap claims
@@ -1130,7 +1137,7 @@ export function extendChain(
   /*
    * EVERY run of this track from the tap on, not just the first.
    *
-   * This used to stop dead at the first gap wider than maxBridgeGapFrames and
+   * This used to stop dead at the first gap wider than maxBridgeGapSeconds and
    * claim only what came before it. On a floodlit pitch the detector loses a
    * player for a second all the time, so a tap could land on a detection with
    * a hole right behind it and claim exactly ONE FRAME -- after which the
@@ -1141,7 +1148,7 @@ export function extendChain(
    * The gaps are still not claimed: each run is its own part, so
    * chainIntervals measures them separately and the holes count for nothing.
    * But they are no longer QUESTIONS either -- consecutive runs are within
-   * successorGapFrames of each other, so the successor rule sees the
+    * successorGapSeconds at the source rate, so the successor rule sees the
    * continuation. Which is right: a gap inside ONE track is the tracker
    * asserting this is the same person across it, a stronger claim than the
    * two-different-tracks join the successor rule already forgives.
@@ -1154,7 +1161,7 @@ export function extendChain(
     if (isStruckOff(decisions, trackId, at)) break;
     // Past the next existing part there is nothing more to claim.
     if (at >= nextStart) break;
-    if (at - previous > CHAIN_TUNING.maxBridgeGapFrames) {
+    if (at - previous > Math.round(CHAIN_TUNING.maxBridgeGapSeconds * fps)) {
       runs.push({ trackId, fromFrame: runStart, toFrame: previous, ...stamp });
       runStart = at;
     }

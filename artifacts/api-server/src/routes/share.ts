@@ -528,6 +528,7 @@ function ownerShareHtml(
   const preferenceKey = "replay.playback-quality";
   let activeLanguage = "en";
   let sourceStage = "cdn";
+  let sourceFrameRate = 20;
   let hls = null;
   let availableUhd = false;
   let availableH264 = false;
@@ -583,7 +584,7 @@ function ownerShareHtml(
       if (!navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) return false;
       const result = await navigator.mediaCapabilities.decodingInfo({
         type: "media-source",
-        video: { contentType: mp4Codec, width: 4096, height: 1152, bitrate: 10000000, framerate: 20 },
+        video: { contentType: mp4Codec, width: 4096, height: 1152, bitrate: 10000000, framerate: sourceFrameRate },
       });
       return result.supported && result.smooth;
     } catch { return false; }
@@ -600,7 +601,7 @@ function ownerShareHtml(
           width: 3840,
           height: 1080,
           bitrate: 12000000,
-          framerate: 20,
+          framerate: sourceFrameRate,
         },
       });
       return result.supported && result.smooth;
@@ -617,6 +618,17 @@ function ownerShareHtml(
       console.warn("[owner-share] Direct CDN playlist request failed", { url, status: null, error: String(error) });
       return false;
     }
+  };
+  const readSourceFrameRate = async () => {
+    try {
+      const response = await fetch(manifest, { cache: "no-store" });
+      if (!response.ok) return;
+      const playlist = await response.text();
+      const rates = [...playlist.matchAll(/FRAME-RATE=([0-9]+(?:\.[0-9]+)?)/gi)]
+        .map((match) => Number(match[1]))
+        .filter((rate) => Number.isFinite(rate) && rate > 0);
+      if (rates.length) sourceFrameRate = rates[0];
+    } catch {}
   };
   const fallbackStage = (stage) => {
     if (streamless && stage === "hd" && availableUhd && smooth4k) return "uhd";
@@ -756,6 +768,7 @@ function ownerShareHtml(
   video.addEventListener("playing", onPlaying);
   video.addEventListener("pause", recoverUhdStall);
   void (async () => {
+    await readSourceFrameRate();
     if (streamless) {
       [availableUhd, availableH264] = await Promise.all([
         playlistAvailable(uhdManifest),

@@ -90,11 +90,11 @@ export function withFreshManifest(cached: RecordingPlay, manifest: TrackingManif
   return { ...cached, manifest };
 }
 
-async function readSidecar(path: string | undefined, index: number): Promise<BallSidecar | null> {
+async function readSidecar(path: string | undefined, index: number, frameRate: number): Promise<BallSidecar | null> {
   if (!path) return null;
   try {
     const body = await readClaimSegment(path);
-    return parseBallSidecar(JSON.parse(body.toString("utf8")), index);
+    return parseBallSidecar(JSON.parse(body.toString("utf8")), index, frameRate);
   } catch (error) {
     logger.warn({ path, err: error }, "Could not read ball sidecar");
     return null;
@@ -274,7 +274,8 @@ export async function loadRecordingPlay(recordingId: number, opts: { keepSegment
     }
   }
   const sidecars: Array<BallSidecar | null> = [];
-  const read = await mapLimit(manifest.segments, READ_CONCURRENCY, (segment) => readSidecar(segment.ballPath, segment.index));
+  const read = await mapLimit(manifest.segments, READ_CONCURRENCY, (segment) =>
+    readSidecar(segment.ballPath, segment.index, segment.frameRate ?? manifest.frameRate));
   manifest.segments.forEach((segment, i) => { sidecars[segment.index] = read[i]; });
   // the ball tracker's jumps onto a boot or a head make touches that never
   // happened; drop them before anything reads a touch

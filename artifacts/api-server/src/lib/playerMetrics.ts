@@ -29,7 +29,7 @@ export function unavailablePlayerMetric(): UnavailablePlayerMetric {
   };
 }
 
-type PositionSample = { frame: number; x: number; y: number };
+type PositionSample = { frame: number; x: number; y: number; time: number; segmentIndex: number };
 type MappedPosition = PositionSample & { pitchX: number; pitchY: number; nx: number; ny: number };
 
 function positionSamplesForRanges(
@@ -45,18 +45,27 @@ function positionSamplesForRanges(
     else rangesByTrack.set(range.trackId, [[range.fromFrame, range.toFrame]]);
   }
 
-  const byFrame = new Map<number, PositionSample>();
+  const byFrame = new Map<string, PositionSample>();
   for (const segment of fullSegments) {
+    const segmentIndex = segment.segmentIndex ?? 0;
+    const segmentManifest = manifest.segments?.find((item) => item.index === segmentIndex);
+    const declaredRate = segmentManifest?.frameRate ?? manifest.frameRate;
+    const fps = declaredRate > 0 ? declaredRate : 20;
+    const startFrame = segmentManifest?.startFrame ?? 0;
+    const startSeconds = segmentManifest?.startSeconds ?? 0;
     for (const track of segment.tracks) {
       const ranges = rangesByTrack.get(track.id);
       if (!ranges?.length) continue;
       for (const box of track.boxes) {
+        const key = `${segmentIndex}:${box.frame}`;
         if (
           ranges.some(([fromFrame, toFrame]) => box.frame >= fromFrame && box.frame <= toFrame)
-          && !byFrame.has(box.frame)
+          && !byFrame.has(key)
         ) {
-          byFrame.set(box.frame, {
+          byFrame.set(key, {
             frame: box.frame,
+            time: startSeconds + (box.frame - startFrame) / fps,
+            segmentIndex,
             // The bottom centre is the player's ground contact proxy. The box
             // centre is at chest height and creates a systematic pitch error.
             x: box.x + box.w / 2,
@@ -66,12 +75,11 @@ function positionSamplesForRanges(
       }
     }
   }
-  const ordered = [...byFrame.values()].sort((a, b) => a.frame - b.frame);
-  const step = Math.max(1, Math.round(manifest.frameRate / 10));
+  const ordered = [...byFrame.values()].sort((a, b) => a.time - b.time);
   const sampled: PositionSample[] = [];
   for (const sample of ordered) {
     const previous = sampled.at(-1);
-    if (!previous || sample.frame - previous.frame >= step) sampled.push(sample);
+    if (!previous || sample.time - previous.time >= 0.1 - 1e-6) sampled.push(sample);
   }
   return sampled;
 }
@@ -88,29 +96,32 @@ function positionSamplesForRanges(
  * claude/distance-is-inflated-about-20-percent-by-box-wobble-ib-ran-6-5-km-not-8-2026-10-05.md.
  */
 export function perSecondPath(
-  samples: ReadonlyArray<{ frame: number; pitchX: number; pitchY: number }>,
+  samples: ReadonlyArray<{ frame: number; pitchX: number; pitchY: number; time?: number; segmentIndex?: number }>,
   frameRate: number,
-): Array<{ second: number; frame: number; x: number; y: number }> {
+): Array<{ second: number; frame: number; segmentIndex?: number; x: number; y: number }> {
   const fps = Math.max(frameRate, 0.001);
   const median = (values: number[]) => {
     const sorted = [...values].sort((a, b) => a - b);
     const mid = sorted.length >> 1;
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   };
-  const out: Array<{ second: number; frame: number; x: number; y: number }> = [];
+  const out: Array<{ second: number; frame: number; segmentIndex?: number; x: number; y: number }> = [];
   let i = 0;
-  const ordered = [...samples].sort((a, b) => a.frame - b.frame);
+  const sampleTime = (sample: (typeof samples)[number]) => sample.time ?? sample.frame / fps;
+  const ordered = [...samples].sort((a, b) => sampleTime(a) - sampleTime(b));
   while (i < ordered.length) {
-    const second = Math.floor(ordered[i].frame / fps);
+    const second = Math.floor(sampleTime(ordered[i]));
     const xs: number[] = [];
     const ys: number[] = [];
     const firstFrame = ordered[i].frame;
-    while (i < ordered.length && Math.floor(ordered[i].frame / fps) === second) {
+    let segmentIndex = ordered[i].segmentIndex;
+    while (i < ordered.length && Math.floor(sampleTime(ordered[i])) === second) {
       xs.push(ordered[i].pitchX);
       ys.push(ordered[i].pitchY);
+      segmentIndex = ordered[i].segmentIndex;
       i++;
     }
-    out.push({ second, frame: firstFrame, x: median(xs), y: median(ys) });
+    out.push({ second, frame: firstFrame, segmentIndex, x: median(xs), y: median(ys) });
   }
   return out;
 }
@@ -120,6 +131,7 @@ type SpeedSummary = {
   topSpeedUsableTimeFraction: number | null;
   /** frame where the fastest one-second window starts (not part of the admin payload) */
   topSpeedFrame?: number | null;
+  topSpeedSegmentIndex?: number | null;
 };
 
 /**
@@ -178,36 +190,46 @@ function topSpeedSummary(
   if (!hasUsablePitchModel(manifest)) {
     return { topSpeedMetresPerSecond: null, topSpeedUsableTimeFraction: coveredSeconds > 0 ? 0 : null };
   }
-  const fps = Math.max(manifest.frameRate, 0.001);
   const pitchHeight = manifest.pitchModel!.pitchHeightMetres;
   const boxesByTrack = new Map<string, SpeedBox[]>();
+  const segmentByTrack = new Map<string, number>();
   for (const segment of fullSegments) {
     for (const track of segment.tracks) {
       const list = boxesByTrack.get(track.id) ?? [];
       for (const box of track.boxes) list.push(box);
       boxesByTrack.set(track.id, list);
+      segmentByTrack.set(track.id, segment.segmentIndex ?? 0);
     }
   }
+  const segmentByIndex = new Map((manifest.segments ?? []).map((segment) => [segment.index, segment]));
   const offPitch = (seconds: number) => offPitchSpans.some((span) => seconds >= span.fromSeconds && seconds < span.toSeconds);
   const T = TOP_SPEED;
-  let best: { speed: number; frame: number } | null = null;
+  let best: { speed: number; frame: number; segmentIndex: number | null } | null = null;
   let usableSeconds = 0;
   for (const range of claimed) {
     if (range.toFrame < range.fromFrame) continue;
+    const segmentIndex = segmentByTrack.get(range.trackId) ?? null;
+    const segmentManifest = segmentIndex === null ? undefined : segmentByIndex.get(segmentIndex);
+    const declaredRate = segmentManifest?.frameRate ?? manifest.frameRate;
+    const fps = Math.max(declaredRate > 0 ? declaredRate : 20, 0.001);
+    const startFrame = segmentManifest?.startFrame ?? 0;
+    const startSeconds = segmentManifest?.startSeconds ?? 0;
+    const frameTime = (frame: number) => startSeconds + (frame - startFrame) / fps;
+    const timeFrame = (seconds: number) => Math.round(startFrame + (seconds - startSeconds) * fps);
     const boxes = (boxesByTrack.get(range.trackId) ?? [])
-      .filter((box) => box.frame >= range.fromFrame && box.frame <= range.toFrame && !offPitch(box.frame / fps))
+      .filter((box) => box.frame >= range.fromFrame && box.frame <= range.toFrame && !offPitch(frameTime(box.frame)))
       .sort((a, b) => a.frame - b.frame);
     if (boxes.length < T.minBoxesPerSample * 2) continue;
-    const t0 = boxes[0].frame / fps;
-    const t1 = boxes[boxes.length - 1].frame / fps;
+    const t0 = frameTime(boxes[0].frame);
+    const t1 = frameTime(boxes[boxes.length - 1].frame);
     if (t1 - t0 < T.minPieceSeconds) continue;
     type Sample = { t: number; x: number; y: number; h: number; ny: number } | null;
     const samples: Sample[] = [];
     let first = 0;
     for (let t = t0; t <= t1 + 1e-9; t += T.stepSeconds) {
-      while (first < boxes.length && boxes[first].frame / fps < t - T.halfWindowSeconds) first++;
+      while (first < boxes.length && frameTime(boxes[first].frame) < t - T.halfWindowSeconds) first++;
       const inWindow: SpeedBox[] = [];
-      for (let k = first; k < boxes.length && boxes[k].frame / fps <= t + T.halfWindowSeconds; k++) inWindow.push(boxes[k]);
+      for (let k = first; k < boxes.length && frameTime(boxes[k].frame) <= t + T.halfWindowSeconds; k++) inWindow.push(boxes[k]);
       if (inWindow.length < T.minBoxesPerSample) {
         samples.push(null);
         continue;
@@ -254,7 +276,9 @@ function topSpeedSummary(
     for (let index = 1; index < steps.length; index++) {
       if (!steps[index].ok || !steps[index - 1].ok) continue;
       const speed = (steps[index].speed + steps[index - 1].speed) / 2;
-      if (!best || speed > best.speed) best = { speed, frame: Math.round(steps[index - 1].t * fps) };
+      if (!best || speed > best.speed) {
+        best = { speed, frame: timeFrame(steps[index - 1].t), segmentIndex };
+      }
     }
   }
   return {
@@ -263,6 +287,7 @@ function topSpeedSummary(
       ? Math.min(1, Math.max(0, Math.round((usableSeconds / coveredSeconds) * 10_000) / 10_000))
       : null,
     topSpeedFrame: best?.frame ?? null,
+    topSpeedSegmentIndex: best?.segmentIndex ?? null,
   };
 }
 
@@ -273,7 +298,7 @@ function topSpeedSummary(
  * so the claim screen's metrics are unchanged.
  */
 export type PlayerMetricsTiming = {
-  bucketOfFrame: (frame: number) => number;
+  bucketOfFrame: (frame: number, segmentIndex?: number) => number;
 };
 
 export function buildPlayerMetrics(
@@ -321,7 +346,7 @@ export function buildPlayerMetrics(
 
   const raw = positionSamplesForRanges(manifest, fullSegments, claimed)
     .filter((sample) => !offPitchSpans.some((span) => {
-      const seconds = sample.frame / Math.max(manifest.frameRate, 0.001);
+      const seconds = sample.time;
       return seconds >= span.fromSeconds && seconds < span.toSeconds;
     }));
   const mapped: MappedPosition[] = [];
@@ -348,7 +373,7 @@ export function buildPlayerMetrics(
   const maxGapSeconds = 2;
   for (const sample of mapped) {
     const previous = smoothed.at(-1);
-    const gapSeconds = previous ? (sample.frame - previous.frame) / Math.max(manifest.frameRate, 0.001) : 0;
+    const gapSeconds = previous ? sample.time - previous.time : 0;
     if (!previous || gapSeconds > maxGapSeconds) {
       smoothed.push(sample);
       continue;
@@ -368,8 +393,8 @@ export function buildPlayerMetrics(
   for (let index = 0; index < smoothed.length; index++) {
     const sample = smoothed[index];
     const previous = smoothed[index - 1];
-    const gapSeconds = previous ? (sample.frame - previous.frame) / Math.max(manifest.frameRate, 0.001) : 1 / Math.max(manifest.frameRate, 0.001);
-    const weight = previous && gapSeconds <= maxGapSeconds ? Math.max(0, gapSeconds) : 1 / Math.max(manifest.frameRate, 0.001);
+    const gapSeconds = previous ? sample.time - previous.time : 0.1;
+    const weight = previous && gapSeconds <= maxGapSeconds ? Math.max(0, gapSeconds) : 0.1;
     const column = Math.min(11, Math.floor(sample.nx * 12));
     const row = Math.min(7, Math.floor(sample.ny * 8));
     const key = `${column}:${row}`;
@@ -401,7 +426,7 @@ export function buildPlayerMetrics(
         const step = Math.hypot(current.x - previous.x, current.y - previous.y);
         distanceMetres += step;
         if (timing) {
-          const bucket = timing.bucketOfFrame(current.frame);
+          const bucket = timing.bucketOfFrame(current.frame, current.segmentIndex);
           distanceByBucket.set(bucket, (distanceByBucket.get(bucket) ?? 0) + step);
         }
       }
@@ -413,7 +438,7 @@ export function buildPlayerMetrics(
     : coveredSeconds > 0
       ? Math.round((distanceMetres / coveredSeconds) * 100) / 100
       : 0;
-  const { topSpeedFrame, ...speedSummary } = topSpeedSummary(manifest, fullSegments, claimed, offPitchSpans, coveredSeconds);
+  const { topSpeedFrame, topSpeedSegmentIndex, ...speedSummary } = topSpeedSummary(manifest, fullSegments, claimed, offPitchSpans, coveredSeconds);
   return {
     ...base,
     heatmap,
@@ -428,6 +453,7 @@ export function buildPlayerMetrics(
       timing: {
         distanceByBucket: Object.fromEntries([...distanceByBucket.entries()].map(([bucket, metres]) => [bucket, Math.round(metres)])),
         topSpeedFrame: topSpeedFrame ?? null,
+        ...(topSpeedSegmentIndex == null ? {} : { topSpeedSegmentIndex }),
       },
     } : {}),
   };

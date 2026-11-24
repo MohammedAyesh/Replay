@@ -39,6 +39,7 @@ export interface VarPlayerProps {
   seekToUtcMs?: number | null;
   marks?: VarMark[];
   minStartUtcMs?: number;
+  frameRate?: number;
 }
 
 type VarTimeline = NonNullable<Parameters<NonNullable<HlsPlayerProps["onTimelineChange"]>>[0]>;
@@ -49,7 +50,7 @@ type PlayerState = {
   error: string | null;
 };
 
-const FRAME_SECONDS = 1 / 20;
+const DEFAULT_FRAME_RATE = 20;
 const DEFAULT_PLAYER_STATE: PlayerState = {
   ready: false,
   waiting: false,
@@ -100,6 +101,7 @@ export function VarPlayer({
   seekToUtcMs,
   marks = [],
   minStartUtcMs,
+  frameRate,
 }: VarPlayerProps) {
   const { t } = useTranslation();
   const copy = t.varPlayer;
@@ -124,6 +126,11 @@ export function VarPlayer({
   const [timeline, setTimeline] = useState<VarTimeline | null>(null);
   const [playerState, setPlayerState] = useState<PlayerState>(DEFAULT_PLAYER_STATE);
   const [playing, setPlaying] = useState(false);
+  const [streamFrameRate, setStreamFrameRate] = useState<number | null>(null);
+  const effectiveFrameRate = typeof frameRate === "number" && Number.isFinite(frameRate) && frameRate > 0
+    ? frameRate
+    : streamFrameRate && streamFrameRate > 0 ? streamFrameRate : DEFAULT_FRAME_RATE;
+  const frameStepSeconds = 1 / effectiveFrameRate;
   const [speed, setSpeed] = useState(1);
   const [scrub, setScrub] = useState<number | null>(null);
   const [pictureStalled, setPictureStalled] = useState(false);
@@ -310,12 +317,12 @@ export function VarPlayer({
       seekBy(10);
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
-      seekBy(-FRAME_SECONDS, true);
+      seekBy(-frameStepSeconds, true);
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
-      seekBy(FRAME_SECONDS, true);
+      seekBy(frameStepSeconds, true);
     }
-  }, [seekBy, togglePlayback]);
+  }, [frameStepSeconds, seekBy, togglePlayback]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -467,6 +474,7 @@ export function VarPlayer({
                 useProgramDateTime
                 recoverLiveDiscontinuities
                 onPlaybackState={onPlaybackState}
+                onFrameRateChange={setStreamFrameRate}
                 onManifestFailure={onManifestFailure}
               />
             </div>
@@ -550,11 +558,11 @@ export function VarPlayer({
         <div className="var-player-controls">
           <button type="button" onClick={() => { seekBy(-30); pokeControls(); }} className="var-player-control" aria-label={copy.back30}>{copy.back30Short}</button>
           <button type="button" onClick={() => { seekBy(-10); pokeControls(); }} className="var-player-control" aria-label={copy.back10}>{copy.back10Short}</button>
-          <button type="button" onClick={() => { seekBy(-FRAME_SECONDS, true); pokeControls(); }} className="var-player-control" aria-label={copy.backFrame}>{copy.backFrameShort}</button>
+          <button type="button" onClick={() => { seekBy(-frameStepSeconds, true); pokeControls(); }} className="var-player-control" aria-label={copy.backFrame}>{copy.backFrameShort}</button>
           <button type="button" onClick={() => { togglePlayback(); pokeControls(); }} className="var-player-control var-player-control-play" aria-label={playing ? copy.pause : copy.play}>
             {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
           </button>
-          <button type="button" onClick={() => { seekBy(FRAME_SECONDS, true); pokeControls(); }} className="var-player-control" aria-label={copy.forwardFrame}>{copy.forwardFrameShort}</button>
+          <button type="button" onClick={() => { seekBy(frameStepSeconds, true); pokeControls(); }} className="var-player-control" aria-label={copy.forwardFrame}>{copy.forwardFrameShort}</button>
           <button type="button" onClick={() => { goLive(); pokeControls(); }} className="var-player-control var-player-control-live" aria-label={copy.goLive}>
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             <span>{copy.goLive}</span>

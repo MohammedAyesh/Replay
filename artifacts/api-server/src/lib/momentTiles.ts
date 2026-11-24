@@ -27,8 +27,11 @@ export const MOMENT_TILES = {
   focusStep: 0.5,
 } as const;
 
-/** a keyframe every second (20 fps): a -5 s step decodes at most a second to land */
-export const TILE_RECIPE = { gop: 20 } as const;
+/** Keep one keyframe per second of footage so tile seeks decode at most a second. */
+export function tileRecipe(frameRate: number): { gop: number } {
+  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
+  return { gop: Math.max(1, Math.round(fps)) };
+}
 
 /** One recording's share of a booking, and how its clock maps from the booking's. */
 export type MomentPiece = {

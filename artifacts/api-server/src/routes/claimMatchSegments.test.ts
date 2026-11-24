@@ -19,7 +19,7 @@ describe("claim match segmented bundles", () => {
       label: "rostered match",
       width: 1920,
       height: 1080,
-      frameRate: 25,
+      frameRate: 20,
       frameCount: 200,
       duration: 8,
       segmentCount: 1,
@@ -73,13 +73,13 @@ describe("claim match segmented bundles", () => {
       label: "hour",
       width: 1920,
       height: 1080,
-      frameRate: 25,
+      frameRate: 20,
       frameCount: 20,
       duration: 0.8,
       segmentCount: 2,
       segments: [
-        { index: 0, name: "one", startFrame: 0, endFrame: 9, startSeconds: 0, endSeconds: 0.4 },
-        { index: 1, name: "two", startFrame: 10, endFrame: 19, startSeconds: 0.4, endSeconds: 0.8 },
+        { index: 0, name: "one", startFrame: 0, endFrame: 9, startSeconds: 0, endSeconds: 0.4, frameRate: 25 },
+        { index: 1, name: "two", startFrame: 10, endFrame: 19, startSeconds: 0.4, endSeconds: 0.8, frameRate: 30 },
       ],
     };
     const payload = {
@@ -92,6 +92,7 @@ describe("claim match segmented bundles", () => {
     expect(upload).not.toBeNull();
     expect(upload?.segments[0].tracks[0].id).toBe("s0:player-1");
     expect(upload?.segments[1].tracks[0].id).toBe("s1:player-1");
+    expect(upload?.manifest.segments.map((segment) => segment.frameRate)).toEqual([25, 30]);
     expect(validateUploadBundle(upload!)).toBeNull();
   });
 
@@ -231,7 +232,7 @@ describe("claim match segmented bundles", () => {
     expect(parseZipBundle(Buffer.from(zip))).toBeNull();
   });
 
-  it("reports which required metadata is missing on JSON and ZIP uploads", () => {
+  it("uses the 20 fps fallback only when JSON and ZIP uploads have no rate", () => {
     const bodyResult = parseUploadedBundleDetailed({
       width: 1920,
       height: 1080,
@@ -242,7 +243,8 @@ describe("claim match segmented bundles", () => {
       inPlaySpans: [],
       events: [],
     });
-    expect(bodyResult.error).toBe("Manifest frame rate is required");
+    expect(bodyResult.error).toBeNull();
+    expect(bodyResult.upload?.manifest.frameRate).toBe(20);
 
     const manifest = {
       version: 1, label: "missing fps", width: 1920, height: 1080,
@@ -251,6 +253,7 @@ describe("claim match segmented bundles", () => {
     };
     const payload = { tracks: [], crossings: [], inPlaySpans: [], events: [] };
     const zipResult = parseZipBundleDetailed(makeZip(manifest, { one: payload }));
-    expect(zipResult.error).toBe("Manifest frame rate is required");
+    expect(zipResult.error).toBeNull();
+    expect(zipResult.upload?.manifest.frameRate).toBe(20);
   });
 });

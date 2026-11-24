@@ -207,6 +207,7 @@ type MediaCapabilitiesLike = {
 export async function canDecodeUhd(
   video: Pick<HTMLVideoElement, "canPlayType">,
   mediaCapabilities?: MediaCapabilitiesLike | null,
+  frameRate = 20,
 ): Promise<boolean> {
   try {
     const hlsCodecSupport = video.canPlayType(UHD_HLS_CONTENT_TYPE);
@@ -223,7 +224,7 @@ export async function canDecodeUhd(
         width: 4096,
         height: 1152,
         bitrate: 10_000_000,
-        framerate: 20,
+        framerate: validFrameRate(frameRate),
       },
     });
     return result.supported && result.smooth;
@@ -238,6 +239,7 @@ export async function canDecodeUhd(
  */
 export async function canDecode8k(
   mediaCapabilities?: MediaCapabilitiesLike | null,
+  frameRate = 20,
 ): Promise<boolean> {
   try {
     const capabilities = mediaCapabilities === undefined
@@ -251,7 +253,7 @@ export async function canDecode8k(
         width: 7680,
         height: 2160,
         bitrate: 40_000_000,
-        framerate: 20,
+        framerate: validFrameRate(frameRate),
       },
     });
     return result.supported && result.smooth;
@@ -277,18 +279,37 @@ export async function isUhdPlaylistAvailable(
   }
 }
 
+/** Read the HLS master playlist's declared source rate when it exposes one. */
+export async function readPlaylistFrameRate(
+  url: string,
+  fetcher: typeof fetch = fetch,
+): Promise<number | null> {
+  try {
+    const response = await fetcher(url, { credentials: "include", cache: "no-store" });
+    if (!response.ok) return null;
+    const playlist = await response.text();
+    const rate = playlist.match(/FRAME-RATE=([0-9]+(?:\.[0-9]+)?)/i)?.[1];
+    const value = rate ? Number(rate) : NaN;
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The players' shared capability + playlist check for non-interactive exports. */
 export async function canUseUhdPlayback(
   video: Pick<HTMLVideoElement, "canPlayType">,
   url: string | null | undefined,
   mediaCapabilities?: MediaCapabilitiesLike | null,
   fetcher: typeof fetch = fetch,
+  frameRate?: number,
 ): Promise<boolean> {
   if (!url) return false;
   if (!(await isUhdPlaylistAvailable(url, fetcher))) return false;
+  const sourceFrameRate = frameRate && frameRate > 0 ? frameRate : (await readPlaylistFrameRate(url, fetcher)) ?? 20;
   if (
-    (await canDecodeUhd(video, mediaCapabilities))
-    || (await canDecodeUhdAvc(video, mediaCapabilities))
+    (await canDecodeUhd(video, mediaCapabilities, sourceFrameRate))
+    || (await canDecodeUhdAvc(video, mediaCapabilities, sourceFrameRate))
   ) return true;
   return false;
 }
@@ -298,11 +319,13 @@ export async function canUse8kPlayback(
   url: string | null | undefined,
   mediaCapabilities?: MediaCapabilitiesLike | null,
   fetcher: typeof fetch = fetch,
+  frameRate?: number,
 ): Promise<boolean> {
   if (!url || !(await isUhdPlaylistAvailable(url, fetcher))) return false;
   // A "probably" from canPlayType alone does not establish smooth 8K decode.
   void video;
-  return canDecode8k(mediaCapabilities);
+  const sourceFrameRate = frameRate && frameRate > 0 ? frameRate : (await readPlaylistFrameRate(url, fetcher)) ?? 20;
+  return canDecode8k(mediaCapabilities, sourceFrameRate);
 }
 
 export async function canUseH264Playback(
@@ -310,14 +333,17 @@ export async function canUseH264Playback(
   url: string | null | undefined,
   mediaCapabilities?: MediaCapabilitiesLike | null,
   fetcher: typeof fetch = fetch,
+  frameRate?: number,
 ): Promise<boolean> {
   if (!url || !(await isUhdPlaylistAvailable(url, fetcher))) return false;
-  return canDecodeUhdAvc(video, mediaCapabilities);
+  const sourceFrameRate = frameRate && frameRate > 0 ? frameRate : (await readPlaylistFrameRate(url, fetcher)) ?? 20;
+  return canDecodeUhdAvc(video, mediaCapabilities, sourceFrameRate);
 }
 
 async function canDecodeUhdAvc(
   video: Pick<HTMLVideoElement, "canPlayType">,
   mediaCapabilities?: MediaCapabilitiesLike | null,
+  frameRate = 20,
 ): Promise<boolean> {
   try {
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
@@ -336,13 +362,17 @@ async function canDecodeUhdAvc(
         width: 3840,
         height: 1080,
         bitrate: 10_000_000,
-        framerate: 20,
+        framerate: validFrameRate(frameRate),
       },
     });
     return result.supported && result.smooth;
   } catch {
     return false;
   }
+}
+
+function validFrameRate(frameRate: number): number {
+  return Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
 }
 
 export type UhdStallGuard = {

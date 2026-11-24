@@ -24,7 +24,7 @@ import {
 } from "@/lib/creative-framing";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { canDecodeUhd } from "@/lib/uhdPlayback";
+import { canDecodeUhd, readPlaylistFrameRate } from "@/lib/uhdPlayback";
 
 /**
  * The clip framer: a 16:9 camera on the panorama, following the ball unless
@@ -337,7 +337,9 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       let supportsUhd = false;
       if (playbackSources.some((source) => source.kind === "camera-4k")) {
         if (uhdCapabilityRef.current === null) {
-          uhdCapabilityRef.current = video ? await canDecodeUhd(video) : false;
+          const source = playbackSources.find((item) => item.kind === "camera-4k");
+          const frameRate = source ? await readPlaylistFrameRate(source.url) : null;
+          uhdCapabilityRef.current = video ? await canDecodeUhd(video, undefined, frameRate ?? 20) : false;
         }
         supportsUhd = uhdCapabilityRef.current;
       }

@@ -168,10 +168,11 @@ export function detectedGameTimeRange(
 
 /** Coverage of claimed frame ranges inside one selected tracking-time window. */
 export function claimCoverageForWindow(
-  parts: Array<{ fromFrame: number; toFrame: number }>,
+  parts: Array<{ trackId?: string; fromFrame: number; toFrame: number }>,
   frameRate: number,
   selectedWindows: ClaimWindow | ClaimWindow[],
   offPitch: Array<{ fromSeconds: number; toSeconds: number }> = [],
+  frameToTrackingTime?: (frame: number, trackId?: string) => number,
 ): number {
   const fps = frameRate > 0 ? frameRate : 20;
   if (selectedWindows.length === 0) return 0;
@@ -183,9 +184,11 @@ export function claimCoverageForWindow(
     else mergedWindows.push([start, end]);
   }
   const clipped = parts
-    .flatMap(({ fromFrame, toFrame }) => mergedWindows.flatMap((window) => {
-      const start = Math.max(window[0], fromFrame / fps);
-      const end = Math.min(window[1], (toFrame + 1) / fps);
+    .flatMap(({ fromFrame, toFrame, trackId }) => mergedWindows.flatMap((window) => {
+      const startTime = frameToTrackingTime?.(fromFrame, trackId) ?? fromFrame / fps;
+      const endTime = frameToTrackingTime?.(toFrame + 1, trackId) ?? (toFrame + 1) / fps;
+      const start = Math.max(window[0], startTime);
+      const end = Math.min(window[1], endTime);
       return end > start ? [[start, end] as ClaimWindow] : [];
     }))
     .sort((a, b) => a[0] - b[0]);

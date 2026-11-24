@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { momentPiece, momentTiles, pieceAt, tileFocus, tileInPiece, tileOf, tilesFor, tileWindow } from "./momentTiles";
+import { momentPiece, momentTiles, pieceAt, tileFocus, tileInPiece, tileOf, tileRecipe, tilesFor, tileWindow } from "./momentTiles";
 
 const piece = momentPiece({
   recordingId: 7, srcW: 3840, srcH: 1080,
@@ -30,6 +30,12 @@ describe("pieceAt", () => {
 });
 
 describe("tiles", () => {
+  it("keeps one encode keyframe per second at the source rate", () => {
+    expect(tileRecipe(25)).toEqual({ gop: 25 });
+    expect(tileRecipe(29.97)).toEqual({ gop: 30 });
+    expect(tileRecipe(0)).toEqual({ gop: 20 });
+  });
+
   it("sits on a fixed ten-second grid of the video clock", () => {
     expect(tileOf(0)).toBe(0);
     expect(tileOf(9.99)).toBe(0);

@@ -53,7 +53,7 @@ const num = (value: unknown): number | null =>
  * dropped row by row: ball data is optional, and one bad row must not cost
  * the whole segment its touches.
  */
-export function parseBallSidecar(input: unknown, segmentIndex: number): BallSidecar | null {
+export function parseBallSidecar(input: unknown, segmentIndex: number, fallbackFrameRate = 20): BallSidecar | null {
   if (!input || typeof input !== "object") return null;
   const raw = input as Record<string, unknown>;
   const prefix = `s${segmentIndex}:`;
@@ -83,7 +83,11 @@ export function parseBallSidecar(input: unknown, segmentIndex: number): BallSide
   if (!touches.length && !ball.length && !Object.keys(kits).length) return null;
   touches.sort((a, b) => a[0] - b[0]);
   ball.sort((a, b) => a[0] - b[0]);
-  return { v: 1, fps: num(raw.fps) ?? 20, touches, ball, kits };
+  const rawFrameRate = num(raw.fps) ?? num(raw.frameRate);
+  const frameRate = rawFrameRate !== null && rawFrameRate > 0
+    ? rawFrameRate
+    : Number.isFinite(fallbackFrameRate) && fallbackFrameRate > 0 ? fallbackFrameRate : 20;
+  return { v: 1, fps: frameRate, touches, ball, kits };
 }
 
 /* ------------------------------------------------------------------ colour */
@@ -249,7 +253,6 @@ export function resolveTouches(
   sidecars: Array<BallSidecar | null>,
 ): { touches: Touch[]; rejected: { noTrack: number; tooFar: number } } {
   const pitch = hasUsablePitchModel(manifest);
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
   const kits = new Map<string, Lab>();
   for (const sc of sidecars) for (const [id, v] of Object.entries(sc?.kits ?? {})) kits.set(id, [v[0], v[1], v[2]]);
   const touches: Touch[] = [];
@@ -262,6 +265,10 @@ export function resolveTouches(
   for (const segment of segments) {
     const sc = sidecars[segment.segmentIndex];
     if (!sc?.touches.length) continue;
+    const fps = sc.fps > 0
+      ? sc.fps
+      : manifest.segments.find((item) => item.index === segment.segmentIndex)?.frameRate
+        ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
     const index = boxesAtFrames(segment, sc.touches.map((r) => r[0]), TOUCH.frameSlack);
     for (const [f, x0, y0, x1, y1, bx, by] of sc.touches) {
       const boxes = near(index, f, TOUCH.frameSlack);
@@ -634,7 +641,7 @@ export function teamStats(touches: Touch[], events: Array<PlayEvent | null>, pic
 
 /* ------------------------------------------------------------------ a player */
 
-export type ClaimedPart = { trackId: string; fromFrame: number; toFrame: number };
+export type ClaimedPart = { trackId: string; fromFrame: number; toFrame: number; segmentIndex?: number };
 
 /** Frames of slack when deciding a touch falls inside a claimed part. */
 const PART_SLACK = 7;
@@ -1240,7 +1247,7 @@ export function goalContext(play: {
   manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "duration">;
   sidecars?: Array<BallSidecar | null> | null;
   phases?: Array<{ kind: string; start: number; end: number }> | null;
-  segments?: ReadonlyArray<{ tracks: ReadonlyArray<{ id: string; boxes: ReadonlyArray<{ frame: number; x: number; y: number; w: number; h: number }> }> }> | null;
+  segments?: ReadonlyArray<{ segmentIndex?: number; tracks: ReadonlyArray<{ id: string; boxes: ReadonlyArray<{ frame: number; x: number; y: number; w: number; h: number }> }> }> | null;
   kits?: Map<string, Lab> | null;
   bib?: BibKit | null;
   inPlay?: Array<[number, number]> | null;
@@ -1397,9 +1404,11 @@ function computeDirection(play: Parameters<typeof goalContext>[0]): PitchDirecti
     return one ? directionFromData({ kits: one.kits, bib: one.bib, defendsZero: [...one.defendsZero] }) : null;
   }
   // each stretch on its own: its own shirts (a bib only one group wore), its own ends
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
   const midOf = new Map<string, number>();
-  for (const segment of segments) {
+  for (const [segmentPosition, segment] of segments.entries()) {
+    const segmentIndex = segment.segmentIndex ?? segmentPosition;
+    const fps = sidecars[segmentIndex]?.fps
+      ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
     for (const track of segment.tracks) {
       if (track.boxes.length) midOf.set(track.id, track.boxes[track.boxes.length >> 1].frame / fps);
     }
@@ -1453,10 +1462,12 @@ function readDirection(
     sideKits = observed.kits;
   }
   const sideOf = sideOfShirt(sideKits, bib);
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
-  const step = Math.max(1, Math.round(fps * DIRECTION.stepSeconds));
   const acc = new Map<number, { n: [number, number]; sx: [number, number] }>();
-  for (const segment of segments) {
+  for (const [segmentPosition, segment] of segments.entries()) {
+    const segmentIndex = segment.segmentIndex ?? segmentPosition;
+    const fps = sidecars[segmentIndex]?.fps
+      ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
+    const step = Math.max(1, Math.round(fps * DIRECTION.stepSeconds));
     for (const track of segment.tracks) {
       const side = sideOf(kits.get(track.id));
       if (side === null) continue;
@@ -1573,12 +1584,12 @@ export function ballOnPitch(
   const hit = ballCache.get(sidecars);
   if (hit) return hit;
   const out: BallPoint[] = [];
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
   if (manifest.pitchModel) {
     for (const sc of sidecars) {
+      const fps = sc?.fps && sc.fps > 0 ? sc.fps : manifest.frameRate;
       for (const [f, x, y] of sc?.ball ?? []) {
         const p = interpolatePitchPosition(x, y, manifest as TrackingManifest);
-        if (p) out.push({ t: f / fps, p: [p.x, p.y] });
+          if (p) out.push({ t: f / (fps > 0 ? fps : 20), p: [p.x, p.y] });
       }
     }
   }

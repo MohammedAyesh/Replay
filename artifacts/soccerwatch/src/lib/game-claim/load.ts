@@ -16,7 +16,13 @@ export function gameFromManifest(manifest: TrackingManifest, inPlaySpans: Array<
   const chunks = manifest.segments
     .slice()
     .sort((a, b) => a.index - b.index)
-    .map((s) => ({ k: s.index, start: s.startSeconds, dur: Math.max(0, s.endSeconds - s.startSeconds) }));
+    .map((s) => ({
+      k: s.index,
+      start: s.startSeconds,
+      dur: Math.max(0, s.endSeconds - s.startSeconds),
+      startFrame: s.startFrame,
+      frameRate: s.frameRate && s.frameRate > 0 ? s.frameRate : manifest.frameRate > 0 ? manifest.frameRate : 20,
+    }));
   const total = chunks.length
     ? Math.max(...chunks.map((c) => c.start + c.dur))
     : manifest.duration;
@@ -126,7 +132,8 @@ export async function loadChunkData(opts: {
     k,
     start: meta.startSeconds,
     dur: Math.max(0, meta.endSeconds - meta.startSeconds),
-    frameRate: manifest.frameRate,
+    startFrame: meta.startFrame,
+    frameRate: meta.frameRate && meta.frameRate > 0 ? meta.frameRate : manifest.frameRate,
     tracks: scopedSegment.tracks,
     crossings: scopedSegment.crossings,
     sprites: scopedSprites,

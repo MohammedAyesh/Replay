@@ -72,6 +72,12 @@ describe("passEvents", () => {
 });
 
 describe("sidecars", () => {
+  it("uses the segment rate when a ball sidecar has no declared rate", () => {
+    const parsed = parseBallSidecar({ ball: [[250, 10, 20]] }, 1, 25);
+    expect(parsed?.fps).toBe(25);
+    expect(parseBallSidecar({ fps: 30, ball: [[0, 1, 1]] }, 1, 25)?.fps).toBe(30);
+  });
+
   it("namespaces kits and drops malformed rows", () => {
     const sc = parseBallSidecar({ touches: [[10, 0, 0, 5, 10, 2, 9, 3], [1, 2]], ball: [[10, 2, 9], ["x"]], kits: { t4: [100, 128, 128, 30] } }, 2)!;
     expect(sc.touches).toHaveLength(1);

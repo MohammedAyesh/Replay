@@ -105,6 +105,9 @@ export type Chunk = {
   /** tracking seconds where this chunk starts */
   start: number;
   dur: number;
+  startFrame?: number;
+  /** source frame rate declared for this segment */
+  frameRate: number;
   pieces: Record<string, Piece>;
   /** 0.5 s box samples per piece id */
   ov: Record<string, Sample[]>;
@@ -128,7 +131,7 @@ export type PitchGrid = {
 };
 
 export type Game = {
-  chunks: Array<{ k: number; start: number; dur: number }>;
+  chunks: Array<{ k: number; start: number; dur: number; startFrame?: number; frameRate?: number }>;
   /** tracking seconds covered */
   total: number;
   /** source pixel size the boxes are in */

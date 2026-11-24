@@ -223,27 +223,36 @@ export function offPitchWithMatchWindow<T extends { fromSeconds: number; toSecon
  * Claimed parts (frame ranges, inclusive) clipped to the window. Without a
  * window the parts are returned as they are.
  */
-export function clipPartsToMatchWindow<T extends { fromFrame: number; toFrame: number }>(
+export function clipPartsToMatchWindow<T extends { fromFrame: number; toFrame: number; segmentIndex?: number; trackId?: string }>(
   parts: readonly T[],
-  manifest: WindowManifest & Pick<TrackingManifest, "frameRate">,
+  manifest: WindowManifest & Pick<TrackingManifest, "frameRate" | "segments">,
 ): T[] {
   const window = readMatchWindow(manifest);
   if (!window) return [...parts];
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
-  const a = Math.ceil(window.startSeconds * fps);
-  const b = Math.ceil(window.endSeconds * fps) - 1;
-  return parts
-    .map((part) => ({ ...part, fromFrame: Math.max(part.fromFrame, a), toFrame: Math.min(part.toFrame, b) }))
-    .filter((part) => part.toFrame > part.fromFrame);
+  return parts.map((part) => {
+    const fromTrackId = part.trackId ? /^s(\d+):/.exec(part.trackId)?.[1] : undefined;
+    const segmentIndex = part.segmentIndex ?? (fromTrackId === undefined ? undefined : Number(fromTrackId));
+    const segment = segmentIndex === undefined
+      ? undefined
+      : manifest.segments?.find((item) => item.index === segmentIndex);
+    const declaredRate = segment?.frameRate ?? manifest.frameRate;
+    const fps = declaredRate > 0 ? declaredRate : 20;
+    const startFrame = segment?.startFrame ?? 0;
+    const startSeconds = segment?.startSeconds ?? 0;
+    const a = Math.ceil(startFrame + (window.startSeconds - startSeconds) * fps);
+    const b = Math.ceil(startFrame + (window.endSeconds - startSeconds) * fps) - 1;
+    return { ...part, fromFrame: Math.max(part.fromFrame, a), toFrame: Math.min(part.toFrame, b) };
+  }).filter((part) => part.toFrame > part.fromFrame);
 }
 
 /** Whether a frame range (inclusive) has any frame inside the window. */
 export function framesTouchMatchWindow(
   fromFrame: number,
   toFrame: number,
-  manifest: WindowManifest & Pick<TrackingManifest, "frameRate">,
+  manifest: WindowManifest & Pick<TrackingManifest, "frameRate" | "segments">,
+  segmentIndex?: number,
 ): boolean {
-  return clipPartsToMatchWindow([{ fromFrame, toFrame }], manifest).length > 0;
+  return clipPartsToMatchWindow([{ fromFrame, toFrame, segmentIndex }], manifest).length > 0;
 }
 
 /** A stable string for cache keys that must change when the window does. */

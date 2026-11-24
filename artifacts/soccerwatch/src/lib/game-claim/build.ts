@@ -22,6 +22,7 @@ export type BundleChunkInput = {
   k: number;
   start: number;
   dur: number;
+  startFrame?: number;
   frameRate: number;
   tracks: BundleTrack[];
   crossings: Array<{ frame: number; trackId: string; otherTrackId: string }>;
@@ -37,8 +38,11 @@ export const PROFILE_CROPS = 6;
 const foot = (s: Sample): Point => [s[1] + s[3] / 2, s[2] + s[4]];
 
 export function buildChunk(input: BundleChunkInput): Chunk {
-  const { k, start, dur, frameRate } = input;
+  const { k, start, dur, startFrame, frameRate } = input;
   const fps = frameRate > 0 ? frameRate : 20;
+  const timeForFrame = (frame: number) => startFrame === undefined
+    ? frame / fps - start
+    : (frame - startFrame) / fps;
   const pieces: Record<string, Piece> = {};
   const ov: Record<string, Sample[]> = {};
   const ovb: Record<string, [number, number]> = {};
@@ -50,12 +54,12 @@ export function buildChunk(input: BundleChunkInput): Chunk {
     let last = -Infinity;
     for (let i = 0; i < boxes.length; i++) {
       const box = boxes[i];
-      const t = box.frame / fps - start;
+      const t = timeForFrame(box.frame);
       if (t < -0.01 || t > dur + 0.01) continue;
       // The last box inside THIS block, not the track's last box: at 19.99 fps the
       // half-second sampling drifts, and a track running on past the block end
       // otherwise stops up to 0.5 s early and leaves a fake hole at 9:59.
-      const nextT = i + 1 < boxes.length ? boxes[i + 1].frame / fps - start : Infinity;
+      const nextT = i + 1 < boxes.length ? timeForFrame(boxes[i + 1].frame) : Infinity;
       const isLast = nextT > dur + 0.01;
       if (t - last >= SAMPLE_STEP - 0.01 || (isLast && t > last)) {
         samples.push([Math.round(t * 100) / 100, box.x, box.y, box.w, box.h]);
@@ -66,7 +70,7 @@ export function buildChunk(input: BundleChunkInput): Chunk {
     const first = samples[0];
     const end = samples[samples.length - 1];
     const keys = (input.sprites[track.id] ?? [])
-      .filter((sprite) => sprite.j && sprite.f / fps - start >= first[0] - 0.5 && sprite.f / fps - start <= end[0] + 0.5)
+      .filter((sprite) => sprite.j && timeForFrame(sprite.f) >= first[0] - 0.5 && timeForFrame(sprite.f) <= end[0] + 0.5)
       .sort((a, b) => a.f - b.f)
       .map((sprite) => {
         const key = `${track.id}#${sprite.f}`;
@@ -91,8 +95,8 @@ export function buildChunk(input: BundleChunkInput): Chunk {
     };
   }
 
-  const crossings = input.crossings.map((c) => ({ t: c.frame / fps - start, a: c.trackId, b: c.otherTrackId }));
-  return { k, start, dur, pieces, ov, ovb, crops, groups: [], byCid: {}, gOf: {}, crossings };
+  const crossings = input.crossings.map((c) => ({ t: timeForFrame(c.frame), a: c.trackId, b: c.otherTrackId }));
+  return { k, start, dur, startFrame, frameRate: fps, pieces, ov, ovb, crops, groups: [], byCid: {}, gOf: {}, crossings };
 }
 
 /** Crop keys of a piece, spread across its time on camera. */

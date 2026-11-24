@@ -672,9 +672,34 @@ export function GameClaim({
       .catch(() => setLabelError(true));
   }, [fingerprint, recordingId]);
 
+  const segmentForIndex = (segmentIndex: number) => manifest.segments.find((segment) => segment.index === segmentIndex);
+  const segmentIndexForTrack = (trackId: string) => {
+    const match = /^s(\d+):/.exec(trackId);
+    return match ? Number(match[1]) : null;
+  };
+  const segmentFps = (segmentIndex: number | null) => {
+    const rate = segmentIndex == null ? undefined : segmentForIndex(segmentIndex)?.frameRate;
+    return rate && rate > 0 ? rate : manifest.frameRate > 0 ? manifest.frameRate : 20;
+  };
+  const frameAtTrackingTime = (time: number, segmentIndex: number | null, ceil = false) => {
+    const segment = segmentIndex == null ? undefined : segmentForIndex(segmentIndex);
+    const fps = segmentFps(segmentIndex);
+    const raw = segment
+      ? segment.startFrame + (time - segment.startSeconds) * fps
+      : time * fps;
+    return ceil ? Math.ceil(raw) : Math.round(raw);
+  };
+  const trackingTimeAtFrame = (frame: number, segmentIndex: number | null) => {
+    const segment = segmentIndex == null ? undefined : segmentForIndex(segmentIndex);
+    const fps = segmentFps(segmentIndex);
+    return segment
+      ? segment.startSeconds + (frame - segment.startFrame) / fps
+      : frame / fps;
+  };
+
   const decisionFrame = (k: number, localSeconds: number) => Math.max(
     0,
-    Math.round(L2G(game, k, localSeconds) * (manifest.frameRate > 0 ? manifest.frameRate : 20)),
+    frameAtTrackingTime(L2G(game, k, localSeconds), k),
   );
 
   const representativePiece = (d: LoadedChunk, group: Group, excludedTrackIds?: ReadonlySet<string>) => group.members
@@ -1083,7 +1108,7 @@ export function GameClaim({
       byChunk.set(part.segmentIndex, ranges);
     }
     const filteredByChunk = new Map(
-      [...byChunk].map(([k, parts]) => [k, dropOverlappingShortRosterParts(parts, game.frameRate)]),
+      [...byChunk].map(([k, parts]) => [k, dropOverlappingShortRosterParts(parts, segmentFps(k))]),
     );
     const firstChunk = firstRosterChunk(ctxRef.current, filteredByChunk);
     if (firstChunk === null) {
@@ -1113,21 +1138,21 @@ export function GameClaim({
       selectedDetectedGame,
     );
     if (!windows.length) return [];
-    const fps = game.frameRate > 0 ? game.frameRate : 20;
     return players.flatMap((player) => {
       const parts = player.parts.flatMap((part) => {
+        const segmentIndex = segmentIndexForTrack(part.trackId);
         return windows.flatMap(([start, end]) => {
-          const clippedFrom = Math.max(part.fromFrame, Math.ceil(start * fps));
-          const clippedTo = Math.min(part.toFrame, Math.ceil(end * fps) - 1);
+          const clippedFrom = Math.max(part.fromFrame, frameAtTrackingTime(start, segmentIndex, true));
+          const clippedTo = Math.min(part.toFrame, frameAtTrackingTime(end, segmentIndex, true) - 1);
           return clippedTo > clippedFrom ? [{ ...part, fromFrame: clippedFrom, toFrame: clippedTo }] : [];
         });
       });
       if (!parts.length) return [];
       const photos = player.photos.filter((photo) => windows.some(([start, end]) => {
-        const time = photo.frame / fps;
+        const time = trackingTimeAtFrame(photo.frame, photo.segmentIndex);
         return time >= start && time < end;
       })).slice(0, 3);
-      const seconds = parts.reduce((sum, part) => sum + (part.toFrame - part.fromFrame) / fps, 0);
+      const seconds = parts.reduce((sum, part) => sum + (part.toFrame - part.fromFrame) / segmentFps(segmentIndexForTrack(part.trackId)), 0);
       return [{ ...player, parts, photos, minutes: Math.min(player.minutes, seconds / 60) }];
     });
   };
@@ -1534,6 +1559,7 @@ export function GameClaim({
         ...offPitchSpans,
         ...S.off.filter((range) => range[2] === "bench").map(([fromSeconds, toSeconds]) => ({ fromSeconds, toSeconds })),
       ],
+      (frame, trackId) => trackingTimeAtFrame(frame, trackId ? segmentIndexForTrack(trackId) : null),
     )
     : coveragePercent;
   const resumeDifferentGame = Boolean(savedClaim && detectedGameFlow && (

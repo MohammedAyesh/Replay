@@ -56,6 +56,8 @@ export interface HlsPlayerProps {
     hasFirstSegment: boolean;
     error: string | null;
   }) => void;
+  /** Reports the selected HLS rendition's declared source rate, if available. */
+  onFrameRateChange?: (frameRate: number | null) => void;
   onManifestFailure?: (reason: string) => void;
   onTimelineChange?: (timeline: {
     position: number;
@@ -146,6 +148,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
     videoClassName,
     videoStyle,
     onPlaybackState,
+    onFrameRateChange,
     onManifestFailure,
     onTimelineChange,
   }, forwardedRef) {
@@ -173,6 +176,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
       setError(null);
       setWaiting(false);
       setTimeline({ start: 0, end: 0, position: 0 });
+      onFrameRateChange?.(null);
       programAnchorRef.current = null;
       levelDetailsRef.current = null;
       mediaSequenceRef.current = null;
@@ -203,6 +207,10 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         hls.attachMedia(el);
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          const rate = hls.levels[hls.currentLevel]?.frameRate
+            ?? hls.levels.find((level) => Number.isFinite(level.frameRate) && level.frameRate > 0)?.frameRate
+            ?? null;
+          onFrameRateChange?.(rate);
           setReady(true);
           setWaiting(false);
           onPlaybackState?.({
@@ -212,6 +220,12 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
             error: null,
           });
           el.play().catch(() => {});
+        });
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+          const rate = hls.levels[data.level]?.frameRate
+            ?? hls.levels.find((level) => Number.isFinite(level.frameRate) && level.frameRate > 0)?.frameRate
+            ?? null;
+          onFrameRateChange?.(rate);
         });
         hls.on(Hls.Events.LEVEL_UPDATED, (_event, data) => {
           levelDetailsRef.current = data.details;
@@ -321,6 +335,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           cancelQualityCap();
           hls.destroy();
           hlsRef.current = null;
+          onFrameRateChange?.(null);
         };
       } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
         // Native HLS (Safari / iOS)
@@ -329,6 +344,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         const onMetadata = () => {
           setReady(true);
           setWaiting(false);
+          onFrameRateChange?.(null);
           onPlaybackState?.({
             ready: true,
             waiting: false,
@@ -375,13 +391,14 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           el.removeAttribute("src");
           el.load();
           hlsRef.current = null;
+          onFrameRateChange?.(null);
         };
       }
 
       return undefined;
       // retryAttempt in deps causes the effect to re-run after a scheduled retry
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url, retryAttempt, retryOnNetworkError, onPlaybackState, onManifestFailure, recoverLiveDiscontinuities]);
+    }, [url, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
 
     // ── Timeline polling ───────────────────────────────────────────────────────
     useEffect(() => {

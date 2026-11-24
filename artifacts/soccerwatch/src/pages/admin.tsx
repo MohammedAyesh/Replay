@@ -23,6 +23,7 @@ import {
   hasSavedPlaybackPreference,
   isStreamlessStorageUrl,
   isUhdPlaylistAvailable,
+  readPlaylistFrameRate,
   readUhdPlaybackPreference,
   writeUhdPlaybackPreference,
   type UhdPlaybackPreference,
@@ -3923,9 +3924,10 @@ function HlsPlayer({
       return () => { active = false; };
     }
     void (async () => {
+      const sourceFrameRate = await readPlaylistFrameRate(url);
       const [available4k, availableH264] = await Promise.all([
         directUhdUrl && hasUhdPlayback
-          ? Promise.all([canDecodeUhd(element), isUhdPlaylistAvailable(directUhdUrl)]).then(([smooth, available]) => smooth && available)
+          ? Promise.all([canDecodeUhd(element, undefined, sourceFrameRate ?? 20), isUhdPlaylistAvailable(directUhdUrl)]).then(([smooth, available]) => smooth && available)
           : Promise.resolve(false),
         canUseH264Playback(element, h264Url),
       ]);

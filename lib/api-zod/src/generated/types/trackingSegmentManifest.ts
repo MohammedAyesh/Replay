@@ -18,6 +18,11 @@ export interface TrackingSegmentManifest {
   startSeconds: number;
   /** @minimum 0 */
   endSeconds: number;
+  /**
+     * The source frame rate for this segment; falls back to the manifest rate when absent.
+     * @exclusiveMinimum 0
+     */
+  frameRate?: number;
   objectPath: string;
   /** Object path of the crop strips for the identity board, when the bundle carried them. */
   spritesPath?: string;
