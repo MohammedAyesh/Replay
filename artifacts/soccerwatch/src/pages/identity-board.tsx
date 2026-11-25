@@ -84,14 +84,40 @@ function boxAt(track: Track | undefined, frame: number): Box | null {
   return Math.abs(before.frame - frame) < Math.abs(current.frame - frame) ? before : current;
 }
 
-function overlaps(a: Part, b: Part) {
-  return a.fromFrame <= b.toFrame && b.fromFrame <= a.toFrame;
+function segmentClock(trackId: string, manifest: TrackingManifest | null) {
+  const index = /^s(\d+):/.exec(trackId)?.[1];
+  const segment = index === undefined ? undefined : manifest?.segments?.find((item) => item.index === Number(index));
+  const fps = segment?.frameRate && segment.frameRate > 0
+    ? segment.frameRate
+    : manifest?.frameRate && manifest.frameRate > 0 ? manifest.frameRate : 20;
+  return { fps, startFrame: segment?.startFrame ?? 0, startSeconds: segment?.startSeconds ?? 0, hasSegment: Boolean(segment) };
+}
+
+function frameSeconds(trackId: string, frame: number, manifest: TrackingManifest | null) {
+  const clock = segmentClock(trackId, manifest);
+  return clock.hasSegment
+    ? clock.startSeconds + (frame - clock.startFrame) / clock.fps
+    : frame / clock.fps;
+}
+
+function partStartSeconds(part: Part, manifest: TrackingManifest | null) {
+  return frameSeconds(part.trackId, part.fromFrame, manifest);
+}
+
+function partEndSeconds(part: Part, manifest: TrackingManifest | null) {
+  return frameSeconds(part.trackId, part.toFrame + 1, manifest);
+}
+
+function overlaps(a: Part, b: Part, manifest: TrackingManifest | null) {
+  return partStartSeconds(a, manifest) < partEndSeconds(b, manifest)
+    && partStartSeconds(b, manifest) < partEndSeconds(a, manifest);
 }
 
 /** Elapsed span, rather than the sum of pieces (scattered appearances are long spans). */
-function rowSpan(row: Row) {
+function rowSpanSeconds(row: Row, manifest: TrackingManifest | null) {
   if (!row.parts.length) return 0;
-  return Math.max(...row.parts.map((p) => p.toFrame)) - Math.min(...row.parts.map((p) => p.fromFrame)) + 1;
+  return Math.max(...row.parts.map((part) => partEndSeconds(part, manifest)))
+    - Math.min(...row.parts.map((part) => partStartSeconds(part, manifest)));
 }
 
 function fmt(seconds: number) {
@@ -103,10 +129,11 @@ function validTracks(all: Record<string, Track>) {
   return Object.values(all).filter((track) => track.boxes.length > 0);
 }
 
-function canReach(a: Part, b: Part, tracks: Record<string, Track>, fps: number) {
-  const earlier = a.fromFrame <= b.fromFrame ? a : b;
+function canReach(a: Part, b: Part, tracks: Record<string, Track>, manifest: TrackingManifest | null) {
+  const earlier = partStartSeconds(a, manifest) <= partStartSeconds(b, manifest) ? a : b;
   const later = earlier === a ? b : a;
-  const gap = (later.fromFrame - earlier.toFrame) / fps;
+  const gap = frameSeconds(later.trackId, later.fromFrame, manifest)
+    - frameSeconds(earlier.trackId, earlier.toFrame, manifest);
   if (gap <= 0 || gap > MAX_GAP_SECONDS) return false;
   const from = boxAt(tracks[earlier.trackId], earlier.toFrame);
   const to = boxAt(tracks[later.trackId], later.fromFrame);
@@ -133,7 +160,7 @@ function findPriorRow(parts: Part[], priorRows: Row[]) {
 
 function buildRows(
   all: Record<string, Track>,
-  fps: number,
+  manifest: TrackingManifest | null,
   pieces: Part[],
   same: Set<string>,
   different: Set<string>,
@@ -176,13 +203,15 @@ function buildRows(
   for (const component of ordered) {
     const candidates = groups.map((group, index) => {
       const blocked = component.some((a) => group.some((b) =>
-        overlaps(a, b) || different.has(pairKey(a, b)),
+        overlaps(a, b, manifest) || different.has(pairKey(a, b)),
       ));
       if (blocked) return null;
-      const links = component.flatMap((a) => group.map((b) => canReach(a, b, all, fps) ? 1 : 0)).reduce((sum, value) => sum + value, 0);
+      const links = component.flatMap((a) => group.map((b) => canReach(a, b, all, manifest) ? 1 : 0)).reduce((sum, value) => sum + value, 0);
       if (!links) return null;
       const distance = component.reduce((sum, a) => sum + Math.min(
-        ...group.map((b) => canReach(a, b, all, fps) ? Math.abs(a.fromFrame - b.toFrame) : Number.POSITIVE_INFINITY),
+        ...group.map((b) => canReach(a, b, all, manifest)
+          ? Math.abs(partStartSeconds(a, manifest) - partEndSeconds(b, manifest))
+          : Number.POSITIVE_INFINITY),
       ), 0);
       return { index, score: distance / Math.max(1, links) };
     }).filter((candidate): candidate is { index: number; score: number } => Boolean(candidate));
@@ -213,7 +242,7 @@ function buildRows(
  */
 function buildRowsPinned(
   all: Record<string, Track>,
-  fps: number,
+  manifest: TrackingManifest | null,
   pieces: Part[],
   same: Set<string>,
   different: Set<string>,
@@ -221,22 +250,22 @@ function buildRowsPinned(
   bindings: ClaimIdentityBinding[],
 ): Row[] {
   const { pinned, free } = partitionPinned(pieces, bindings);
-  if (!pinned.size) return buildRows(all, fps, pieces, same, different, priorRows);
+  if (!pinned.size) return buildRows(all, manifest, pieces, same, different, priorRows);
   return reattachPinned(
-    buildRows(all, fps, free, same, different, priorRows),
+    buildRows(all, manifest, free, same, different, priorRows),
     pinned,
     priorRows,
     (id, name, parts) => ({ id, name, parts }),
   );
 }
 
-function autoRows(all: Record<string, Track>, frameRate: number) {
+function autoRows(all: Record<string, Track>, manifest: TrackingManifest) {
   const pieces = validTracks(all).map((track) => ({
     trackId: track.id,
     fromFrame: track.startFrame,
     toFrame: track.endFrame,
   }));
-  return buildRows(all, frameRate, pieces, new Set(), new Set(), []);
+  return buildRows(all, manifest, pieces, new Set(), new Set(), []);
 }
 
 function deriveConstraints(rows: Row[]) {
@@ -250,7 +279,8 @@ function deriveConstraints(rows: Row[]) {
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       for (const a of rows[i].parts) {
-        for (const b of rows[j].parts) if (a.trackId === b.trackId && !overlaps(a, b)) different.add(pairKey(a, b));
+      for (const b of rows[j].parts) if (a.trackId === b.trackId
+        && !(a.fromFrame <= b.toFrame && b.fromFrame <= a.toFrame)) different.add(pairKey(a, b));
       }
     }
   }
@@ -268,15 +298,34 @@ function mergeIntervals(intervals: Array<[number, number]>) {
   return merged;
 }
 
-function metrics(rows: Row[], tracks: Record<string, Track>, fps: number) {
-  const allIntervals = validTracks(tracks).map((track) => [track.startFrame, track.endFrame] as [number, number]);
+function mergeSeconds(intervals: Array<[number, number]>) {
+  const sorted = intervals.filter(([start, end]) => end > start).sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const interval of sorted) {
+    const last = merged.at(-1);
+    if (last && interval[0] <= last[1] + 1e-6) last[1] = Math.max(last[1], interval[1]);
+    else merged.push([...interval]);
+  }
+  return merged;
+}
+
+function metrics(rows: Row[], tracks: Record<string, Track>, manifest: TrackingManifest | null) {
+  const allIntervals: Array<[number, number]> = [];
   const assignedIntervals: Array<[number, number]> = [];
   let unassignedPieces = 0;
   for (const track of validTracks(tracks)) {
+    const clock = segmentClock(track.id, manifest);
     const covered = mergeIntervals(rows.flatMap((row) => row.parts
       .filter((part) => part.trackId === track.id)
       .map((part) => [Math.max(part.fromFrame, track.startFrame), Math.min(part.toFrame, track.endFrame)] as [number, number])));
-    assignedIntervals.push(...covered);
+    allIntervals.push([
+      frameSeconds(track.id, track.startFrame, manifest),
+      frameSeconds(track.id, track.endFrame + 1, manifest),
+    ]);
+    assignedIntervals.push(...covered.map(([start, end]) => [
+      frameSeconds(track.id, start, manifest),
+      frameSeconds(track.id, end + 1, manifest),
+    ] as [number, number]));
     let cursor = track.startFrame;
     for (const [start, end] of covered) {
       if (start > cursor) unassignedPieces++;
@@ -284,24 +333,24 @@ function metrics(rows: Row[], tracks: Record<string, Track>, fps: number) {
     }
     if (cursor <= track.endFrame) unassignedPieces++;
   }
-  const total = mergeIntervals(allIntervals).reduce((sum, [start, end]) => sum + end - start + 1, 0);
-  const assigned = mergeIntervals(assignedIntervals).reduce((sum, [start, end]) => sum + end - start + 1, 0);
+  const total = mergeSeconds(allIntervals).reduce((sum, [start, end]) => sum + end - start, 0);
+  const assigned = mergeSeconds(assignedIntervals).reduce((sum, [start, end]) => sum + end - start, 0);
   return {
-    assignedSeconds: assigned / fps,
+    assignedSeconds: assigned,
     assignedPercent: total ? (assigned / total) * 100 : 0,
     unassignedPieces,
     singlePieceRows: rows.filter((row) => row.parts.length === 1).length,
   };
 }
 
-function rowIssues(rows: Row[], tracks: Record<string, Track>, fps: number): Issue[] {
+function rowIssues(rows: Row[], tracks: Record<string, Track>, manifest: TrackingManifest | null): Issue[] {
   const issues: Issue[] = [];
   for (const row of rows) {
-    const parts = [...row.parts].sort((a, b) => a.fromFrame - b.fromFrame);
+    const parts = [...row.parts].sort((a, b) => partStartSeconds(a, manifest) - partStartSeconds(b, manifest));
     for (let i = 1; i < parts.length; i++) {
-      if (overlaps(parts[i - 1], parts[i])) {
+      if (overlaps(parts[i - 1], parts[i], manifest)) {
         issues.push({ rowId: row.id, message: "overlapping pieces" });
-      } else if (!canReach(parts[i - 1], parts[i], tracks, fps)) {
+      } else if (!canReach(parts[i - 1], parts[i], tracks, manifest)) {
         issues.push({ rowId: row.id, message: "pieces are not reachable/coexistent" });
       }
     }
@@ -353,7 +402,6 @@ export default function IdentityBoard() {
   const cropCache = useRef(new Map<string, Crop[]>());
   const spriteReference = useRef(sprites);
 
-  const fps = manifest?.frameRate ?? 20;
   const duration = manifest?.duration ?? 1;
   const isDirty = savedSnapshot !== null && savedSnapshot !== serializeBoard(rows, decisions, same, different);
 
@@ -413,7 +461,7 @@ export default function IdentityBoard() {
         const usableSavedMap = saved.length > 0 && identityMapMatchesBundle(claim.manifest);
         const loadedRows = usableSavedMap
           ? saved.map((identity: TrackingIdentity) => ({ id: identity.id, name: identity.name ?? "", parts: identity.parts }))
-          : autoRows(all, claim.manifest.frameRate);
+          : autoRows(all, claim.manifest);
         const decisionKeys = new Set(savedDecisions.map(decisionKey));
         const initialRows = loadedRows
           .map((row) => ({ ...row, parts: row.parts.filter((part) => !decisionKeys.has(partKey(part))) }))
@@ -468,11 +516,12 @@ export default function IdentityBoard() {
     }
   };
 
-  const sortedRows = useMemo(() => [...rows].sort((a, b) => rowSpan(b) - rowSpan(a)), [rows]);
-  const mainRows = useMemo(() => sortedRows.filter((row) => rowSpan(row) / fps >= 20), [sortedRows, fps]);
-  const fragments = useMemo(() => sortedRows.filter((row) => rowSpan(row) / fps < 20).sort((a, b) => a.parts[0].fromFrame - b.parts[0].fromFrame), [sortedRows, fps]);
-  const issues = useMemo(() => rowIssues(rows, tracks, fps), [rows, tracks, fps]);
-  const boardMetrics = useMemo(() => metrics(rows, tracks, fps), [rows, tracks, fps]);
+  const sortedRows = useMemo(() => [...rows].sort((a, b) => rowSpanSeconds(b, manifest) - rowSpanSeconds(a, manifest)), [rows, manifest]);
+  const mainRows = useMemo(() => sortedRows.filter((row) => rowSpanSeconds(row, manifest) >= 20), [sortedRows, manifest]);
+  const fragments = useMemo(() => sortedRows.filter((row) => rowSpanSeconds(row, manifest) < 20)
+    .sort((a, b) => partStartSeconds(a.parts[0], manifest) - partStartSeconds(b.parts[0], manifest)), [sortedRows, manifest]);
+  const issues = useMemo(() => rowIssues(rows, tracks, manifest), [rows, tracks, manifest]);
+  const boardMetrics = useMemo(() => metrics(rows, tracks, manifest), [rows, tracks, manifest]);
   const parked = useMemo(
     () => decisions.filter((decision) => decision.action === "parked").sort((a, b) => a.fromFrame - b.fromFrame || decisionKey(a).localeCompare(decisionKey(b))),
     [decisions],
@@ -518,8 +567,8 @@ export default function IdentityBoard() {
     row.parts.find((part) => part.trackId === crop.trackId && part.fromFrame <= crop.frame && crop.frame <= part.toFrame);
 
   const partScope = (part: Part) => {
-    const start = fmt(part.fromFrame / fps);
-    const end = fmt((part.toFrame + 1) / fps);
+    const start = fmt(frameSeconds(part.trackId, part.fromFrame, manifest));
+    const end = fmt(frameSeconds(part.trackId, part.toFrame + 1, manifest));
     const track = tracks[part.trackId];
     const whole = track && track.startFrame === part.fromFrame && track.endFrame === part.toFrame;
     return `Fragment ${start}–${end} (${part.toFrame - part.fromFrame + 1} frames). ${
@@ -561,7 +610,7 @@ export default function IdentityBoard() {
   const moveParkedToRow = (decision: Decision, rowId: string) => {
     const target = rows.find((row) => row.id === rowId);
     if (!target || decision.action !== "parked") return;
-    if (target.parts.some((part) => overlaps(part, decision))) {
+      if (target.parts.some((part) => overlaps(part, decision, manifest))) {
       flashMessage("That fragment overlaps the target row in time and cannot be assigned there.", true);
       return;
     }
@@ -596,13 +645,15 @@ export default function IdentityBoard() {
     let best: { row: Row; score: number } | null = null;
     for (const candidate of sortedRows) {
       if (candidate.id === row.id) continue;
-      if (candidate.parts.some((a) => row.parts.some((b) => overlaps(a, b)))) continue;
-      const links = row.parts.flatMap((a) => candidate.parts.map((b) => canReach(a, b, tracks, fps) ? Math.abs(a.fromFrame - b.toFrame) : Number.POSITIVE_INFINITY));
+      if (candidate.parts.some((a) => row.parts.some((b) => overlaps(a, b, manifest)))) continue;
+      const links = row.parts.flatMap((a) => candidate.parts.map((b) => canReach(a, b, tracks, manifest)
+        ? Math.abs(partStartSeconds(a, manifest) - partEndSeconds(b, manifest))
+        : Number.POSITIVE_INFINITY));
       const score = Math.min(...links);
       if (Number.isFinite(score) && (!best || score < best.score)) best = { row: candidate, score };
     }
     return best?.row ?? null;
-  }, [fps, sortedRows, tracks]);
+  }, [manifest, sortedRows, tracks]);
 
   const flashMessage = useCallback((message: string, warning = false) => {
     setFlash(`${warning ? "Warning: " : ""}${message}`);
@@ -632,13 +683,13 @@ export default function IdentityBoard() {
       same: new Set(same),
       different: new Set(different),
     }]);
-    const recomputed = buildRowsPinned(tracks, fps, next.flatMap((row) => row.parts), nextSame, nextDifferent, next, bindings);
+    const recomputed = buildRowsPinned(tracks, manifest, next.flatMap((row) => row.parts), nextSame, nextDifferent, next, bindings);
     setSame(nextSame);
     setDifferent(nextDifferent);
     setRows(recomputed);
     setDecisions(nextDecisions);
     flashMessage(message);
-  }, [bindings, decisions, different, flashMessage, fps, rows, same, tracks]);
+  }, [bindings, decisions, different, flashMessage, manifest, rows, same, tracks]);
 
   const undo = () => {
     const previous = history.at(-1);
@@ -659,7 +710,7 @@ export default function IdentityBoard() {
     const head: Part | null = frame > part.fromFrame ? { ...part, toFrame: frame - 1 } : null;
     const tail: Part = { trackId, fromFrame: frame, toFrame: part.toFrame };
     const to = toId === "new" ? null : rows.find((row) => row.id === toId);
-    if (to && to.parts.some((candidate) => overlaps(candidate, tail))) {
+    if (to && to.parts.some((candidate) => overlaps(candidate, tail, manifest))) {
       flashMessage("Those two pieces overlap in time — they cannot be one person", true);
       return;
     }
@@ -672,14 +723,15 @@ export default function IdentityBoard() {
     const differentAdd: string[] = [];
     if (head) differentAdd.push(pairKey(head, tail));
     const sameAdd = to ? to.parts.map((candidate) => pairKey(candidate, tail)) : [];
-    commit(next, to ? `Moved ${fmt(frame / fps)} onwards to ${to.name || to.id}` : `Split off a new person from ${fmt(frame / fps)}`, sameAdd, differentAdd);
+    const at = fmt(frameSeconds(trackId, frame, manifest));
+    commit(next, to ? `Moved ${at} onwards to ${to.name || to.id}` : `Split off a new person from ${at}`, sameAdd, differentAdd);
   };
 
   const mergeRows = (fromId: string, toId: string) => {
     const from = rows.find((row) => row.id === fromId);
     const to = rows.find((row) => row.id === toId);
     if (!from || !to || from === to) return;
-    if (from.parts.some((a) => to.parts.some((b) => overlaps(a, b)))) {
+    if (from.parts.some((a) => to.parts.some((b) => overlaps(a, b, manifest)))) {
       flashMessage("Those two pieces overlap in time — they cannot be one person", true);
       return;
     }
@@ -690,7 +742,7 @@ export default function IdentityBoard() {
   };
 
   const recompute = useCallback((message = "Recomputed grouping from the current constraints") => {
-    const next = buildRowsPinned(tracks, fps, rows.flatMap((row) => row.parts), same, different, rows, bindings);
+    const next = buildRowsPinned(tracks, manifest, rows.flatMap((row) => row.parts), same, different, rows, bindings);
     const before = new Map(rows.flatMap((row) => row.parts.map((part) => [partKey(part), row.id] as const)));
     const moved = next.flatMap((row) => row.parts).filter((part) => before.get(partKey(part)) !== rowIdForPart(next, part)).length;
     setHistory((historyEntries) => [...historyEntries.slice(-30), {
@@ -701,7 +753,7 @@ export default function IdentityBoard() {
     }]);
     setRows(next);
     flashMessage(`${message}${moved ? ` · ${moved} piece${moved === 1 ? "" : "s"} moved` : ""}`);
-  }, [bindings, decisions, different, flashMessage, fps, rows, same, tracks]);
+  }, [bindings, decisions, different, flashMessage, manifest, rows, same, tracks]);
 
   const rename = (id: string, name: string) => setRows((current) => current.map((row) => row.id === id ? { ...row, name } : row));
   const finishRename = (id: string) => {
@@ -720,7 +772,7 @@ export default function IdentityBoard() {
   };
 
   const save = async () => {
-    const next = buildRowsPinned(tracks, fps, rows.flatMap((row) => row.parts), same, different, rows, bindings);
+    const next = buildRowsPinned(tracks, manifest, rows.flatMap((row) => row.parts), same, different, rows, bindings);
     setSaving(true);
     const restoreAccepted = () => {
       if (!acceptedBoard.current) return;
@@ -823,7 +875,7 @@ export default function IdentityBoard() {
 
   const renderRow = (row: Row, compact: boolean) => {
     const crops = cropsForRow(row);
-    const span = rowSpan(row) / fps;
+    const span = rowSpanSeconds(row, manifest);
     const suggestion = suggestionFor(row);
     const issue = issues.find((item) => item.rowId === row.id);
     return (
@@ -847,7 +899,7 @@ export default function IdentityBoard() {
           <span className="idb-meta">{fmt(span)} · {row.parts.length} piece{row.parts.length === 1 ? "" : "s"}{issue ? ` · ${issue.message}` : ""}</span>
           <div className="idb-timeline" aria-hidden="true">
             {row.parts.map((part, index) => (
-              <span key={`${partKey(part)}-${index}`} style={{ left: `${(part.fromFrame / fps / duration) * 100}%`, width: `${Math.max(0.3, ((part.toFrame - part.fromFrame + 1) / fps / duration) * 100)}%` }} />
+              <span key={`${partKey(part)}-${index}`} style={{ left: `${(partStartSeconds(part, manifest) / duration) * 100}%`, width: `${Math.max(0.3, ((partEndSeconds(part, manifest) - partStartSeconds(part, manifest)) / duration) * 100)}%` }} />
             ))}
           </div>
           {suggestion && (
@@ -864,7 +916,7 @@ export default function IdentityBoard() {
               draggable
               onDragStart={() => setDrag({ kind: "crop", rowId: row.id, trackId: crop.trackId, frame: crop.frame })}
               onDragEnd={() => setDrag(null)}
-              title={`${fmt(crop.frame / fps)} · ${crop.trackId} — thumbnail sample of the full fragment; drag to say "someone else from here"`}
+              title={`${fmt(frameSeconds(crop.trackId, crop.frame, manifest))} · ${crop.trackId} — thumbnail sample of the full fragment; drag to say "someone else from here"`}
             >
               {crop.join && (
                 <button
@@ -882,7 +934,7 @@ export default function IdentityBoard() {
                 </button>
               )}
               {crop.j ? <img src={`data:image/jpeg;base64,${crop.j}`} alt="" /> : <span className="idb-nocrop" />}
-              <small>{fmt(crop.frame / fps)}</small>
+              <small>{fmt(frameSeconds(crop.trackId, crop.frame, manifest))}</small>
               {partForCrop(row, crop) && (
                 <span
                   className="idb-crop-actions"
@@ -920,7 +972,7 @@ export default function IdentityBoard() {
           {preview?.j ? <img src={`data:image/jpeg;base64,${preview.j}`} alt="" /> : <span className="idb-nocrop" />}
         </div>
         <div className="idb-holding-info">
-          <strong>{fmt(decision.fromFrame / fps)}–{fmt((decision.toFrame + 1) / fps)}</strong>
+          <strong>{fmt(frameSeconds(decision.trackId, decision.fromFrame, manifest))}–{fmt(frameSeconds(decision.trackId, decision.toFrame + 1, manifest))}</strong>
           <small>{decision.trackId} · {decision.toFrame - decision.fromFrame + 1} frames</small>
           <select
             defaultValue=""
@@ -972,7 +1024,7 @@ export default function IdentityBoard() {
                   {binding.claimedAt ? new Date(binding.claimedAt).toLocaleString() : "date unavailable"}
                   {" · Binding #"}
                   {binding.id} · {binding.vouchedFragments.map((fragment) =>
-                    `${fragment.trackId} ${fmt(fragment.fromFrame / fps)}–${fmt(fragment.toFrame / fps)}`).join(", ")}
+                    `${fragment.trackId} ${fmt(frameSeconds(fragment.trackId, fragment.fromFrame, manifest))}–${fmt(frameSeconds(fragment.trackId, fragment.toFrame, manifest))}`).join(", ")}
                 </span>
                 <button type="button" onClick={() => void releaseBinding(binding)} disabled={saving}>
                   Release lock

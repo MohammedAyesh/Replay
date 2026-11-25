@@ -39,6 +39,10 @@ export type FollowPoint = [number, number, number];
 
 export type PersonalMoment = ChainEarnedClip & { follow?: FollowPoint[] };
 
+type PersonalClockManifest = Pick<TrackingManifest, "frameRate" | "width" | "height"> & {
+  segments?: TrackingManifest["segments"];
+};
+
 export const PERSONAL = {
   maxShots: 5,
   maxDribbles: 6,
@@ -61,19 +65,40 @@ const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60))
 export function followPath(
   parts: ClaimedPart[],
   segments: readonly DeepReadonly<TrackingSegmentPayload>[],
-  manifest: Pick<TrackingManifest, "frameRate" | "width" | "height">,
+  manifest: PersonalClockManifest,
   centreSeconds: number,
 ): FollowPoint[] | undefined {
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
+  const segmentClock = (trackId: string) => {
+    const index = /^s(\d+):/.exec(trackId)?.[1];
+    const metadata = index === undefined ? undefined : manifest.segments?.find((entry) => entry.index === Number(index));
+    const fps = metadata?.frameRate && metadata.frameRate > 0
+      ? metadata.frameRate
+      : manifest.frameRate > 0 ? manifest.frameRate : 20;
+    return { metadata, fps };
+  };
+  const frameAt = (trackId: string, time: number) => {
+    const { metadata, fps } = segmentClock(trackId);
+    return Math.round(metadata
+      ? metadata.startFrame + (time - metadata.startSeconds) * fps
+      : time * fps);
+  };
+  const timeAt = (trackId: string, frame: number) => {
+    const { metadata, fps } = segmentClock(trackId);
+    return metadata
+      ? metadata.startSeconds + (frame - metadata.startFrame) / fps
+      : frame / fps;
+  };
   const tracks = new Map<string, readonly DeepReadonly<TrackingSegmentPayload["tracks"][number]["boxes"][number]>[]>();
   for (const segment of segments) for (const track of segment.tracks) tracks.set(track.id, track.boxes);
   const out: FollowPoint[] = [];
   let last: [number, number] | null = null;
   for (let k = -PERSONAL.halfWindow; k <= PERSONAL.halfWindow; k++) {
     const t = centreSeconds + k;
-    const f = Math.round(t * fps);
-    const part = parts.find((p) => f >= p.fromFrame && f <= p.toFrame);
+    const part = parts.find((p) => t >= timeAt(p.trackId, p.fromFrame)
+      && t <= timeAt(p.trackId, p.toFrame + 1));
+    const f = part ? frameAt(part.trackId, t) : 0;
     const boxes = part ? tracks.get(part.trackId) : undefined;
+    const { fps } = part ? segmentClock(part.trackId) : { fps: manifest.frameRate > 0 ? manifest.frameRate : 20 };
     let best: { frame: number; x: number; y: number; w: number; h: number } | null = null;
     if (boxes?.length) {
       let lo = 0;
@@ -157,7 +182,7 @@ export function personalMoments(
   const shots = detectedShots(play.events, play.touches, pitch, shotContext(play));
   const own = playerMoments(parts, play.dribbles, goals, shots);
   const live = (t: number) => inSpans(play.inPlay, t);
-  const pick = seedTeams(kitOfParts(parts, play.sidecars, play.fps), play.kitOptions, play.bib ?? null);
+  const pick = seedTeams(kitOfParts(parts, play.sidecars, play.manifest), play.kitOptions, play.bib ?? null);
   const passAnalysis = playerPlay(play.touches, passEvents(play.touches, pick), parts, Boolean(pick));
   const passes = passAnalysis.passes
     .filter((p) => p.give && p.completed && p.metres >= PERSONAL.longPassMetres && live(p.t0))
@@ -257,7 +282,7 @@ export function personalMoments(
 export function teamGoalMoments(
   play: RecordingPlay,
   attributed: ReadonlyArray<{ startSeconds: number; endSeconds: number }>,
-  manifest: Pick<TrackingManifest, "frameRate" | "width" | "height">,
+  manifest: PersonalClockManifest,
   parts: ClaimedPart[] = [],
   /** only goals a player confirmed are goals (goalReview) */
   goalVotes: GoalVote[] = [],
@@ -267,7 +292,7 @@ export function teamGoalMoments(
   // put on a side the same way his passes are (bibs aware); a goal the other
   // side scored is not his moment. Recording 401: Mousa got the 76:04 goal a
   // yellow bib scored. Unknown scorer or shirt keeps the goal, as before.
-  const own = parts.length ? kitOfParts(parts, play.sidecars, play.fps) : null;
+  const own = parts.length ? kitOfParts(parts, play.sidecars, play.manifest) : null;
   const pick = own ? seedTeams(own, play.kitOptions, play.bib ?? null) : null;
   return confirmedGoals(play, goalVotes)
     .filter((g) => attributed.some((span) => g.t >= span.startSeconds && g.t <= span.endSeconds))
@@ -289,26 +314,48 @@ export function teamGoalMoments(
  */
 export function ballFollow(
   sidecars: RecordingPlay["sidecars"],
-  manifest: Pick<TrackingManifest, "frameRate" | "width" | "height">,
+  manifest: PersonalClockManifest,
   centreSeconds: number,
 ): FollowPoint[] | undefined {
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
   if (!(manifest.width > 0 && manifest.height > 0)) return undefined;
-  const all: Array<[number, number, number]> = [];
-  const lo = (centreSeconds - PERSONAL.halfWindow - 1) * fps;
-  const hi = (centreSeconds + PERSONAL.halfWindow + 1) * fps;
-  for (const sc of sidecars ?? []) for (const b of sc?.ball ?? []) if (b[0] >= lo && b[0] <= hi) all.push(b);
-  // Only the ball at the moment, not a still object the path jumped to (lib/ballTrust.ts).
-  const near = trustedBall(all, manifest, lo, hi, centreSeconds * fps) as Array<[number, number, number]>;
-  if (!near.length) return undefined;
+  const fallbackFps = manifest.frameRate > 0 ? manifest.frameRate : 20;
+  const samples: Array<{ time: number; x: number; y: number }> = [];
+  for (const [index, sidecar] of (sidecars ?? []).entries()) {
+    if (!sidecar?.ball.length) continue;
+    const metadata = manifest.segments?.find((segment) => segment.index === index);
+    const fps = sidecar.fps > 0 ? sidecar.fps : metadata?.frameRate && metadata.frameRate > 0 ? metadata.frameRate : fallbackFps;
+    const timeAt = (frame: number) => metadata
+      ? metadata.startSeconds + (frame - metadata.startFrame) / fps
+      : frame / fps;
+    const fromSeconds = centreSeconds - PERSONAL.halfWindow - 1;
+    const toSeconds = centreSeconds + PERSONAL.halfWindow + 1;
+    const fromFrame = metadata
+      ? Math.max(metadata.startFrame, Math.floor(metadata.startFrame + (fromSeconds - metadata.startSeconds) * fps))
+      : Math.floor(fromSeconds * fps);
+    const toFrame = metadata
+      ? Math.min(metadata.endFrame, Math.ceil(metadata.startFrame + (toSeconds - metadata.startSeconds) * fps))
+      : Math.ceil(toSeconds * fps);
+    if (metadata && (toFrame < fromFrame || metadata.endSeconds < fromSeconds || metadata.startSeconds > toSeconds)) continue;
+    const anchorFrame = metadata
+      ? Math.round(metadata.startFrame + (centreSeconds - metadata.startSeconds) * fps)
+      : Math.round(centreSeconds * fps);
+    const rows = sidecar.ball.filter((ball) => ball[0] >= fromFrame && ball[0] <= toFrame);
+    const near = trustedBall(rows, {
+      frameRate: fps,
+      width: manifest.width,
+      ...(metadata ? { segments: [metadata] } : {}),
+    }, fromFrame, toFrame, anchorFrame);
+    for (const [frame, x, y] of near) samples.push({ time: timeAt(frame), x, y });
+  }
+  if (!samples.length) return undefined;
   const out: Array<FollowPoint | null> = [];
   let last: [number, number] | null = null;
   for (let k = -PERSONAL.halfWindow; k <= PERSONAL.halfWindow; k++) {
     const t = centreSeconds + k;
-    const f = t * fps;
-    let best: [number, number, number] | null = null;
-    for (const b of near) if (Math.abs(b[0] - f) <= fps * 0.75 && (!best || Math.abs(b[0] - f) < Math.abs(best[0] - f))) best = b;
-    if (best) last = [best[1] / manifest.width, best[2] / manifest.height];
+    let best: (typeof samples)[number] | null = null;
+    for (const sample of samples) if (Math.abs(sample.time - t) <= 0.75
+      && (!best || Math.abs(sample.time - t) < Math.abs(best.time - t))) best = sample;
+    if (best) last = [best.x / manifest.width, best.y / manifest.height];
     out.push(last ? [t, last[0], last[1]] : null);
   }
   const first = out.find((p): p is FollowPoint => p !== null);

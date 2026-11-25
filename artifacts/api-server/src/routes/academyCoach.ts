@@ -94,6 +94,7 @@ type VideoView = {
   width: number;
   height: number;
   fps: number;
+  segments: Array<{ startSeconds: number; endSeconds: number; frameRate?: number }>;
   /** seconds of video */
   duration: number | null;
   /** the match itself inside the recording, video seconds; null: the whole recording */
@@ -113,6 +114,7 @@ function videoView(ctx: MatchContext): VideoView | null {
     width: m?.width ?? 3840,
     height: m?.height ?? 1080,
     fps: m?.frameRate && m.frameRate > 0 ? m.frameRate : 20,
+    segments: m?.segments.map(({ startSeconds, endSeconds, frameRate }) => ({ startSeconds, endSeconds, frameRate })) ?? [],
     duration: m ? m.duration + offset : null,
     matchWindow: window ? { from: Math.round((window.startSeconds + offset) * 10) / 10, to: Math.round((window.endSeconds + offset) * 10) / 10 } : null,
   };
@@ -134,12 +136,28 @@ export type CoachPlayerView = {
 };
 
 /** A roster player's time on camera as video-second spans, gaps under `mergeGap` joined, at most `max`. */
-export function cameraSpans(parts: ReadonlyArray<{ fromFrame: number; toFrame: number }>, clock: { frameRate: number; videoStartSeconds?: number | null }, mergeGap = 3, max = 120): Array<[number, number]> {
-  const fps = clock.frameRate > 0 ? clock.frameRate : 20;
+export function cameraSpans(
+  parts: ReadonlyArray<{ trackId?: string; fromFrame: number; toFrame: number }>,
+  clock: {
+    frameRate: number;
+    videoStartSeconds?: number | null;
+    segments?: ReadonlyArray<{ index: number; startFrame: number; startSeconds: number; frameRate?: number }>;
+  },
+  mergeGap = 3,
+  max = 120,
+): Array<[number, number]> {
   const offset = clock.videoStartSeconds ?? 0;
+  const at = (frame: number, trackId?: string) => {
+    const index = Number(/^s(\d+):/.exec(trackId ?? "")?.[1]);
+    const segment = Number.isFinite(index) ? clock.segments?.find((item) => item.index === index) : undefined;
+    const fps = segment?.frameRate && segment.frameRate > 0
+      ? segment.frameRate
+      : clock.frameRate > 0 ? clock.frameRate : 20;
+    return (segment ? segment.startSeconds + (frame - segment.startFrame) / fps : frame / fps) + offset;
+  };
   const raw = parts
     .filter((p) => Number.isFinite(p.fromFrame) && Number.isFinite(p.toFrame) && p.toFrame >= p.fromFrame)
-    .map((p) => [p.fromFrame / fps + offset, p.toFrame / fps + offset] as [number, number])
+    .map((p) => [at(p.fromFrame, p.trackId), at(p.toFrame, p.trackId)] as [number, number])
     .sort((a, b) => a[0] - b[0]);
   const out: Array<[number, number]> = [];
   for (const [a, b] of raw) {

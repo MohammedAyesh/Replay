@@ -15,26 +15,26 @@ export type ChainPartOut = { trackId: string; fromFrame: number; toFrame: number
 export type RosterPartIn = { trackId: string; fromFrame: number; toFrame: number };
 
 function chunkRate(ctx: Ctx, k: number): number {
-  const rate = ctx.CH[k]?.frameRate ?? ctx.game.chunks.find((chunk) => chunk.k === k)?.frameRate ?? ctx.game.frameRate;
+  const rate = ctx.CH[k]?.frameRate ?? ctx.game.chunks?.find((chunk) => chunk.k === k)?.frameRate ?? ctx.game.frameRate;
   return Number.isFinite(rate) && rate > 0 ? rate : 20;
 }
 
 function frameAtChunkTime(ctx: Ctx, k: number, time: number): number {
-  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const meta = ctx.game.chunks?.find((chunk) => chunk.k === k);
   const fps = chunkRate(ctx, k);
   const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
   return anchor + Math.round((time - (meta?.start ?? 0)) * fps);
 }
 
 function frameAtChunkTimeCeil(ctx: Ctx, k: number, time: number): number {
-  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const meta = ctx.game.chunks?.find((chunk) => chunk.k === k);
   const fps = chunkRate(ctx, k);
   const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
   return anchor + Math.ceil((time - (meta?.start ?? 0)) * fps);
 }
 
 function timeAtChunkFrame(ctx: Ctx, k: number, frame: number): number {
-  const meta = ctx.game.chunks.find((chunk) => chunk.k === k);
+  const meta = ctx.game.chunks?.find((chunk) => chunk.k === k);
   const fps = chunkRate(ctx, k);
   const anchor = meta?.startFrame ?? Math.round((meta?.start ?? 0) * fps);
   return (meta?.start ?? 0) + (frame - anchor) / fps;

@@ -225,7 +225,7 @@ export function offPitchWithMatchWindow<T extends { fromSeconds: number; toSecon
  */
 export function clipPartsToMatchWindow<T extends { fromFrame: number; toFrame: number; segmentIndex?: number; trackId?: string }>(
   parts: readonly T[],
-  manifest: WindowManifest & Pick<TrackingManifest, "frameRate" | "segments">,
+  manifest: WindowManifest & Pick<TrackingManifest, "frameRate"> & { segments?: TrackingManifest["segments"] },
 ): T[] {
   const window = readMatchWindow(manifest);
   if (!window) return [...parts];
@@ -249,7 +249,7 @@ export function clipPartsToMatchWindow<T extends { fromFrame: number; toFrame: n
 export function framesTouchMatchWindow(
   fromFrame: number,
   toFrame: number,
-  manifest: WindowManifest & Pick<TrackingManifest, "frameRate" | "segments">,
+  manifest: WindowManifest & Pick<TrackingManifest, "frameRate"> & { segments?: TrackingManifest["segments"] },
   segmentIndex?: number,
 ): boolean {
   return clipPartsToMatchWindow([{ fromFrame, toFrame, segmentIndex }], manifest).length > 0;

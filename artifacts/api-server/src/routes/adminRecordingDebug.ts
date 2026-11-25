@@ -27,7 +27,7 @@ const TRACK_BOXES_PER_SECOND = 4;
 const COLOR_PALETTE = ["lime", "cyan", "yellow", "magenta", "orange", "deepskyblue"];
 
 type CropRect = { x: number; y: number; width: number; height: number };
-type Point = { frame: number; x: number; y: number };
+type Point = { frame: number; time: number; x: number; y: number };
 type Box = { frame: number; x: number; y: number; w: number; h: number };
 type ClaimView = {
   identityId: string;
@@ -76,40 +76,59 @@ function parseOverlayToggle(value: unknown): boolean | null {
   return null;
 }
 
-function roundTime(frame: number, fps: number): number {
-  return Math.round((frame / fps) * 1000) / 1000;
+function segmentForTrack(play: RecordingPlay, trackId: string) {
+  const index = Number(/^s(\d+):/.exec(trackId)?.[1]);
+  return Number.isFinite(index) ? play.manifest.segments.find((item) => item.index === index) : undefined;
+}
+
+function fpsForTrack(play: RecordingPlay, trackId: string): number {
+  const rate = segmentForTrack(play, trackId)?.frameRate;
+  return rate && rate > 0 ? rate : play.fps > 0 ? play.fps : 20;
+}
+
+function secondsAtFrame(play: RecordingPlay, frame: number, trackId: string): number {
+  const segment = segmentForTrack(play, trackId);
+  const fps = fpsForTrack(play, trackId);
+  return segment ? segment.startSeconds + (frame - segment.startFrame) / fps : frame / fps;
+}
+
+function frameAtSeconds(play: RecordingPlay, seconds: number, trackId: string): number {
+  const segment = segmentForTrack(play, trackId);
+  const fps = fpsForTrack(play, trackId);
+  return Math.round(segment ? segment.startFrame + (seconds - segment.startSeconds) * fps : seconds * fps);
 }
 
 function pointsForWindow(play: RecordingPlay, from: number, to: number): Point[] {
-  return play.sidecars.flatMap((sidecar) =>
-    (sidecar?.ball ?? [])
-      .filter(([frame]) => frame / play.fps >= from && frame / play.fps <= to)
-      .map(([frame, x, y]) => ({ frame, x, y })),
-  ).sort((a, b) => a.frame - b.frame);
+  return play.sidecars.flatMap((sidecar, index) => {
+    const trackId = `s${index}:ball`;
+    return (sidecar?.ball ?? [])
+      .map(([frame, x, y]) => ({ frame, time: secondsAtFrame(play, frame, trackId), x, y }))
+      .filter((point) => point.time >= from && point.time <= to);
+  }).sort((a, b) => a.time - b.time);
 }
 
-function interpolateBall(points: Point[], frame: number, fps: number): { x: number; y: number } | null {
+function interpolateBall(points: Point[], seconds: number): { x: number; y: number } | null {
   if (!points.length) return null;
   let before: Point | undefined;
   let after: Point | undefined;
   for (const point of points) {
-    if (point.frame <= frame) before = point;
-    if (point.frame >= frame) {
+    if (point.time <= seconds) before = point;
+    if (point.time >= seconds) {
       after = point;
       break;
     }
   }
   if (before && after) {
-    if (before.frame === after.frame) return { x: before.x, y: before.y };
-    if (after.frame - before.frame > fps) return null;
-    const ratio = (frame - before.frame) / (after.frame - before.frame);
+    if (before.time === after.time) return { x: before.x, y: before.y };
+    if (after.time - before.time > 1) return null;
+    const ratio = (seconds - before.time) / (after.time - before.time);
     return {
       x: before.x + (after.x - before.x) * ratio,
       y: before.y + (after.y - before.y) * ratio,
     };
   }
   const nearest = before ?? after;
-  if (!nearest || Math.abs(nearest.frame - frame) > fps / 2) return null;
+  if (!nearest || Math.abs(nearest.time - seconds) > 0.5) return null;
   return nearest ? { x: nearest.x, y: nearest.y } : null;
 }
 
@@ -292,7 +311,8 @@ function claimsForWindow(
     const identityId = claimIdentityId(userId, recordingId);
     const identity = play.manifest.identities?.find((candidate) => candidate.id === identityId);
     const parts = (identity?.parts ?? []).filter((part) =>
-      part.toFrame / play.fps >= from && part.fromFrame / play.fps <= to,
+      secondsAtFrame(play, part.toFrame, part.trackId) >= from
+      && secondsAtFrame(play, part.fromFrame, part.trackId) <= to,
     ).map(({ trackId, fromFrame, toFrame }) => ({ trackId, fromFrame, toFrame }));
     if (parts.length) {
       claims.push({
@@ -322,12 +342,12 @@ function boxesForClaims(
       const boxes: Array<[number, number, number, number, number]> = [];
       const seenBuckets = new Set<number>();
       for (const box of track.boxes) {
-        const second = box.frame / play.fps;
+        const second = secondsAtFrame(play, box.frame, part.trackId);
         if (box.frame < part.fromFrame || box.frame > part.toFrame || second < from || second > to) continue;
         const bucket = Math.floor(second * TRACK_BOXES_PER_SECOND);
         if (seenBuckets.has(bucket)) continue;
         seenBuckets.add(bucket);
-        boxes.push([roundTime(box.frame, play.fps), box.x, box.y, box.w, box.h]);
+        boxes.push([Math.round(second * 1000) / 1000, box.x, box.y, box.w, box.h]);
       }
       if (boxes.length) result.push({
         identityId: claim.identityId,
@@ -341,15 +361,16 @@ function boxesForClaims(
   return result;
 }
 
-function claimantBoxesAtFrame(
+function claimantBoxesAtSecond(
   play: RecordingPlay,
   claims: ClaimView[],
-  frame: number,
+  seconds: number,
 ): Array<{ box: Box; name: string; color: string }> {
   const tracks = new Map(play.segments!.flatMap((segment) => segment.tracks.map((track) => [track.id, track] as const)));
   const overlays: Array<{ box: Box; name: string; color: string }> = [];
   for (const claim of claims) {
     for (const part of claim.parts) {
+      const frame = frameAtSeconds(play, seconds, part.trackId);
       if (frame < part.fromFrame || frame > part.toFrame) continue;
       const track = tracks.get(part.trackId);
       if (!track?.boxes.length) continue;
@@ -358,7 +379,7 @@ function claimantBoxesAtFrame(
         if (box.frame < part.fromFrame || box.frame > part.toFrame) continue;
         if (!nearest || Math.abs(box.frame - frame) < Math.abs(nearest.frame - frame)) nearest = box;
       }
-      if (!nearest || Math.abs(nearest.frame - frame) > Math.max(1, Math.round(play.fps / 4))) continue;
+      if (!nearest || Math.abs(nearest.frame - frame) > Math.max(1, Math.round(fpsForTrack(play, part.trackId) / 4))) continue;
       overlays.push({
         box: nearest,
         name: claim.userName,
@@ -370,12 +391,13 @@ function claimantBoxesAtFrame(
 }
 
 function rawTouchesForWindow(play: RecordingPlay, from: number, to: number) {
-  return play.sidecars.flatMap((sidecar) =>
-    (sidecar?.touches ?? [])
-      .filter(([frame]) => frame / play.fps >= from && frame / play.fps <= to)
+  return play.sidecars.flatMap((sidecar, index) => {
+    const trackId = `s${index}:ball`;
+    return (sidecar?.touches ?? [])
+      .filter(([frame]) => secondsAtFrame(play, frame, trackId) >= from && secondsAtFrame(play, frame, trackId) <= to)
       .map(([frame, x0, y0, x1, y1, ballX, ballY, speed]) =>
-        [roundTime(frame, play.fps), x0, y0, x1, y1, ballX, ballY, speed] as const),
-  ).sort((a, b) => a[0] - b[0]);
+        [Math.round(secondsAtFrame(play, frame, trackId) * 1000) / 1000, x0, y0, x1, y1, ballX, ballY, speed] as const);
+  }).sort((a, b) => a[0] - b[0]);
 }
 
 router.get("/admin/recordings/:id/debug/window", async (req, res): Promise<void> => {
@@ -404,7 +426,7 @@ router.get("/admin/recordings/:id/debug/window", async (req, res): Promise<void>
   const rawTraining = roster?.training;
   const claims = claimsForWindow(play, loaded.usersById, recordingId, from, to);
   const ball = pointsForWindow(play, from, to)
-    .map((point) => [roundTime(point.frame, play.fps), point.x, point.y, false] as const);
+    .map((point) => [Math.round(point.time * 1000) / 1000, point.x, point.y, false] as const);
   res.json({
     recordingId,
     from,
@@ -419,6 +441,9 @@ router.get("/admin/recordings/:id/debug/window", async (req, res): Promise<void>
     manifest: {
       fps: play.fps,
       frameRate: play.fps,
+      segments: play.manifest.segments.map(({ index, startFrame, endFrame, startSeconds, endSeconds, frameRate }) => ({
+        index, startFrame, endFrame, startSeconds, endSeconds, frameRate,
+      })),
       width: play.manifest.width,
       height: play.manifest.height,
       frameCount: play.manifest.frameCount,
@@ -461,12 +486,9 @@ router.get("/admin/recordings/:id/debug/frame", async (req, res): Promise<void> 
     return;
   }
   const crop = cropFromRequest(req);
-  const frame = Math.round(second * loaded.play.fps);
-  const points = loaded.play.sidecars.flatMap((sidecar) => (sidecar?.ball ?? []).map(([f, x, y]) => ({ frame: f, x, y })))
-    .sort((a, b) => a.frame - b.frame);
   const claims = claimsForWindow(loaded.play, loaded.usersById, recordingId, second, second);
-  const boxOverlays = showClaims ? claimantBoxesAtFrame(loaded.play, claims, frame) : [];
-  const ball = showBall ? interpolateBall(points, frame, loaded.play.fps) : null;
+  const boxOverlays = showClaims ? claimantBoxesAtSecond(loaded.play, claims, second) : [];
+  const ball = showBall ? interpolateBall(pointsForWindow(loaded.play, second - 1, second + 1), second) : null;
   const filter = buildFilter(crop, ball, boxOverlays);
   const seekSecond = Math.max(0, second + videoOffset + (loaded.play.manifest.videoStartSeconds ?? 0));
   const cacheKey = `${req.originalUrl}:vo=${videoOffset}:${loaded.bundleUpdatedAt}`;

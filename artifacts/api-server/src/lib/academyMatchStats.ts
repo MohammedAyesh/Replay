@@ -171,12 +171,42 @@ export async function goalVoteCount(recordingId: number): Promise<number> {
 }
 
 /** A roster player's parts cut to a window (tracking seconds). */
-export function clip(parts: ClaimedPart[], fromSeconds: number, toSeconds: number, fps: number): ClaimedPart[] {
-  const a = Math.floor(fromSeconds * fps);
-  const b = Math.ceil(toSeconds * fps);
+export function clip(
+  parts: ClaimedPart[],
+  fromSeconds: number,
+  toSeconds: number,
+  clock: number | Pick<TrackingManifest, "frameRate" | "segments">,
+): ClaimedPart[] {
   return parts
-    .map((p) => ({ trackId: p.trackId, fromFrame: Math.max(p.fromFrame, a), toFrame: Math.min(p.toFrame, b) }))
+    .map((p) => {
+      const segmentIndex = /^s(\d+):/.exec(p.trackId)?.[1];
+      const segment = typeof clock === "number" || segmentIndex === undefined
+        ? undefined
+        : clock.segments.find((item) => item.index === Number(segmentIndex));
+      const fallbackRate = typeof clock === "number" ? clock : clock.frameRate;
+      const fps = segment?.frameRate && segment.frameRate > 0
+        ? segment.frameRate
+        : fallbackRate > 0 ? fallbackRate : 20;
+      const frameOrigin = segment?.startFrame ?? 0;
+      const timeOrigin = segment?.startSeconds ?? 0;
+      const a = Math.floor(frameOrigin + (fromSeconds - timeOrigin) * fps);
+      const b = Math.ceil(frameOrigin + (toSeconds - timeOrigin) * fps);
+      return { trackId: p.trackId, fromFrame: Math.max(p.fromFrame, a), toFrame: Math.min(p.toFrame, b) };
+    })
     .filter((p) => p.toFrame > p.fromFrame);
+}
+
+function trackingSecondsForPartFrame(part: ClaimedPart, frame: number, manifest: TrackingManifest): number {
+  const index = /^s(\d+):/.exec(part.trackId)?.[1];
+  const segment = index === undefined
+    ? undefined
+    : manifest.segments.find((item) => item.index === Number(index));
+  const rate = segment?.frameRate && segment.frameRate > 0
+    ? segment.frameRate
+    : manifest.frameRate > 0 ? manifest.frameRate : 20;
+  return segment
+    ? segment.startSeconds + (frame - segment.startFrame) / rate
+    : frame / rate;
 }
 
 const pair = (a: number, b: number): [number, number] => [a, b];
@@ -220,7 +250,7 @@ export async function computeAcademyMatchStats(
       rosterPlayer.parts.map((p) => ({ trackId: p.trackId, fromFrame: p.fromFrame, toFrame: p.toFrame })),
       window.fromSeconds,
       window.toSeconds,
-      play.fps,
+      play.manifest,
     );
     if (parts.length) partsByPlayer.set(binding.playerId, {
       rosterPlayerId: binding.rosterPlayerId,
@@ -234,7 +264,7 @@ export async function computeAcademyMatchStats(
   // Our shirt is what our players were seen wearing; theirs is the other shirt on the pitch.
   let pick: TeamPick | null = null;
   if (play.hasKits) {
-    const own = kitOfParts([...partsByPlayer.values()].flatMap((p) => p.parts), play.sidecars, play.fps);
+    const own = kitOfParts([...partsByPlayer.values()].flatMap((p) => p.parts), play.sidecars, play.manifest);
     const segs = new Set(play.manifest.segments
       .filter((s) => s.endSeconds > window.fromSeconds && s.startSeconds < window.toSeconds)
       .map((s) => s.index));
@@ -284,7 +314,10 @@ export async function computeAcademyMatchStats(
 
   const players: AcademyPlayerStats[] = [];
   for (const [playerId, { rosterPlayerId, parts, groupId }] of partsByPlayer) {
-    const seconds = mergeSpans(parts.map((x) => [x.fromFrame / play.fps, x.toFrame / play.fps] as [number, number]))
+    const seconds = mergeSpans(parts.map((part) => [
+      trackingSecondsForPartFrame(part, part.fromFrame, play.manifest),
+      trackingSecondsForPartFrame(part, part.toFrame, play.manifest),
+    ] as [number, number]))
       .reduce((s, [a, b]) => s + (b - a), 0);
     const row: AcademyPlayerStats = {
       playerId,

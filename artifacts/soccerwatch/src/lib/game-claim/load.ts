@@ -103,9 +103,12 @@ export async function loadChunkData(opts: {
   const { manifest, k } = opts;
   const meta = manifest.segments.find((s) => s.index === k);
   if (!meta) throw new Error(`No segment ${k}`);
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
+  const fps = meta.frameRate && meta.frameRate > 0 ? meta.frameRate : manifest.frameRate > 0 ? manifest.frameRate : 20;
   const ranges = opts.windowRanges?.filter(([start, end]) => end > start) ?? [];
-  const inRange = (frame: number) => ranges.some(([start, end]) => frame / fps >= start && frame / fps < end);
+  const inRange = (frame: number) => {
+    const trackingSeconds = meta.startSeconds + (frame - meta.startFrame) / fps;
+    return ranges.some(([start, end]) => trackingSeconds >= start && trackingSeconds < end);
+  };
   const [segment, sprites, people, jersey] = await Promise.all([
     opts.fetchSegment(k),
     opts.fetchSprites(k).catch(() => ({})),

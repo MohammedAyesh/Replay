@@ -34,6 +34,17 @@ export interface ClaimBundle {
   width: number;
   height: number;
   frameRate: number;
+  /** Frame and tracking-time origin for a segment-specific bundle view. */
+  segmentStartFrame?: number;
+  segmentStartSeconds?: number;
+  segmentClocks?: Array<{
+    index: number;
+    startFrame: number;
+    endFrame: number;
+    startSeconds: number;
+    endSeconds: number;
+    frameRate?: number;
+  }>;
   frameCount: number;
   duration: number;
   /** display only - added to tracking time so the clock reads like the match */
@@ -64,12 +75,27 @@ export interface ClaimBundle {
  * The original code had one offset doing the jobs of two, which is why the
  * overlays sat on grass while the tracking itself was fine.
  */
-export function frameToTrackingSeconds(frame: number, bundle: ClaimBundle): number {
-  return Math.max(0, frame / bundle.frameRate);
+function frameClock(bundle: ClaimBundle, trackId?: string) {
+  const index = trackId === undefined ? null : /^s(\d+):/.exec(trackId)?.[1];
+  const segment = index === null || index === undefined
+    ? undefined
+    : bundle.segmentClocks?.find((entry) => entry.index === Number(index));
+  const frameRate = segment?.frameRate && segment.frameRate > 0 ? segment.frameRate : bundle.frameRate;
+  return {
+    frameRate: frameRate > 0 ? frameRate : 20,
+    startFrame: segment?.startFrame ?? bundle.segmentStartFrame ?? 0,
+    startSeconds: segment?.startSeconds ?? bundle.segmentStartSeconds ?? 0,
+  };
 }
 
-export function trackingSecondsToFrame(seconds: number, bundle: ClaimBundle): number {
-  return Math.max(0, Math.round(seconds * bundle.frameRate));
+export function frameToTrackingSeconds(frame: number, bundle: ClaimBundle, trackId?: string): number {
+  const clock = frameClock(bundle, trackId);
+  return Math.max(0, clock.startSeconds + (frame - clock.startFrame) / clock.frameRate);
+}
+
+export function trackingSecondsToFrame(seconds: number, bundle: ClaimBundle, trackId?: string): number {
+  const clock = frameClock(bundle, trackId);
+  return Math.max(0, Math.round(clock.startFrame + (seconds - clock.startSeconds) * clock.frameRate));
 }
 
 export function trackingToVideoTime(seconds: number, bundle: ClaimBundle): number {

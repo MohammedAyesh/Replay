@@ -102,7 +102,7 @@ Admin → **VAR**. Reviews the rolling DVR window the VPS keeps.
 
 - **Scrub bar** across the whole window, seeking as it drags — finding a moment
   is a visual search, and a handle moving over a frozen frame is not one.
-- ±30 s, ±10 s, frame step (1/20 s — the cameras run 20 fps), speed 0.25/0.5/1×.
+- ±30 s, ±10 s, one-frame step at the active recording's declared frame rate, speed 0.25/0.5/1×.
 - Keyboard: `J`/`L` ±10 s, `←`/`→` frame, `Space` play-pause.
 - Wall-clock position from `PROGRAM-DATE-TIME`, and how far behind live.
 - **Go live** returns to the edge.

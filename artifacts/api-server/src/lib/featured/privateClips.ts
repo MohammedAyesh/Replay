@@ -118,7 +118,7 @@ export async function preparePrivateClips(academyId: number, sessionId: number, 
   let prepared = 0;
   for (const b of todo) {
     const rp = rosterById.get(b.rosterPlayerId);
-    const parts = rp ? clipParts(rp.parts.map((p) => ({ trackId: p.trackId, fromFrame: p.fromFrame, toFrame: p.toFrame })), window.fromSeconds, window.toSeconds, play.fps) : [];
+    const parts = rp ? clipParts(rp.parts.map((p) => ({ trackId: p.trackId, fromFrame: p.fromFrame, toFrame: p.toFrame })), window.fromSeconds, window.toSeconds, play.manifest) : [];
     const today = statLine(todayStats.find((s) => s.playerId === b.playerId)?.stats as AcademyPlayerStats | undefined);
     const note = ownBaselineNote(today, history.filter((h) => h.playerId === b.playerId).map((h) => statLine(h.stats as AcademyPlayerStats)));
     let moment: { kind: string; momentSeconds: number; follow?: FollowPoint[] } | null = null;

@@ -40,7 +40,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { baseWidth, makeFrame, OUT_ASPECT } from "@/lib/cropFrame";
-import type { ClaimBox, ClaimBundle } from "@/lib/claim-match-engine";
+import { trackingSecondsToFrame, type ClaimBox, type ClaimBundle } from "@/lib/claim-match-engine";
 import { useSkipTap } from "@/hooks/use-skip-tap";
 import { SkipFlash } from "@/components/skip-flash";
 import {
@@ -574,7 +574,8 @@ export function ClaimStage({
       // Time comes from here, every animation frame, not from timeupdate (~4 Hz):
       // report once per tracking frame so the boxes move with the picture.
       if (!seekDraggingRef.current && !video.seeking) {
-        const frame = Math.round(video.currentTime * bundle.frameRate);
+        const trackingSeconds = video.currentTime - (bundle.videoStartSeconds || 0);
+        const frame = trackingSecondsToFrame(trackingSeconds, bundle);
         if (frame !== lastReportedFrameRef.current) {
           lastReportedFrameRef.current = frame;
           onTimeUpdateRef.current(video.currentTime);

@@ -63,6 +63,17 @@ describe("ball path response", () => {
     expect(buildBallPath(segmentManifest, [{ ball: [[2500, 960, 540]] }])?.samples).toEqual([[105, 0.25, 0.5]]);
   });
 
+  it("uses the segment's frame and time origin for ball-path samples", () => {
+    const segmentManifest = {
+      ...manifest,
+      segments: [{
+        index: 0, name: "cam25", startFrame: 1000, endFrame: 2000,
+        startSeconds: 50, endSeconds: 90, frameRate: 25,
+      }],
+    } as unknown as TrackingManifest;
+    expect(buildBallPath(segmentManifest, [{ ball: [[1025, 960, 540]] }])?.samples).toEqual([[56, 0.25, 0.5]]);
+  });
+
   it("rechecks exact GUIDs after a LIKE lookup could treat underscores as wildcards", () => {
     const falseMatch = { videoUrl: "https://cdn.example/abcXdef/playlist.m3u8", id: 1, manifest, updatedAt: new Date(1) };
     const exactMatch = { videoUrl: "https://cdn.example/abc_def/playlist.m3u8", id: 2, manifest, updatedAt: new Date(2) };

@@ -15,7 +15,7 @@
 import { Router, type IRouter } from "express";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { db, claimMatchProgressTable, recordingsTable, userClipsTable } from "@workspace/db";
+import { db, claimMatchProgressTable, recordingsTable, userClipsTable, type TrackingManifest } from "@workspace/db";
 import { begin, chainOf, persistChain, syncChainClaim, type ChainContext } from "./claimChain";
 import { loadRecordingPlay, type RecordingPlay } from "../lib/matchPlayLoad";
 import { personalMoments } from "../lib/personalMoments";
@@ -126,7 +126,7 @@ router.get("/recordings/:id/claim-match/check-deck", async (req, res): Promise<v
     for (const [id] of answers) if (id.startsWith("goal:")) answeredKeys.add(Number(id.slice(5)));
     const reviewed = reviewedGoalsOf(play, votes)
       .filter((g) => !window || (g.t >= window.startSeconds && g.t < window.endSeconds));
-    const own = kitOfParts(parts, play.sidecars, play.fps);
+    const own = kitOfParts(parts, play.sidecars, play.manifest);
     const pick = own ? seedTeams(own, play.kitOptions, play.bib ?? null) : null;
     const ball = play.sidecars.flatMap((sc) => sc?.ball ?? []);
     // Only someone in the match may say a chance was a goal (the same rule as
@@ -134,7 +134,7 @@ router.get("/recordings/:id/claim-match/check-deck", async (req, res): Promise<v
     const mayVote = await goalVoteRights(ctx.userId, ctx.recordingId);
     for (const g of goalCardsFor(reviewed.filter((c) => mayVote(c.t)), ctx.userId, answeredKeys)) {
       const from = Math.max(0, g.t - CHECK.goalBefore), to = g.t + CHECK.goalAfter;
-      const side = sideOfGoalFor(g, parts, play) ?? (pick ? sideOfKit(g.kit, pick) : null);
+      const side = sideOfGoalFor(g, parts, { ...play, manifest: ctx.manifest }) ?? (pick ? sideOfKit(g.kit, pick) : null);
       cards.push({
         id: `goal:${g.key}`,
         kind: "goal",
@@ -213,7 +213,7 @@ router.post("/recordings/:id/claim-match/check-deck/answer", async (req, res): P
     }
     const chain = chainOf(ctx.manifest, ctx.identityId);
     if (verdict === "no") {
-      const cut = notMeCut(unsure, ctx.manifest.frameRate);
+      const cut = notMeCut(unsure, ctx.manifest);
       await saveMomentCheck(ctx.userId, ctx.recordingId, momentId, "no", cut);
       const next = applyCuts(chain, [cut]);
       const saved = await persistChain(ctx, next, { chosen: null }, { kind: "decision", answeredFrame: null });
@@ -265,17 +265,33 @@ export default router;
 export function sideOfGoalFor(
   g: { t: number; goalX?: number | null },
   parts: ReadonlyArray<{ trackId: string; fromFrame: number; toFrame: number }>,
-  play: { fps: number; kits: Map<string, Lab>; direction?: PitchDirection | null },
+  play: {
+    fps: number;
+    kits: Map<string, Lab>;
+    direction?: PitchDirection | null;
+    manifest?: Pick<TrackingManifest, "frameRate" | "segments">;
+  },
 ): 0 | 1 | null {
   const direction = play.direction;
   if (!direction || g.goalX === null || g.goalX === undefined || !parts.length) return null;
-  const f = g.t * play.fps;
-  let near: { trackId: string; gap: number } | null = null;
+  let near: { trackId: string; gapSeconds: number } | null = null;
   for (const p of parts) {
-    const gap = f < p.fromFrame ? p.fromFrame - f : f > p.toFrame ? f - p.toFrame : 0;
-    if (!near || gap < near.gap) near = { trackId: p.trackId, gap };
+    const index = /^s(\d+):/.exec(p.trackId)?.[1];
+    const segment = index === undefined
+      ? undefined
+      : play.manifest?.segments?.find((item) => item.index === Number(index));
+    const declaredRate = segment?.frameRate ?? play.manifest?.frameRate ?? play.fps;
+    const fps = declaredRate > 0 ? declaredRate : 20;
+    const fromSeconds = segment
+      ? segment.startSeconds + (p.fromFrame - segment.startFrame) / fps
+      : p.fromFrame / fps;
+    const toSeconds = segment
+      ? segment.startSeconds + (p.toFrame - segment.startFrame) / fps
+      : p.toFrame / fps;
+    const gapSeconds = g.t < fromSeconds ? fromSeconds - g.t : g.t > toSeconds ? g.t - toSeconds : 0;
+    if (!near || gapSeconds < near.gapSeconds) near = { trackId: p.trackId, gapSeconds };
   }
-  if (!near || near.gap > SIDE_NEAR_SECONDS * play.fps) return null;
+  if (!near || near.gapSeconds > SIDE_NEAR_SECONDS) return null;
   const mine = direction.sideOf(play.kits.get(near.trackId), g.t);
   const attacking = direction.attacking(g.goalX, g.t);
   if (mine === null || attacking === null) return null;

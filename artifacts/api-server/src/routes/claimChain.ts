@@ -403,6 +403,7 @@ function describe(
     ctx.answeredFrames,
     trackedEndFrame(ctx.manifest),
     ctx.manifest.frameRate,
+    ctx.manifest.segments,
   );
   const uncertainty = open[0] ?? null;
   const offPitchSeconds = totalSeconds(ctx.offPitch.map((span) => ({
@@ -1013,6 +1014,7 @@ async function recordLabel(
 ): Promise<boolean> {
   const geom = captureDecisionGeometry(ctx.tracksById, frame, {
     frameRate: ctx.manifest.frameRate,
+    segments: ctx.manifest.segments,
     chosenTrackId: opts.rightTrackId ?? null,
     rejectedTrackId: opts.wrongTrackId ?? null,
     crossings: crossingsFromSegments(ctx.segments),
@@ -1058,6 +1060,7 @@ export async function recordFindDecisionLabel(
 ): Promise<boolean> {
   const geom = captureDecisionGeometry(ctx.tracksById, frame, {
     frameRate: ctx.manifest.frameRate,
+    segments: ctx.manifest.segments,
     chosenTrackId: opts.rightTrackId ?? null,
     rejectedTrackId: opts.wrongTrackId ?? null,
     crossings: crossingsFromSegments(ctx.segments),
@@ -1223,6 +1226,7 @@ router.post("/recordings/:id/claim-match/chain/tap", async (req, res): Promise<v
   const next = extendChain(current, ctx.tracksById, trackId, frame, {
     decisions: ctx.manifest.identityDecisions,
     frameRate: ctx.manifest.frameRate,
+    segments: ctx.manifest.segments,
     identities: (ctx.manifest.identities ?? [])
       .filter((item) => item.id !== ctx.identityId)
       .map((item) => ({ id: item.id, parts: item.parts })),

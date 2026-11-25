@@ -16,7 +16,13 @@
  * chains rather than against a video.
  */
 import type { ClaimChain, ClaimChainPart, ClaimChainUncertainty } from "@workspace/api-client-react";
-import type { ClaimBox, ClaimBundle, ClaimTrack } from "./claim-match-engine";
+import {
+  frameToTrackingSeconds,
+  trackingSecondsToFrame,
+  type ClaimBox,
+  type ClaimBundle,
+  type ClaimTrack,
+} from "./claim-match-engine";
 import { detectionAtFrame } from "./claim-match-bundle";
 
 export type ChainQuestion = ClaimChainUncertainty;
@@ -82,10 +88,12 @@ export function stopFrame(chain: ClaimChain, afterFrame = -1): number | null {
   return nextQuestionAfter(chain, afterFrame)?.frame ?? null;
 }
 
-export function stopSeconds(chain: ClaimChain, afterFrame = -1): number | null {
-  const frame = stopFrame(chain, afterFrame);
-  if (frame === null) return null;
-  return frame / Math.max(chain.frameRate, 0.001);
+export function stopSeconds(chain: ClaimChain, afterFrame = -1, bundle?: ClaimBundle): number | null {
+  const question = openQuestions(chain).find((item) => item.frame > afterFrame);
+  if (!question) return null;
+  return bundle
+    ? frameToTrackingSeconds(question.frame, bundle, question.trackId)
+    : question.frame / Math.max(chain.frameRate, 0.001);
 }
 
 /**
@@ -116,8 +124,8 @@ export function crossedStop(
  * Whether playback has reached the earliest open question. Kept for the
  * anchor-era callers and tests; the page itself uses `crossedStop`.
  */
-export function reachedStop(chain: ClaimChain, trackingSeconds: number): boolean {
-  const stop = stopSeconds(chain);
+export function reachedStop(chain: ClaimChain, trackingSeconds: number, bundle?: ClaimBundle): boolean {
+  const stop = stopSeconds(chain, -1, bundle);
   return stop !== null && trackingSeconds >= stop;
 }
 
@@ -275,13 +283,17 @@ export function candidatesAtFrame(
 /** Claimed stretches as seconds, merged, for drawing on the seek bar. */
 export function chainSpans(
   chain: ClaimChainPart[],
-  frameRate: number,
+  frameRateOrBundle: number | ClaimBundle,
 ): Array<{ fromSeconds: number; toSeconds: number }> {
-  const fps = Math.max(frameRate, 0.001);
+  const bundle = typeof frameRateOrBundle === "number" ? null : frameRateOrBundle;
+  const fps = typeof frameRateOrBundle === "number" ? Math.max(frameRateOrBundle, 0.001) : frameRateOrBundle.frameRate;
+  const time = (frame: number, trackId: string) => bundle
+    ? frameToTrackingSeconds(frame, bundle, trackId)
+    : frame / fps;
   const raw = chain
     .map((part) => ({
-      fromSeconds: Math.max(0, part.fromFrame / fps),
-      toSeconds: (part.toFrame + 1) / fps,
+      fromSeconds: Math.max(0, time(part.fromFrame, part.trackId)),
+      toSeconds: time(part.toFrame + 1, part.trackId),
     }))
     .filter((span) => span.toSeconds > span.fromSeconds)
     .sort((a, b) => a.fromSeconds - b.fromSeconds);
@@ -309,11 +321,11 @@ export function chainSpans(
  */
 export function gapsIn(
   chain: ClaimChainPart[],
-  frameRate: number,
+  frameRateOrBundle: number | ClaimBundle,
   durationSeconds: number,
   minSeconds = 1,
 ): Array<{ fromSeconds: number; toSeconds: number }> {
-  const spans = chainSpans(chain, frameRate);
+  const spans = chainSpans(chain, frameRateOrBundle);
   const out: Array<{ fromSeconds: number; toSeconds: number }> = [];
   let cursor = 0;
   for (const span of spans) {
@@ -331,8 +343,10 @@ export function gapsIn(
  * Resuming AT the stop re-triggers it immediately -- reachedStop is >= -- and
  * the person gets the same prompt forever.
  */
-export function resumeSecondsAfter(chain: ClaimChain, frame: number): number {
-  return (frame + 1) / Math.max(chain.frameRate, 0.001);
+export function resumeSecondsAfter(chain: ClaimChain, frame: number, bundle?: ClaimBundle, trackId?: string): number {
+  return bundle
+    ? frameToTrackingSeconds(frame + 1, bundle, trackId)
+    : (frame + 1) / Math.max(chain.frameRate, 0.001);
 }
 
 /** A plain sentence for the person, never a code. */
@@ -374,8 +388,13 @@ export function leadInSeconds(
   chain: ClaimChain,
   frame: number,
   leadIn = CHECK_LEAD_IN_SECONDS,
+  bundle?: ClaimBundle,
+  trackId?: string,
 ): number {
-  return Math.max(0, frame / Math.max(chain.frameRate, 0.001) - leadIn);
+  const seconds = bundle
+    ? frameToTrackingSeconds(frame, bundle, trackId)
+    : frame / Math.max(chain.frameRate, 0.001);
+  return Math.max(0, seconds - leadIn);
 }
 
 /**
@@ -396,11 +415,14 @@ export function approachSeconds(
   chain: ClaimChain | null,
   currentSeconds: number,
   leadIn = CHECK_LEAD_IN_SECONDS,
+  bundle?: ClaimBundle,
 ): number | null {
   if (!chain) return null;
-  const currentFrame = Math.floor(currentSeconds * Math.max(chain.frameRate, 0.001));
+  const currentFrame = bundle
+    ? trackingSecondsToFrame(currentSeconds, bundle)
+    : Math.floor(currentSeconds * Math.max(chain.frameRate, 0.001));
   const next = nextQuestionAfter(chain, currentFrame);
   if (!next) return null;
-  const target = leadInSeconds(chain, next.frame, leadIn);
+  const target = leadInSeconds(chain, next.frame, leadIn, bundle, next.trackId);
   return target > currentSeconds ? target : null;
 }

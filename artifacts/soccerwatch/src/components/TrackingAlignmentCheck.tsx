@@ -47,23 +47,23 @@ async function get<T>(path: string): Promise<T> {
 
 type Box = { frame: number; x: number; y: number; w: number; h: number };
 type Track = { id: string; startFrame: number; endFrame: number; boxes: Box[] };
-type Segment = { segmentIndex: number; name: string; startFrame: number; endFrame: number; tracks: Track[] };
+type Segment = { segmentIndex: number; name: string; startFrame: number; endFrame: number; startSeconds: number; tracks: Track[] };
 type Manifest = {
   width: number; height: number; frameRate: number; duration: number;
   videoStartSeconds?: number;
-  segments: Array<{ index: number; name: string; startFrame: number; endFrame: number }>;
+  segments: Array<{ index: number; name: string; startFrame: number; endFrame: number; startSeconds: number; frameRate?: number }>;
 };
 
 const SHOT_W = 460;          // css px per thumbnail
 const CROP_W = 1280;         // source px shown - a 3x zoom on a 3840-wide frame
 const CROP_H = 720;
 
-function boxAt(track: Track, frame: number): Box | null {
+function boxAt(track: Track, frame: number, tolerance: number): Box | null {
   let best: Box | null = null;
   for (const box of track.boxes) {
     if (!best || Math.abs(box.frame - frame) < Math.abs(best.frame - frame)) best = box;
   }
-  return best && Math.abs(best.frame - frame) <= 4 ? best : null;
+  return best && Math.abs(best.frame - frame) <= tolerance ? best : null;
 }
 
 function median(values: number[]): number {
@@ -202,9 +202,11 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
           );
 
           const midFrame = Math.round((entry.startFrame + entry.endFrame) / 2);
-          const trackingSeconds = midFrame / manifest.frameRate;
+          const frameRate = entry.frameRate && entry.frameRate > 0
+            ? entry.frameRate : manifest.frameRate > 0 ? manifest.frameRate : 20;
+          const trackingSeconds = entry.startSeconds + (midFrame - entry.startFrame) / frameRate;
           const boxes = segment.tracks
-            .map((track) => boxAt(track, midFrame))
+            .map((track) => boxAt(track, midFrame, Math.max(1, frameRate * 0.2)))
             .filter((box): box is Box => Boolean(box));
 
           const ok = await seekTo(trackingSeconds + videoStart);

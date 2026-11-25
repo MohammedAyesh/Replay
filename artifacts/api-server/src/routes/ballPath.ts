@@ -78,13 +78,21 @@ export function buildBallPath(
   if (!(fps > 0) || !(manifest.width > 0) || !(manifest.height > 0)) return null;
   const offset = manifest.videoStartSeconds ?? 0;
   const samples = sidecars.flatMap((raw, i) => {
-    const segmentFrameRate = manifest.segments?.find((segment) => segment.index === i)?.frameRate ?? fps;
+    const segment = manifest.segments?.find((item) => item.index === i);
+    const segmentFrameRate = segment?.frameRate ?? fps;
     const parsed = parseBallSidecar(raw, i, segmentFrameRate);
-    return (parsed?.ball ?? []).map(([frame, x, y]) => [
-      Math.round((frame / (parsed?.fps ?? segmentFrameRate) + offset) * 100) / 100,
-      Math.round((x / manifest.width) * 1000) / 1000,
-      Math.round((y / manifest.height) * 1000) / 1000,
-    ] as [number, number, number]);
+    const rate = parsed?.fps ?? segmentFrameRate;
+    const hasSegmentOrigin = Number.isFinite(segment?.startFrame) && Number.isFinite(segment?.startSeconds);
+    return (parsed?.ball ?? []).map(([frame, x, y]) => {
+      const trackingSeconds = segment && hasSegmentOrigin
+        ? segment.startSeconds + (frame - segment.startFrame) / rate
+        : frame / rate;
+      return [
+        Math.round((trackingSeconds + offset) * 100) / 100,
+        Math.round((x / manifest.width) * 1000) / 1000,
+        Math.round((y / manifest.height) * 1000) / 1000,
+      ] as [number, number, number];
+    });
   }).sort((a, b) => a[0] - b[0]);
   if (!samples.length) return null;
   const phases = phasesFromProvenance(manifest.provenance);

@@ -114,10 +114,15 @@ export function loadBall(recordingId: number, game: Game, k: number): Promise<Ba
       .then((r) => (r.ok ? r.json() : null))
       .then((sc: { fps?: number; ball?: Array<[number, number, number]> } | null) => {
         if (!sc?.ball?.length || !game.pitch) return null;
-        const fps = sc.fps || game.frameRate || 20;
+        const chunk = game.chunks.find((entry) => entry.k === k);
+        const fps = sc.fps && sc.fps > 0 ? sc.fps
+          : chunk?.frameRate && chunk.frameRate > 0 ? chunk.frameRate
+            : game.frameRate > 0 ? game.frameRate : 20;
+        const startFrame = chunk?.startFrame ?? Math.round((chunk?.start ?? 0) * fps);
         const out: BallTrack = sc.ball.map(([f, x, y]) => {
           const [X, Y] = toPitch(game, x, y);
-          return [f / fps, X, Y, 1];
+          const trackingSeconds = chunk ? chunk.start + (f - startFrame) / fps : f / fps;
+          return [trackingSeconds, X, Y, 1];
         });
         for (let i = 1; i < out.length; i++) {
           const dt = out[i][0] - out[i - 1][0];

@@ -269,6 +269,10 @@ export function resolveTouches(
       ? sc.fps
       : manifest.segments.find((item) => item.index === segment.segmentIndex)?.frameRate
         ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
+    const segmentMeta = manifest.segments.find((item) => item.index === segment.segmentIndex);
+    const secondsAt = (frame: number) => segmentMeta
+      ? segmentMeta.startSeconds + (frame - segmentMeta.startFrame) / fps
+      : frame / fps;
     const index = boxesAtFrames(segment, sc.touches.map((r) => r[0]), TOUCH.frameSlack);
     for (const [f, x0, y0, x1, y1, bx, by] of sc.touches) {
       const boxes = near(index, f, TOUCH.frameSlack);
@@ -282,7 +286,7 @@ export function resolveTouches(
       if (!trackerId || bestIou < TOUCH.minIou) { noTrack++; continue; }
       const ball = bx !== null && by !== null ? ground(bx, by) : null;
       if (!ball) {
-        touches.push({ f, t: f / fps, segmentIndex: segment.segmentIndex, trackId: trackerId, kit: kits.get(trackerId) ?? null, ball: null, foot: null, d: null, reassigned: false });
+        touches.push({ f, t: secondsAt(f), segmentIndex: segment.segmentIndex, trackId: trackerId, kit: kits.get(trackerId) ?? null, ball: null, foot: null, d: null, reassigned: false });
         continue;
       }
       // choose in metres among everyone loosely near the ball in pixels
@@ -308,7 +312,7 @@ export function resolveTouches(
       }
       touches.push({
         f,
-        t: f / fps,
+        t: secondsAt(f),
         segmentIndex: segment.segmentIndex,
         trackId: best.id,
         kit: kits.get(best.id) ?? null,
@@ -709,7 +713,11 @@ export function playerPlay(touches: Touch[], events: Array<PlayEvent | null>, pa
 }
 
 /** The claimant's own shirt: their claimed tracks' torso colours, weighted by claimed time. */
-export function kitOfParts(parts: ClaimedPart[], sidecars: Array<BallSidecar | null>, fps: number): Lab | null {
+export function kitOfParts(
+  parts: ClaimedPart[],
+  sidecars: Array<BallSidecar | null>,
+  clock: number | Pick<TrackingManifest, "frameRate" | "segments">,
+): Lab | null {
   const kits = new Map<string, [number, number, number, number]>();
   for (const sc of sidecars) for (const [id, v] of Object.entries(sc?.kits ?? {})) kits.set(id, v);
   let w = 0;
@@ -717,6 +725,14 @@ export function kitOfParts(parts: ClaimedPart[], sidecars: Array<BallSidecar | n
   for (const p of parts) {
     const k = kits.get(p.trackId);
     if (!k) continue;
+    const segmentIndex = /^s(\d+):/.exec(p.trackId)?.[1];
+    const segment = typeof clock === "number" || segmentIndex === undefined
+      ? undefined
+      : clock.segments?.find((item) => item.index === Number(segmentIndex));
+    const fallbackRate = typeof clock === "number" ? clock : clock.frameRate;
+    const fps = segment?.frameRate && segment.frameRate > 0
+      ? segment.frameRate
+      : fallbackRate > 0 ? fallbackRate : 20;
     const secs = Math.max(0, (p.toFrame - p.fromFrame) / fps);
     acc[0] += k[0] * secs; acc[1] += k[1] * secs; acc[2] += k[2] * secs;
     w += secs;
@@ -1244,7 +1260,7 @@ export type ShotContext = { ball?: BallPoint[]; inPlay?: Array<[number, number]>
 
 /** The goal context of a loaded recording: every ball sample, and the end of each stretch of game and of the recording. */
 export function goalContext(play: {
-  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "duration">;
+  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "duration" | "segments">;
   sidecars?: Array<BallSidecar | null> | null;
   phases?: Array<{ kind: string; start: number; end: number }> | null;
   segments?: ReadonlyArray<{ segmentIndex?: number; tracks: ReadonlyArray<{ id: string; boxes: ReadonlyArray<{ frame: number; x: number; y: number; w: number; h: number }> }> }> | null;
@@ -1378,14 +1394,20 @@ export function playStretches(phases: ReadonlyArray<{ kind: string; start: numbe
   return out;
 }
 
-const directionCache = new WeakMap<object, PitchDirection | null>();
+const directionCache = new WeakMap<object, WeakMap<object, PitchDirection | null>>();
 
 export function pitchDirection(play: Parameters<typeof goalContext>[0]): PitchDirection | null {
   const { manifest, sidecars, segments, kits } = play;
   if (!sidecars || !segments || !kits || !manifest.pitchModel) return null;
-  if (directionCache.has(sidecars)) return directionCache.get(sidecars)!;
+  const cached = directionCache.get(sidecars)?.get(manifest);
+  if (cached !== undefined) return cached;
   const result = computeDirection(play);
-  directionCache.set(sidecars, result);
+  let byManifest = directionCache.get(sidecars);
+  if (!byManifest) {
+    byManifest = new WeakMap();
+    directionCache.set(sidecars, byManifest);
+  }
+  byManifest.set(manifest, result);
   return result;
 }
 
@@ -1407,10 +1429,17 @@ function computeDirection(play: Parameters<typeof goalContext>[0]): PitchDirecti
   const midOf = new Map<string, number>();
   for (const [segmentPosition, segment] of segments.entries()) {
     const segmentIndex = segment.segmentIndex ?? segmentPosition;
+    const segmentMeta = manifest.segments.find((entry) => entry.index === segmentIndex);
     const fps = sidecars[segmentIndex]?.fps
-      ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
+      || segmentMeta?.frameRate
+      || (manifest.frameRate > 0 ? manifest.frameRate : 20);
     for (const track of segment.tracks) {
-      if (track.boxes.length) midOf.set(track.id, track.boxes[track.boxes.length >> 1].frame / fps);
+      if (track.boxes.length) {
+        const frame = track.boxes[track.boxes.length >> 1].frame;
+        midOf.set(track.id, segmentMeta
+          ? segmentMeta.startSeconds + (frame - segmentMeta.startFrame) / fps
+          : frame / fps);
+      }
     }
   }
   const read: DirectionStretch[] = [];
@@ -1465,15 +1494,19 @@ function readDirection(
   const acc = new Map<number, { n: [number, number]; sx: [number, number] }>();
   for (const [segmentPosition, segment] of segments.entries()) {
     const segmentIndex = segment.segmentIndex ?? segmentPosition;
+    const segmentMeta = manifest.segments.find((entry) => entry.index === segmentIndex);
     const fps = sidecars[segmentIndex]?.fps
-      ?? (manifest.frameRate > 0 ? manifest.frameRate : 20);
+      || segmentMeta?.frameRate
+      || (manifest.frameRate > 0 ? manifest.frameRate : 20);
     const step = Math.max(1, Math.round(fps * DIRECTION.stepSeconds));
     for (const track of segment.tracks) {
       const side = sideOf(kits.get(track.id));
       if (side === null) continue;
       for (const box of track.boxes) {
-        if (box.frame % step) continue;
-        const t = box.frame / fps;
+         if ((box.frame - (segmentMeta?.startFrame ?? 0)) % step) continue;
+         const t = segmentMeta
+           ? segmentMeta.startSeconds + (box.frame - segmentMeta.startFrame) / fps
+           : box.frame / fps;
         if (span && (t < span[0] || t >= span[1])) continue;
         if (play.inPlay?.length && !inSpans(play.inPlay, t)) continue;
         const p = interpolatePitchPosition(box.x + box.w / 2, box.y + box.h, manifest as TrackingManifest);
@@ -1561,7 +1594,7 @@ function readStretch(st: DirectionStretch): { kits: [Lab, Lab]; sideOf: (kit: La
 
 /** The shot context of a loaded recording: pitch-mapped ball samples and in-play spans. */
 export function shotContext(play: {
-  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "duration">;
+  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "duration" | "segments">;
   sidecars?: Array<BallSidecar | null> | null;
   inPlay?: Array<[number, number]> | null;
 }): ShotContext {
@@ -1573,28 +1606,40 @@ export function inSpans(spans: Array<[number, number]> | null | undefined, t: nu
   return !spans?.length || spans.some(([start, end]) => t >= start && t <= end);
 }
 
-const ballCache = new WeakMap<object, BallPoint[]>();
+const ballCache = new WeakMap<object, WeakMap<object, BallPoint[]>>();
 
 /** Every ball-tracker sample of the sidecars on the pitch, metres, by time. Empty without a pitch model. */
 export function ballOnPitch(
-  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate">,
+  manifest: Pick<TrackingManifest, "width" | "height" | "pitchModel" | "frameRate" | "segments">,
   sidecars: Array<BallSidecar | null> | null | undefined,
 ): BallPoint[] {
   if (!sidecars) return [];
-  const hit = ballCache.get(sidecars);
+  const hit = ballCache.get(sidecars)?.get(manifest);
   if (hit) return hit;
   const out: BallPoint[] = [];
   if (manifest.pitchModel) {
-    for (const sc of sidecars) {
-      const fps = sc?.fps && sc.fps > 0 ? sc.fps : manifest.frameRate;
+    for (const [segmentIndex, sc] of sidecars.entries()) {
+      const segment = manifest.segments.find((item) => item.index === segmentIndex);
+      const fps = sc?.fps && sc.fps > 0
+        ? sc.fps
+        : segment?.frameRate ?? manifest.frameRate;
       for (const [f, x, y] of sc?.ball ?? []) {
         const p = interpolatePitchPosition(x, y, manifest as TrackingManifest);
-          if (p) out.push({ t: f / (fps > 0 ? fps : 20), p: [p.x, p.y] });
+        const rate = fps > 0 ? fps : 20;
+        const t = segment
+          ? segment.startSeconds + (f - segment.startFrame) / rate
+          : f / rate;
+        if (p) out.push({ t, p: [p.x, p.y] });
       }
     }
   }
   out.sort((a, b) => a.t - b.t);
-  ballCache.set(sidecars, out);
+  let byManifest = ballCache.get(sidecars);
+  if (!byManifest) {
+    byManifest = new WeakMap();
+    ballCache.set(sidecars, byManifest);
+  }
+  byManifest.set(manifest, out);
   return out;
 }
 

@@ -67,7 +67,9 @@ export type ReelCard = {
 };
 
 export type ReelPlay = {
-  manifest: Pick<TrackingManifest, "frameRate" | "width" | "height" | "videoStartSeconds">;
+  manifest: Pick<TrackingManifest, "frameRate" | "width" | "height" | "videoStartSeconds"> & {
+    segments?: TrackingManifest["segments"];
+  };
   ball: ReadonlyArray<readonly [number, number, number, ...number[]]>;
 };
 

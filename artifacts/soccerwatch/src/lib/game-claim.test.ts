@@ -629,6 +629,41 @@ describe("jersey sidecar loading", () => {
       numbers: { "8": ["s0:t1"] },
     });
   });
+
+  it("filters selected-game windows with the segment's rate and frame origin", async () => {
+    const segmentManifest = {
+      ...manifest,
+      frameRate: 20,
+      segments: [{
+        ...manifest.segments[0],
+        startFrame: 1000,
+        startSeconds: 40,
+        endFrame: 1500,
+        endSeconds: 60,
+        frameRate: 25,
+      }],
+    };
+    const loaded = await loadChunkData({
+      manifest: segmentManifest,
+      k: 0,
+      windowRanges: [[42, 44.1]],
+      fetchSegment: async () => ({
+        startSeconds: 40,
+        endSeconds: 60,
+        tracks: [{
+          id: "s0:rate-check",
+          boxes: [1000, 1050, 1100, 1150].map((frame) => ({
+            frame, x: 100, y: 100, w: 20, h: 40,
+          })),
+        }],
+        crossings: [],
+      }),
+      fetchSprites: async () => ({}),
+      fetchPeople: async () => null,
+      fetchJersey: async () => null,
+    });
+    expect(loaded.pieces["s0:rate-check"]).toMatchObject({ t0: 2, t1: 4 });
+  });
 });
 
 describe("spans", () => {

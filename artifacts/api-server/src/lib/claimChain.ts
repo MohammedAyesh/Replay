@@ -41,6 +41,32 @@ import type { DeepReadonly } from "./claimBundleSegments";
 type Box = TrackingSegmentPayload["tracks"][number]["boxes"][number];
 type Track = DeepReadonly<TrackingSegmentPayload["tracks"][number]>;
 type Crossing = DeepReadonly<TrackingSegmentPayload["crossings"][number]>;
+type SegmentClock = Pick<TrackingManifest["segments"][number], "index" | "startFrame" | "endFrame" | "startSeconds" | "endSeconds" | "frameRate">;
+
+function segmentIndexForTrack(trackId: string): number | null {
+  const match = /^s(\d+):/.exec(trackId);
+  return match ? Number(match[1]) : null;
+}
+
+function frameRateForTrack(trackId: string, fallback = 20, segments?: readonly SegmentClock[]): number {
+  const index = segmentIndexForTrack(trackId);
+  const rate = index === null ? undefined : segments?.find((segment) => segment.index === index)?.frameRate;
+  return rate && rate > 0 ? rate : fallback > 0 ? fallback : 20;
+}
+
+function secondsForTrackFrame(
+  trackId: string,
+  frame: number,
+  fallback = 20,
+  segments?: readonly SegmentClock[],
+): number {
+  const index = segmentIndexForTrack(trackId);
+  const segment = index === null ? undefined : segments?.find((entry) => entry.index === index);
+  const fps = frameRateForTrack(trackId, fallback, segments);
+  return segment
+    ? segment.startSeconds + (frame - segment.startFrame) / fps
+    : frame / fps;
+}
 
 /** One link of the chain: this source track, for this stretch of frames. */
 export type ChainPart = {
@@ -475,12 +501,19 @@ export function openUncertainties(
    */
   endFrame?: number,
   frameRate = 20,
+  segments?: readonly SegmentClock[],
 ): Uncertainty[] {
-  const ordered = [...chain].sort((a, b) => a.fromFrame - b.fromFrame);
+  const ordered = [...chain].sort((a, b) =>
+    secondsForTrackFrame(a.trackId, a.fromFrame, frameRate, segments)
+    - secondsForTrackFrame(b.trackId, b.fromFrame, frameRate, segments));
   const candidates: Uncertainty[] = [];
-  const fps = Number.isFinite(frameRate) && frameRate > 0 ? frameRate : 20;
+  const recordingEndSeconds = segments?.length
+    ? Math.max(...segments.map((segment) => segment.endSeconds))
+    : null;
 
   for (const part of ordered) {
+    const fps = frameRateForTrack(part.trackId, frameRate, segments);
+    const partEndSeconds = secondsForTrackFrame(part.trackId, part.toFrame, frameRate, segments);
     const floor = Math.max(fromFrame, partFloor(part));
     if (part.toFrame < floor) continue;
     const track = tracksById.get(part.trackId);
@@ -502,7 +535,7 @@ export function openUncertainties(
         && nextPart.fromFrame === after.frame;
       if (after.frame < Math.max(part.fromFrame, floor) || (!insidePart && !isPartBoundary)) continue;
       if (before.frame > part.toFrame) continue;
-      if ((after.frame - before.frame) / Math.max(frameRate, 0.001) <= CHAIN_TUNING.continuityGapSeconds) continue;
+      if ((after.frame - before.frame) / fps <= CHAIN_TUNING.continuityGapSeconds) continue;
       if (answeredFrames?.has(after.frame)) continue;
       candidates.push({
         kind: "continuity",
@@ -580,10 +613,13 @@ export function openUncertainties(
     // The part runs out. Something in the chain may pick up -- but if it does,
     // it is a DIFFERENT source track, and the only reason it is in this chain
     // is that the linker decided the two are one player.
-    const successor = ordered.find((other) =>
-      other !== part
-      && other.fromFrame <= part.toFrame + Math.round(CHAIN_TUNING.successorGapSeconds * fps)
-      && other.toFrame > part.toFrame);
+    const successor = ordered.find((other) => {
+      if (other === part) return false;
+      const otherStart = secondsForTrackFrame(other.trackId, other.fromFrame, frameRate, segments);
+      const otherEnd = secondsForTrackFrame(other.trackId, other.toFrame, frameRate, segments);
+      return otherStart <= partEndSeconds + CHAIN_TUNING.successorGapSeconds
+        && otherEnd > partEndSeconds;
+    });
     const continues = successor !== undefined;
     // A track end one frame behind an answered frame is what "not me from
     // here" leaves behind: the chain was truncated at the answered frame, so
@@ -591,8 +627,9 @@ export function openUncertainties(
     // person we lost them at the exact moment they just told us we had.
     const answeredHere = answeredFrames?.has(part.toFrame) || answeredFrames?.has(part.toFrame + 1);
     // The recording ran out, not the tracker.
-    const atRecordingEnd = typeof endFrame === "number"
-      && part.toFrame >= endFrame - Math.round(END_OF_RECORDING_SECONDS * fps);
+    const atRecordingEnd = recordingEndSeconds !== null
+      ? partEndSeconds >= recordingEndSeconds - END_OF_RECORDING_SECONDS
+      : typeof endFrame === "number" && part.toFrame >= endFrame - Math.round(END_OF_RECORDING_SECONDS * fps);
     if (!continues && part.toFrame >= floor && !answeredHere && !atRecordingEnd) {
       candidates.push({
         kind: "track-end",
@@ -628,11 +665,17 @@ export function openUncertainties(
   // is the one the person is shown. One question per frame: the person is
   // asked about a moment, not about each reading of it.
   const rank: Record<UncertaintyKind, number> = { swap: 0, continuity: 1, "track-end": 2 };
-  candidates.sort((a, b) => a.frame - b.frame || rank[a.kind] - rank[b.kind]);
+  candidates.sort((a, b) =>
+    secondsForTrackFrame(a.trackId, a.frame, frameRate, segments)
+      - secondsForTrackFrame(b.trackId, b.frame, frameRate, segments)
+    || rank[a.kind] - rank[b.kind]);
   const out: Uncertainty[] = [];
   for (const candidate of candidates) {
     if (candidate.frame < fromFrame) continue;
-    if (out.length && out[out.length - 1].frame === candidate.frame) continue;
+    if (out.length && Math.abs(
+      secondsForTrackFrame(out[out.length - 1].trackId, out[out.length - 1].frame, frameRate, segments)
+      - secondsForTrackFrame(candidate.trackId, candidate.frame, frameRate, segments),
+    ) < 1e-6) continue;
     out.push(candidate);
   }
   return out;
@@ -653,9 +696,10 @@ export function nextUncertainty(
   answeredFrames?: Set<number>,
   endFrame?: number,
   frameRate = 20,
+  segments?: readonly SegmentClock[],
 ): Uncertainty | null {
   return openUncertainties(
-    chain, tracksById, crossings, fromFrame, decisions, answeredFrames, endFrame, frameRate,
+    chain, tracksById, crossings, fromFrame, decisions, answeredFrames, endFrame, frameRate, segments,
   )[0] ?? null;
 }
 
@@ -749,6 +793,7 @@ export function captureDecisionGeometry(
   frame: number,
   opts: {
     frameRate: number;
+    segments?: readonly SegmentClock[];
     chosenTrackId?: string | null;
     rejectedTrackId?: string | null;
     crossings?: readonly Crossing[];
@@ -764,9 +809,10 @@ export function captureDecisionGeometry(
   let swap: number | null = null;
   let crossingConfidence: number | null = null;
   if (chosen && rejected) {
-    swap = swapEvidence(rejected, chosen, frame, opts.frameRate);
+    swap = swapEvidence(rejected, chosen, frame, frameRateForTrack(chosen.id, opts.frameRate, opts.segments));
   }
-  const frameRate = Number.isFinite(opts.frameRate) && opts.frameRate > 0 ? opts.frameRate : 20;
+  const focusTrackId = opts.chosenTrackId ?? opts.rejectedTrackId ?? "";
+  const frameRate = frameRateForTrack(focusTrackId, opts.frameRate, opts.segments);
   const window = Math.max(1, Math.round(CHAIN_TUNING.velocityWindowSeconds * frameRate));
   for (const crossing of opts.crossings ?? []) {
     if (Math.abs(crossing.frame - frame) > window) continue;
@@ -780,7 +826,7 @@ export function captureDecisionGeometry(
   const alternatives = offered
     .filter((id) => !skip.has(id))
     .slice(0, opts.maxAlternatives ?? 12)
-    .map((id) => sampleTrack(tracksById.get(id), frame, frameRate))
+    .map((id) => sampleTrack(tracksById.get(id), frame, frameRateForTrack(id, frameRate, opts.segments)))
     .filter((sample): sample is TrackSample => sample !== null);
 
   return {
@@ -1098,7 +1144,7 @@ export function extendChain(
   tracksById: ReadonlyMap<string, Track>,
   trackId: string,
   frame: number,
-  opts: { decisions?: IdentityDecision[]; identities?: ChainIdentity[]; frameRate?: number } = {},
+  opts: { decisions?: IdentityDecision[]; identities?: ChainIdentity[]; frameRate?: number; segments?: readonly SegmentClock[] } = {},
 ): ChainPart[] {
   const { decisions, identities } = opts;
   const track = tracksById.get(trackId);
@@ -1106,7 +1152,7 @@ export function extendChain(
   if (isStruckOff(decisions, trackId, frame)) return normaliseChain(chain, tracksById);
 
   const { kept, nextStart } = openAt(settleBefore(chain, frame), frame);
-  const fps = Number.isFinite(opts.frameRate) && (opts.frameRate ?? 0) > 0 ? opts.frameRate! : 20;
+  const fps = frameRateForTrack(trackId, opts.frameRate ?? 20, opts.segments);
   const stamp = { tapFrame: frame, reviewedThrough: frame + 1 };
 
   // If the board has already merged this track into a person, the tap claims
@@ -1225,14 +1271,13 @@ export function dropLastDecision(chain: ChainPart[]): ChainPart[] {
  */
 export function chainIntervals(
   chain: ChainPart[],
-  manifest: Pick<TrackingManifest, "frameRate" | "duration">,
+  manifest: Pick<TrackingManifest, "frameRate" | "duration"> & { segments?: TrackingManifest["segments"] },
   offPitch: Array<{ fromSeconds: number; toSeconds: number }> = [],
 ): Array<{ startSeconds: number; endSeconds: number }> {
-  const fps = Math.max(manifest.frameRate, 0.001);
   const raw = chain
     .map((part) => ({
-      startSeconds: Math.max(0, part.fromFrame / fps),
-      endSeconds: Math.min(manifest.duration, (part.toFrame + 1) / fps),
+      startSeconds: Math.max(0, secondsForTrackFrame(part.trackId, part.fromFrame, manifest.frameRate, manifest.segments)),
+      endSeconds: Math.min(manifest.duration, secondsForTrackFrame(part.trackId, part.toFrame + 1, manifest.frameRate, manifest.segments)),
     }))
     .filter((span) => span.endSeconds > span.startSeconds)
     .sort((a, b) => a.startSeconds - b.startSeconds);

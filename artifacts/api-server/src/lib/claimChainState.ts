@@ -159,7 +159,10 @@ export function clipsForIntervals(
  * inside any attributed interval, so it earns no clip.
  */
 export function deriveChainClaimState(
-  manifest: Pick<TrackingManifest, "frameRate" | "duration"> & { provenance?: Record<string, unknown> | null },
+  manifest: Pick<TrackingManifest, "frameRate" | "duration"> & {
+    provenance?: Record<string, unknown> | null;
+    segments?: TrackingManifest["segments"];
+  },
   segments: readonly ChainClaimSegment[],
   chain: ChainPart[],
   opts: {

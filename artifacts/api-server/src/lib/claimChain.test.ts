@@ -372,6 +372,27 @@ describe("chainIntervals", () => {
     expect(totalSeconds(spans)).toBe(2);
   });
 
+  it("uses a segment's own rate and tracking-time origin", () => {
+    const spans = chainIntervals(
+      [{ trackId: "s1:A", fromFrame: 12_500, toFrame: 12_749 }],
+      {
+        frameRate: 20,
+        duration: 1200,
+        segments: [{
+          index: 1,
+          name: "second camera",
+          startFrame: 12_000,
+          endFrame: 26_999,
+          startSeconds: 600,
+          endSeconds: 1200,
+          frameRate: 25,
+          objectPath: "segment.json",
+        }],
+      },
+    );
+    expect(spans).toEqual([{ startSeconds: 620, endSeconds: 630 }]);
+  });
+
   it("subtracts an off-pitch span from the middle of a chain", () => {
     const spans = chainIntervals(
       [{ trackId: "A", fromFrame: 0, toFrame: 199 }],

@@ -81,4 +81,15 @@ describe("tileFocus", () => {
     expect(tileFocus([], manifest, 1, 0)).toEqual([]);
     expect(tileFocus([[9999, 1, 1, 1]], manifest, 1, 0)).toEqual([]);
   });
+
+  it("maps ball samples through the frame rate and time origin of their segment", () => {
+    const segmentManifest = {
+      ...manifest,
+      segments: [{ startFrame: 1000, endFrame: 1500, startSeconds: 50, frameRate: 25 }],
+    };
+    const ball = [[1025, 1920, 540, 0.9], [1125, 3840, 1080, 0.9]] as const;
+    const focus = tileFocus(ball, segmentManifest, 5, 0);
+    expect(focus[0]).toEqual([50, 0.5, 0.5]);
+    expect(focus.find(([time]) => time === 55)?.slice(1)).toEqual([1, 1]);
+  });
 });

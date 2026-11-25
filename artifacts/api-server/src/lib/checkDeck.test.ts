@@ -66,6 +66,22 @@ describe("unsure moments: where his piece can be someone else", () => {
     expect(short[0].reasons).toEqual(["short"]);
   });
 
+  it("maps moments and cut windows with the owning segment's frame rate and offset", () => {
+    const segmentManifest = {
+      ...manifest,
+      segments: [{ index: 1, startFrame: 500, endFrame: 1000, startSeconds: 50, endSeconds: 70, frameRate: 25 }],
+    } as unknown as TrackingManifest;
+    const part = { trackId: "s1:me", fromFrame: 500, toFrame: 600 };
+    const segments = [{ segmentIndex: 1, tracks: [track("s1:me", 500, 1000, () => [8, 10])] }];
+    const unsure = unsureMoments([moment("segment-rate", "long-pass", 53)], [part], segments, segmentManifest);
+    expect(unsure[0]).toMatchObject({ frame: 575, reasons: ["short"] });
+    expect(notMeCut({ part: { ...part, fromFrame: 400, toFrame: 900 }, frame: 575 }, segmentManifest)).toEqual({
+      trackId: "s1:me",
+      fromFrame: 450,
+      toFrame: 700,
+    });
+  });
+
   it("takes about ten seconds of that piece off the claim on 'not me', and keeps the rest", () => {
     const cut = notMeCut({ part: parts[0], frame: 1000 }, 20);
     expect(cut).toEqual({ trackId: "s0:me", fromFrame: 1000 - CHECK.cutSeconds * 20, toFrame: 1000 + CHECK.cutSeconds * 20 });

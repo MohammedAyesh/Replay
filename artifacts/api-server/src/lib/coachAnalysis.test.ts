@@ -89,6 +89,21 @@ describe("training flags", () => {
     expect(playerFlags([part("s0:a", 0, 100), part("s0:b", 100, 400)], index)).toEqual({ group: "yellow", adult: true });
   });
 
+  it("weights training flags by elapsed time across different-rate segments", () => {
+    const index = new Map([
+      ["s0:a", { group: "blue", adult: false }],
+      ["s1:b", { group: "yellow", adult: true }],
+    ]);
+    const clock = manifest({
+      segments: [
+        { index: 0, name: "25 fps", startFrame: 0, endFrame: 1000, startSeconds: 0, endSeconds: 40, frameRate: 25, objectPath: "s0.json" },
+        { index: 1, name: "10 fps", startFrame: 1000, endFrame: 2000, startSeconds: 40, endSeconds: 140, frameRate: 10, objectPath: "s1.json" },
+      ],
+    });
+    expect(playerFlags([part("s0:a", 0, 200), part("s1:b", 1000, 1100)], index, clock))
+      .toEqual({ group: "yellow", adult: true });
+  });
+
   it("has nothing to say without flags", () => {
     expect(playerFlags([part("s0:a", 0, 100)], new Map())).toEqual({ group: null, adult: null });
   });

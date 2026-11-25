@@ -423,7 +423,10 @@ router.post("/recordings/:id/claim-match/game/decision", async (req, res): Promi
     return;
   }
 
-  const frameLimit = Math.max(0, Math.ceil(ctx.manifest.duration * ctx.manifest.frameRate) - 1);
+  const segmentEndFrames = ctx.manifest.segments.map((segment) => segment.endFrame);
+  const frameLimit = segmentEndFrames.length
+    ? Math.max(0, ...segmentEndFrames)
+    : Math.max(0, Math.ceil(ctx.manifest.duration * ctx.manifest.frameRate) - 1);
   if (parsed.data.frame > frameLimit) {
     res.status(400).json({ error: "Decision frame is outside this recording" });
     return;
@@ -940,7 +943,7 @@ router.get("/recordings/:id/claim-match/game/play", async (req, res): Promise<vo
   const touches = window ? play.touches.filter((t) => inWindow(t.t)) : play.touches;
   const playDribbles = window ? play.dribbles.filter((d) => inWindow(d.t0)) : play.dribbles;
   const playEvents = window ? play.events.filter((e) => inWindow(e.t)) : play.events;
-  const ownKit = kitOfParts(parts, scopedSidecars, play.fps);
+  const ownKit = kitOfParts(parts, scopedSidecars, play.manifest);
 
   const saved = (row?.gameState as { teams?: { a?: unknown; b?: unknown } } | null)?.teams;
   const savedPick = saved && Array.isArray(saved.a) && Array.isArray(saved.b)

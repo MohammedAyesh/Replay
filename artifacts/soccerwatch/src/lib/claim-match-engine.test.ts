@@ -5,6 +5,8 @@ import {
   findHitTracks,
   formatClaimTime,
   positionAtFrame,
+  frameToTrackingSeconds,
+  trackingSecondsToFrame,
   type ClaimBundle,
   type ClaimTrack,
 } from "./claim-match-engine";
@@ -33,6 +35,17 @@ const bundle: ClaimBundle = {
 };
 
 describe("claim match frame utilities", () => {
+  it("converts frames with the selected segment's rate and timeline origin", () => {
+    const segmentBundle = {
+      ...bundle,
+      frameRate: 25,
+      segmentStartFrame: 12_000,
+      segmentStartSeconds: 600,
+    };
+    expect(frameToTrackingSeconds(12_050, segmentBundle)).toBe(602);
+    expect(trackingSecondsToFrame(602, segmentBundle)).toBe(12_050);
+  });
+
   it("returns the nearest available detection box", () => {
     const player = track("player-1", [
       { frame: 10, x: 10, y: 20, w: 30, h: 50 },

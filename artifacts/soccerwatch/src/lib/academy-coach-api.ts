@@ -28,6 +28,7 @@ export type CoachVideo = {
   width: number;
   height: number;
   fps: number;
+  segments?: Array<{ startSeconds: number; endSeconds: number; frameRate?: number }>;
   duration: number | null;
   matchWindow: { from: number; to: number } | null;
 };

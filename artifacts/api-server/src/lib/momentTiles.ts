@@ -138,31 +138,36 @@ function sorted(ball: Ball): Ball {
  */
 export function tileFocus(
   ball: Ball,
-  manifest: { frameRate: number; width: number; height: number },
+  manifest: { frameRate: number; width: number; height: number; segments?: Array<{ startFrame: number; endFrame: number; startSeconds: number; frameRate?: number }> },
   k: number,
   videoStartSeconds: number,
 ): BallPoint[] {
-  const all = sorted(ball);
-  if (!all.length || !(manifest.width > 0) || !(manifest.height > 0)) return [];
+  if (!ball.length || !(manifest.width > 0) || !(manifest.height > 0)) return [];
   const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
+  const timeAtFrame = (frame: number) => {
+    const segment = manifest.segments?.find((item) => frame >= item.startFrame && frame <= item.endFrame);
+    const rate = segment?.frameRate && segment.frameRate > 0 ? segment.frameRate : fps;
+    return segment ? segment.startSeconds + (frame - segment.startFrame) / rate : frame / rate;
+  };
+  const all = sorted(ball).map((row) => ({ row, time: timeAtFrame(row[0]) })).sort((a, b) => a.time - b.time);
   const w = tileWindow(k);
   const out: BallPoint[] = [];
   let last: [number, number] | null = null;
-  // the first ball sample at or after a frame (binary search)
-  const firstAt = (frame: number) => {
+  // the first ball sample at or after a tracking second (binary search)
+  const firstAt = (seconds: number) => {
     let lo = 0, hi = all.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid][0] < frame) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid].time < seconds) lo = mid + 1; else hi = mid; }
     return lo;
   };
   for (let v = w.start; v <= w.end + 1e-6; v += MOMENT_TILES.focusStep) {
-    const frame = (v - videoStartSeconds) * fps;
-    const i = firstAt(frame);
-    let best: readonly number[] | null = null;
+    const seconds = v - videoStartSeconds;
+    const i = firstAt(seconds);
+    let best: { row: readonly number[]; time: number } | null = null;
     for (const j of [i - 1, i]) {
       const b = all[j];
-      if (b && Math.abs(b[0] - frame) <= fps * 0.6 && (!best || Math.abs(b[0] - frame) < Math.abs(best[0] - frame))) best = b;
+      if (b && Math.abs(b.time - seconds) <= 0.6 && (!best || Math.abs(b.time - seconds) < Math.abs(best.time - seconds))) best = b;
     }
-    if (best) last = [round3(best[1] / manifest.width), round3(best[2] / manifest.height)];
+    if (best) last = [round3(best.row[1] / manifest.width), round3(best.row[2] / manifest.height)];
     if (last) out.push([round3(v), last[0], last[1]]);
   }
   // before the first ball seen in the tile, hold where it is first seen

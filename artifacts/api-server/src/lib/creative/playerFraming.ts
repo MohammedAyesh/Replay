@@ -48,7 +48,7 @@ export async function playerFollowFraming(
       const m = play.manifest;
       const offset = m.videoStartSeconds ?? 0;
       const parts = clipParts(rosterPlayer.parts.map((p) => ({ trackId: p.trackId, fromFrame: p.fromFrame, toFrame: p.toFrame })),
-        fromMs / 1000 - offset - 1, toMs / 1000 - offset + 1, play.fps);
+        fromMs / 1000 - offset - 1, toMs / 1000 - offset + 1, m);
       const boxes = partsBoxes(trackIndex(play.segments), parts, m, fromMs / 1000 - 1, toMs / 1000 + 1, 5);
       const keyed = ballKeys(playerCentreSamples(boxes), fromMs, toMs, zoom);
       if (!keyed || keyed.coverage < PLAYER_FOLLOW_MIN_COVERAGE) return null;

@@ -89,7 +89,11 @@ export function trackFlagIndex(manifest: TrackingManifest, segments: ReadonlyArr
 }
 
 /** A roster player's flags: the group and adult answer that covers most of his tracked frames. */
-export function playerFlags(parts: ReadonlyArray<{ trackId: string; fromFrame: number; toFrame: number }>, index: Map<string, TrackFlags>): TrackFlags {
+export function playerFlags(
+  parts: ReadonlyArray<{ trackId: string; fromFrame: number; toFrame: number }>,
+  index: Map<string, TrackFlags>,
+  manifest?: TrackingManifest,
+): TrackFlags {
   if (!index.size) return { group: null, adult: null };
   const groups = new Map<string, number>();
   let adultFrames = 0;
@@ -98,10 +102,15 @@ export function playerFlags(parts: ReadonlyArray<{ trackId: string; fromFrame: n
     const raw = part.trackId.includes(":") ? part.trackId.slice(part.trackId.indexOf(":") + 1) : part.trackId;
     const flags = index.get(part.trackId) ?? index.get(raw);
     if (!flags) continue;
-    const frames = Math.max(1, part.toFrame - part.fromFrame);
-    if (flags.group) groups.set(flags.group, (groups.get(flags.group) ?? 0) + frames);
-    if (flags.adult === true) adultFrames += frames;
-    else if (flags.adult === false) childFrames += frames;
+    const segmentIndex = /^s(\d+):/.exec(part.trackId)?.[1];
+    const segment = segmentIndex === undefined
+      ? undefined
+      : manifest?.segments.find((item) => item.index === Number(segmentIndex));
+    const declaredRate = segment?.frameRate ?? manifest?.frameRate ?? 20;
+    const seconds = Math.max(1 / (declaredRate > 0 ? declaredRate : 20), (part.toFrame - part.fromFrame) / (declaredRate > 0 ? declaredRate : 20));
+    if (flags.group) groups.set(flags.group, (groups.get(flags.group) ?? 0) + seconds);
+    if (flags.adult === true) adultFrames += seconds;
+    else if (flags.adult === false) childFrames += seconds;
   }
   const group = [...groups.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
   const adult = adultFrames || childFrames ? adultFrames > childFrames : null;
@@ -117,7 +126,7 @@ export function playerFlags(parts: ReadonlyArray<{ trackId: string; fromFrame: n
  */
 export function coachTeamPick(play: RecordingPlay, ourParts: Array<{ trackId: string; fromFrame: number; toFrame: number }>): { pick: TeamPick | null; oursKnown: boolean } {
   if (!play.hasKits) return { pick: null, oursKnown: false };
-  const own = ourParts.length ? kitOfParts(ourParts, play.sidecars, play.fps) : null;
+  const own = ourParts.length ? kitOfParts(ourParts, play.sidecars, play.manifest) : null;
   if (own) {
     let other: Lab | null = null;
     const bibKits = play.bib ? bibObservedKits(play.sidecars, play.bib) : null;
@@ -158,7 +167,7 @@ export function trainingRosterFlags(play: RecordingPlay, roster: MatchRoster): M
   const index = trackFlagIndex(play.manifest, play.segments);
   const out = new Map<string, TrackFlags>();
   for (const player of roster.players) {
-    const trackFlags = playerFlags(player.parts, index);
+    const trackFlags = playerFlags(player.parts, index, play.manifest);
     out.set(player.id, {
       group: player.group !== undefined ? flagGroup(player.group) : trackFlags.group,
       adult: player.adult !== undefined ? flagAdult(player.adult) : trackFlags.adult,
@@ -187,7 +196,7 @@ export function buildCoachAnalysis(
   }]));
   let hasAdults = false;
   for (const p of roster.players) {
-    const kit = play.hasKits ? kitOfParts(p.parts, play.sidecars, play.fps) : null;
+    const kit = play.hasKits ? kitOfParts(p.parts, play.sidecars, play.manifest) : null;
     const f = rosterFlags.get(p.id) ?? { group: null, adult: null };
     if (f.adult === true) hasAdults = true;
     if (f.group) groupFrames.set(f.group, (groupFrames.get(f.group) ?? 0) + p.minutes);

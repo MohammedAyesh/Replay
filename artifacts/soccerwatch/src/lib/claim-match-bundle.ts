@@ -41,14 +41,23 @@ export function segmentAsBundle(
     manifest.duration,
     ...manifest.segments.map((range) => range.endSeconds),
   );
+  const segmentFrameRate = manifest.segments.find((item) => item.index === segment.segmentIndex)?.frameRate;
+  const frameRate = segmentFrameRate && segmentFrameRate > 0
+    ? segmentFrameRate
+    : manifest.frameRate > 0 ? manifest.frameRate : 20;
   return {
     version: manifest.version,
     label: manifest.label,
     width: manifest.width,
     height: manifest.height,
-    frameRate: manifest.frameRate,
+    frameRate,
     frameCount: manifest.frameCount,
     duration: totalDuration,
+    segmentStartFrame: segment.startFrame,
+    segmentStartSeconds: segment.startSeconds,
+    segmentClocks: manifest.segments.map(({ index, startFrame, endFrame, startSeconds, endSeconds, frameRate }) => ({
+      index, startFrame, endFrame, startSeconds, endSeconds, frameRate,
+    })),
     matchOffset: manifest.matchOffset,
     videoStartSeconds: manifest.videoStartSeconds ?? 0,
     pitchModel: manifest.pitchModel,

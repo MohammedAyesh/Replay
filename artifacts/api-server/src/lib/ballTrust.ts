@@ -47,13 +47,29 @@ function dist(a: BallRow, b: BallRow, width: number): number {
   return Math.hypot(a[1] - b[1], a[2] - b[2]) / width;
 }
 
-function reachable(from: BallRow, to: BallRow, speed: number, width: number, fps: number): boolean {
-  const dt = Math.max(1, Math.abs(to[0] - from[0])) / fps;
+type BallClock = {
+  frameRate: number;
+  width: number;
+  segments?: Array<{ startFrame: number; endFrame: number; startSeconds: number; frameRate?: number }>;
+};
+
+function timeAtFrame(frame: number, manifest: BallClock): number {
+  const segment = manifest.segments?.find((item) => frame >= item.startFrame && frame <= item.endFrame);
+  const fps = segment?.frameRate && segment.frameRate > 0
+    ? segment.frameRate
+    : manifest.frameRate > 0 ? manifest.frameRate : 20;
+  return segment
+    ? segment.startSeconds + (frame - segment.startFrame) / fps
+    : frame / fps;
+}
+
+function reachable(from: BallRow, to: BallRow, speed: number, width: number, timeForFrame: (frame: number) => number): boolean {
+  const dt = Math.max(0.001, Math.abs(timeForFrame(to[0]) - timeForFrame(from[0])));
   return dist(from, to, width) <= speed * dt + BALL_TRUST.slack;
 }
 
-function isStill(rows: BallRow[], width: number, fps: number): boolean {
-  if (rows.length < 2 || (rows[rows.length - 1][0] - rows[0][0]) / fps < BALL_TRUST.stillSeconds) return false;
+function isStill(rows: BallRow[], width: number, timeForFrame: (frame: number) => number): boolean {
+  if (rows.length < 2 || timeForFrame(rows[rows.length - 1][0]) - timeForFrame(rows[0][0]) < BALL_TRUST.stillSeconds) return false;
   const xs = rows.map((r) => r[1]).sort((a, b) => a - b);
   const ys = rows.map((r) => r[2]).sort((a, b) => a - b);
   const mid: BallRow = [0, xs[xs.length >> 1], ys[ys.length >> 1]];
@@ -67,36 +83,39 @@ function isStill(rows: BallRow[], width: number, fps: number): boolean {
  */
 export function trustedBall(
   rows: ReadonlyArray<BallRow>,
-  manifest: { frameRate: number; width: number },
+  manifest: BallClock,
   fromFrame: number,
   toFrame: number,
   anchorFrame: number,
 ): BallRow[] {
-  const fps = manifest.frameRate > 0 ? manifest.frameRate : 20;
   const width = manifest.width > 0 ? manifest.width : 3840;
-  const near = rows.filter((r) => r[0] >= fromFrame && r[0] <= toFrame).slice().sort((a, b) => a[0] - b[0]);
+  const timeForFrame = (frame: number) => timeAtFrame(frame, manifest);
+  const fromTime = timeForFrame(fromFrame);
+  const toTime = timeForFrame(toFrame);
+  const anchorTime = timeForFrame(anchorFrame);
+  const near = rows.filter((r) => timeForFrame(r[0]) >= fromTime && timeForFrame(r[0]) <= toTime).slice().sort((a, b) => a[0] - b[0]);
   if (!near.length) return [];
 
   const runs: Run[] = [];
   let cur: BallRow[] = [near[0]];
   for (let i = 1; i < near.length; i++) {
-    if (reachable(near[i - 1], near[i], BALL_TRUST.maxSpeed, width, fps)) cur.push(near[i]);
+    if (reachable(near[i - 1], near[i], BALL_TRUST.maxSpeed, width, timeForFrame)) cur.push(near[i]);
     else { runs.push({ rows: cur, still: false }); cur = [near[i]]; }
   }
   runs.push({ rows: cur, still: false });
-  for (const run of runs) run.still = isStill(run.rows, width, fps);
+  for (const run of runs) run.still = isStill(run.rows, width, timeForFrame);
 
   // The run at the moment. A shot, pass or dribble is a moving ball, so a
   // moving run within BALL_TRUST.homeSeconds of the moment beats a still one
   // that happens to hold the exact frame: on rec 410 the shot's frame (5960)
   // is the very frame the path broke back onto the still object.
   const gapTo = (run: Run) => {
-    const a = run.rows[0][0], b = run.rows[run.rows.length - 1][0];
-    return anchorFrame < a ? a - anchorFrame : anchorFrame > b ? anchorFrame - b : 0;
+    const a = timeForFrame(run.rows[0][0]), b = timeForFrame(run.rows[run.rows.length - 1][0]);
+    return anchorTime < a ? a - anchorTime : anchorTime > b ? anchorTime - b : 0;
   };
   let home = -1;
   for (let i = 0; i < runs.length; i++) {
-    if (runs[i].still || gapTo(runs[i]) > BALL_TRUST.homeSeconds * fps) continue;
+    if (runs[i].still || gapTo(runs[i]) > BALL_TRUST.homeSeconds) continue;
     if (home < 0 || gapTo(runs[i]) < gapTo(runs[home])) home = i;
   }
   if (home < 0) {
@@ -106,7 +125,7 @@ export function trustedBall(
 
   const keep = new Set<number>([home]);
   const join = (edge: BallRow, run: Run, entry: BallRow) =>
-    reachable(edge, entry, run.still ? BALL_TRUST.stillSpeed : BALL_TRUST.maxSpeed, width, fps);
+    reachable(edge, entry, run.still ? BALL_TRUST.stillSpeed : BALL_TRUST.maxSpeed, width, timeForFrame);
   // After the moment: each run must be reachable from the last kept point.
   let edge = runs[home].rows[runs[home].rows.length - 1];
   for (let i = home + 1; i < runs.length; i++) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackingManifest } from "@workspace/db";
 import type { Dribble, Lab, Touch } from "./matchPlay";
-import { PERSONAL, personalMoments } from "./personalMoments";
+import { followPath, PERSONAL, personalMoments } from "./personalMoments";
 import type { RecordingPlay } from "./matchPlayLoad";
 
 const WHITE: Lab = [200, 128, 128];
@@ -104,6 +104,28 @@ function play(overrides: Partial<RecordingPlay> = {}): RecordingPlay {
 }
 
 describe("personal moment selection", () => {
+  it("follows the correct frame for a later segment with its own rate", () => {
+    const segmentManifest = {
+      ...manifest,
+      frameRate: 20,
+      segments: [{ index: 1, startFrame: 500, endFrame: 1000, startSeconds: 50, endSeconds: 70, frameRate: 25 }],
+    } as unknown as TrackingManifest;
+    const boxes = Array.from({ length: 501 }, (_, index) => ({
+      frame: 500 + index,
+      x: 1000 + index,
+      y: 400,
+      w: 40,
+      h: 90,
+    }));
+    const path = followPath(
+      [{ trackId: "s1:me", fromFrame: 500, toFrame: 749 }],
+      [{ segmentIndex: 1, tracks: [{ id: "s1:me", boxes }] }] as never,
+      segmentManifest,
+      51,
+    );
+    expect(path?.find(([time]) => time === 51)?.[1]).toBeCloseTo((1000 + 25 + 20) / 3840);
+  });
+
   it("keeps long passes only when their start time is in play", () => {
     const moments = personalMoments(play(), parts, trackedSegments, manifest);
     expect(moments.filter((moment) => moment.kind === "long-pass").map((moment) => moment.id))

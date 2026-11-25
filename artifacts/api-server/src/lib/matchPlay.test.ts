@@ -126,19 +126,38 @@ describe("sidecars", () => {
     expect(own).toEqual([200, 128, 128]);
     expect(seedTeams(own, options)!.b).toEqual([20, 128, 128]);
   });
+
+  it("weights a player's kit by the frame rate of each segment", () => {
+    const sidecars: Array<BallSidecar | null> = [
+      { v: 1, fps: 20, touches: [], ball: [], kits: { "s0:a": [100, 128, 128, 20] } },
+      { v: 1, fps: 25, touches: [], ball: [], kits: { "s1:b": [200, 128, 128, 50] } },
+    ];
+    const own = kitOfParts([
+      { trackId: "s0:a", fromFrame: 0, toFrame: 20 },
+      { trackId: "s1:b", fromFrame: 1000, toFrame: 1050 },
+    ], sidecars, {
+      frameRate: 20,
+      segments: [
+        { index: 0, name: "20 fps", startFrame: 0, endFrame: 999, startSeconds: 0, endSeconds: 50, frameRate: 20, objectPath: "s0.json" },
+        { index: 1, name: "25 fps", startFrame: 1000, endFrame: 1999, startSeconds: 50, endSeconds: 90, frameRate: 25, objectPath: "s1.json" },
+      ],
+    });
+    expect(own).toEqual([166.7, 128, 128]);
+  });
 });
 
 describe("resolveTouches", () => {
   it("names the track under the ball tracker's box and drops a ball that was in the air", () => {
     const manifest = {
       width: 3840, height: 1080, frameRate: 20,
+      segments: [{ index: 0, name: "camera 25fps", startFrame: 100, endFrame: 200, startSeconds: 50, endSeconds: 54, frameRate: 25 }],
       pitchModel: { calibrationId: "c", fittedAt: "2026-09-01T00:00:00Z", calibratedAspectRatio: 3840 / 1080, pitchWidthMetres: 40, pitchHeightMetres: 20,
         grid: [[{ x: 0, y: -20 }, { x: 40, y: -20 }], [{ x: 0, y: 20 }, { x: 40, y: 20 }]] },
     } as unknown as TrackingManifest;
     const box = (frame: number, x: number) => ({ frame, x, y: 800, w: 40, h: 150 });
     const segment = { segmentIndex: 0, tracks: [{ id: "s0:t1", boxes: [box(100, 1000), box(200, 1000)] }] } as unknown as TrackingSegmentPayload;
     const sc: BallSidecar = {
-      v: 1, fps: 20, kits: {}, ball: [],
+      v: 1, fps: 25, kits: {}, ball: [],
       touches: [
         [100, 1000, 800, 1040, 950, 1020, 948, 5], // ball at the feet
         [200, 1000, 800, 1040, 950, 1020, 300, 5], // ball projects 10+ m away: in the air
@@ -146,6 +165,7 @@ describe("resolveTouches", () => {
     };
     const r = resolveTouches(manifest, [segment], [sc]);
     expect(r.touches.map((t) => t.trackId)).toEqual(["s0:t1"]);
+    expect(r.touches[0].t).toBe(50);
     expect(r.rejected.tooFar).toBe(1);
   });
 });

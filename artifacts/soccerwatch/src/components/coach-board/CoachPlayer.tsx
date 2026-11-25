@@ -435,8 +435,12 @@ export function CoachPlayer(props: CoachPlayerProps) {
     const video = videoRef.current;
     if (!video) return;
     video.pause();
-    seek(video.currentTime + frames / (v.fps || 20));
-  }, [seek, v.fps]);
+    const trackingSeconds = video.currentTime - v.videoStartSeconds;
+    const segment = v.segments?.find((item) =>
+      trackingSeconds >= item.startSeconds && trackingSeconds <= item.endSeconds);
+    const fps = segment?.frameRate && segment.frameRate > 0 ? segment.frameRate : v.fps || 20;
+    seek(video.currentTime + frames / fps);
+  }, [seek, v.fps, v.segments, v.videoStartSeconds]);
 
   // ── Board edits ───────────────────────────────────────────────────────────
   const toggleSpot = useCallback((rosterId: string) => {

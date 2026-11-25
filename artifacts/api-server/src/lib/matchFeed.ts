@@ -548,7 +548,7 @@ function sideKits(room: MatchRoom, roster: MatchPlayer[], play: RecordingPlay, r
           const at = claimedPartTime(part, play.manifest, (part.fromFrame + part.toFrame) / 2);
           return (sidesForPlayer ? sidesForPlayer(p, at) : p.team) === side && (!validPlayerAt || validPlayerAt(p, at));
         }));
-    const measured = kitOfParts(parts, play.sidecars, play.fps);
+    const measured = kitOfParts(parts, play.sidecars, play.manifest);
     const fallback = hexToLab(roomColour(room, side));
     if (measured) kits[side] = { lab: measured, measured: true };
     else if (fallback) kits[side] = { lab: fallback, measured: false };
@@ -612,7 +612,7 @@ export async function joinMatchesFromClaim(userId: number, recordingId: number, 
   const [user] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, userId));
   let joined = 0;
   for (const { room, fromSeconds, toSeconds } of rooms) {
-    const own = play ? kitOfParts(clipParts(chain, fromSeconds, toSeconds, play.manifest), play.sidecars, play.fps) : null;
+    const own = play ? kitOfParts(clipParts(chain, fromSeconds, toSeconds, play.manifest), play.sidecars, play.manifest) : null;
     if (play && !clipParts(chain, fromSeconds, toSeconds, play.manifest).length) continue; // claimed, but not during this booking
     const roster = await rosterFor(room.id);
     let team: string | null = null;

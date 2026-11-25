@@ -50,6 +50,7 @@ import { useAuth } from "@/lib/auth";
 import { segmentAsBundle } from "@/lib/claim-match-bundle";
 import {
   findHitTracks,
+  frameToTrackingSeconds,
   formatClaimTime,
   trackingSecondsToFrame,
   type ClaimBundle,
@@ -323,21 +324,21 @@ export default function ClaimChainPage() {
    * the exact frame, a crossing is unreadable and the person is guessing.
    */
   const skipToNextCheck = useCallback((from: ClaimChain, currentSeconds: number) => {
-    const target = approachSeconds(from, currentSeconds);
+    const target = approachSeconds(from, currentSeconds, undefined, bundle ?? undefined);
     if (target === null) return false;
     seekTracking(target);
     setPlaying(true);
     void videoRef.current?.play().catch(() => setPlaying(false));
     return true;
-  }, [seekTracking]);
+  }, [bundle, seekTracking]);
 
-  const askAgainFrom = useCallback((chainAfter: ClaimChain, frame: number) => {
+  const askAgainFrom = useCallback((chainAfter: ClaimChain, frame: number, trackId?: string) => {
     setAsking(null);
-    const resume = resumeSecondsAfter(chainAfter, frame);
+    const resume = resumeSecondsAfter(chainAfter, frame, bundle ?? undefined, trackId);
     // Past the answered frame first, so the question just answered cannot fire
     // again, then straight on to whatever is next.
     if (!skipToNextCheck(chainAfter, resume)) seekTracking(resume);
-  }, [seekTracking, skipToNextCheck]);
+  }, [bundle, seekTracking, skipToNextCheck]);
 
   /**
    * Go and look at a moment: land a few seconds before it and play, so it
@@ -345,13 +346,13 @@ export default function ClaimChainPage() {
    * a hole in the timeline -- both are places the person chooses to go, and
    * neither is ever jumped to on their behalf.
    */
-  const goTo = useCallback((frame: number) => {
+  const goTo = useCallback((frame: number, trackId?: string) => {
     if (!chain) return;
     setAsking(null);
-    seekTracking(leadInSeconds(chain, frame));
+    seekTracking(leadInSeconds(chain, frame, undefined, bundle ?? undefined, trackId));
     setPlaying(true);
     void videoRef.current?.play().catch(() => setPlaying(false));
-  }, [chain, seekTracking]);
+  }, [bundle, chain, seekTracking]);
 
   const submitTap = useCallback(async (trackId: string, frame: number, name?: string) => {
     if (!chain && !manifest) return;
@@ -384,7 +385,7 @@ export default function ClaimChainPage() {
         },
       });
       applyChain(next);
-      askAgainFrom(next, frame);
+      askAgainFrom(next, frame, trackId);
     } catch (error) {
       const message = errorMessage(error, "That tap could not be saved.");
       setNotice(message);
@@ -463,7 +464,7 @@ export default function ClaimChainPage() {
         },
       });
       applyChain(next);
-      askAgainFrom(next, frame);
+      askAgainFrom(next, frame, asking.trackId);
       setPlaying(true);
     } catch (error) {
       const message = errorMessage(error, "That could not be saved.");
@@ -570,15 +571,15 @@ export default function ClaimChainPage() {
 
   const claimedSpans = useMemo(
     () => (chain
-      ? chainSpans(chain.chain, chain.frameRate).map((span) => ({
+      ? chainSpans(chain.chain, bundle ?? chain.frameRate).map((span) => ({
         fromSeconds: span.fromSeconds,
         toSeconds: span.toSeconds,
       }))
       : []),
-    [chain],
+    [bundle, chain],
   );
   const gaps = useMemo(
-    () => (chain && bundle ? gapsIn(chain.chain, chain.frameRate, bundle.duration) : []),
+    () => (chain && bundle ? gapsIn(chain.chain, bundle, bundle.duration) : []),
     [bundle, chain],
   );
 
@@ -602,7 +603,7 @@ export default function ClaimChainPage() {
   const question = questionFor(asking);
   const ahead = nextQuestionAfter(chain, currentFrame);
   const behind = questionsBehind(chain, currentFrame);
-  const stop = chain && ahead ? ahead.frame / Math.max(chain.frameRate, 0.001) : null;
+  const stop = chain && ahead ? frameToTrackingSeconds(ahead.frame, bundle, ahead.trackId) : null;
   const atEnd = currentTime >= bundle.duration - END_OF_RECORDING_SECONDS;
   /*
    * "I finished the segment and nothing happened. What should happen?"
@@ -664,11 +665,11 @@ export default function ClaimChainPage() {
                   className="claim-moment-row"
                   data-testid={`button-chain-go-question-${item.frame}`}
                   disabled={busy}
-                  onClick={() => goTo(item.frame)}
+                  onClick={() => goTo(item.frame, item.trackId)}
                 >
                   <Flag size={14} />
                   <span>
-                    <b>{formatClaimTime(item.frame / Math.max(chain.frameRate, 0.001))}</b>
+                    <b>{formatClaimTime(frameToTrackingSeconds(item.frame, bundle, item.trackId))}</b>
                      {" · "}{item.kind === "track-end" ? "Where did you go?" : "Is this still you?"}
                   </span>
                 </button>
@@ -780,9 +781,9 @@ export default function ClaimChainPage() {
               className="claim-button claim-button-secondary claim-button-wide"
               data-testid="button-chain-go-back-to-question"
               disabled={busy}
-              onClick={() => goTo(behind[0].frame)}
+              onClick={() => goTo(behind[0].frame, behind[0].trackId)}
             >
-              <Flag size={16} /> Go back to {formatClaimTime(behind[0].frame / Math.max(chain?.frameRate ?? 1, 0.001))}
+              <Flag size={16} /> Go back to {formatClaimTime(frameToTrackingSeconds(behind[0].frame, bundle, behind[0].trackId))}
             </button>
           )}
           <button
@@ -803,7 +804,7 @@ export default function ClaimChainPage() {
           <p className="claim-muted">
             {question}
             {chain && Math.abs(currentFrame - asking.frame) > chain.frameRate * 1.5 && (
-              ` This is about ${formatClaimTime(asking.frame / Math.max(chain.frameRate, 0.001))}.`
+              ` This is about ${formatClaimTime(frameToTrackingSeconds(asking.frame, bundle, asking.trackId))}.`
             )}
           </p>
           {chain && Math.abs(currentFrame - asking.frame) > chain.frameRate * 1.5 && (
@@ -815,7 +816,7 @@ export default function ClaimChainPage() {
               onClick={() => {
                 // Look again without answering: the question stays open.
                 const keep = asking;
-                seekTracking(leadInSeconds(chain, keep.frame));
+                seekTracking(leadInSeconds(chain, keep.frame, undefined, bundle, keep.trackId));
                 setAsking(keep);
                 setPlaying(true);
                 void videoRef.current?.play().catch(() => setPlaying(false));

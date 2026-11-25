@@ -23,6 +23,32 @@ describe("coach tracks", () => {
     expect(partsBoxes(index, [{ trackId: "a", fromFrame: 0, toFrame: 40 }], { ...M, width: 0 }, 0, 9)).toEqual([]);
   });
 
+  it("uses each segment's own frame rate and timeline origin for player overlays", () => {
+    const segment = [{
+      segmentIndex: 1,
+      tracks: [{
+        id: "s1:player",
+        boxes: [1000, 1025, 1050, 1075, 1100].map((frame) => ({
+          frame, x: 100, y: 200, w: 40, h: 100,
+        })),
+      }],
+    }];
+    const manifest = {
+      ...M,
+      segments: [{ index: 1, startFrame: 1000, startSeconds: 50, frameRate: 25 }],
+    };
+    const boxes = partsBoxes(
+      trackIndex(segment),
+      [{ trackId: "s1:player", fromFrame: 1000, toFrame: 1100 }],
+      manifest,
+      52,
+      54,
+      10,
+    );
+    expect(boxes[0][0]).toBe(52);
+    expect(boxes.at(-1)![0]).toBe(54);
+  });
+
   it("keys every roster player seen in the window, and only those asked for", () => {
     const roster = { players: [
       { id: "p1", name: null, number: "7", minutes: 1, parts: [{ segmentIndex: 0, segmentName: "c0", trackId: "a", fromFrame: 0, toFrame: 40 }] },

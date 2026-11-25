@@ -38,10 +38,23 @@ function firstAtOrAfter(boxes: Boxes, f: number): number {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 
-export type TrackWindowManifest = Pick<TrackingManifest, "frameRate" | "width" | "height"> & { videoStartSeconds?: number | null };
+export type TrackWindowManifest = Pick<TrackingManifest, "frameRate" | "width" | "height"> & {
+  videoStartSeconds?: number | null;
+  segments?: Array<Pick<TrackingManifest["segments"][number], "index" | "startFrame" | "startSeconds" | "frameRate">>;
+};
 
 /** The video seconds a frame of the tracking shows at. */
-export const frameVideoSeconds = (frame: number, m: TrackWindowManifest) => frame / (m.frameRate > 0 ? m.frameRate : 20) + (m.videoStartSeconds ?? 0);
+export const frameVideoSeconds = (frame: number, m: TrackWindowManifest, trackId?: string) => {
+  const index = trackId ? Number(/^s(\d+):/.exec(trackId)?.[1]) : NaN;
+  const segment = Number.isFinite(index) ? m.segments?.find((entry) => entry.index === index) : undefined;
+  const fps = segment?.frameRate && segment.frameRate > 0
+    ? segment.frameRate
+    : m.frameRate > 0 ? m.frameRate : 20;
+  const seconds = segment
+    ? segment.startSeconds + (frame - segment.startFrame) / fps
+    : frame / fps;
+  return seconds + (m.videoStartSeconds ?? 0);
+};
 
 /**
  * One roster player's boxes from `fromSec` to `toSec` (video seconds), at most
@@ -57,14 +70,23 @@ export function partsBoxes(
   perSecond = 10,
 ): CoachBox[] {
   if (!(m.width > 0 && m.height > 0) || !(toSec > fromSec)) return [];
-  const fps = m.frameRate > 0 ? m.frameRate : 20;
   const offset = m.videoStartSeconds ?? 0;
-  const fa = Math.floor((fromSec - offset) * fps);
-  const fb = Math.ceil((toSec - offset) * fps);
-  const minStep = perSecond > 0 ? fps / perSecond : 1;
   const out: CoachBox[] = [];
-  const sorted = [...parts].sort((a, b) => a.fromFrame - b.fromFrame);
+  const sorted = [...parts].sort((a, b) =>
+    frameVideoSeconds(a.fromFrame, m, a.trackId) - frameVideoSeconds(b.fromFrame, m, b.trackId));
   for (const part of sorted) {
+    const segmentIndex = Number(/^s(\d+):/.exec(part.trackId)?.[1]);
+    const segment = Number.isFinite(segmentIndex)
+      ? m.segments?.find((entry) => entry.index === segmentIndex)
+      : undefined;
+    const fps = segment?.frameRate && segment.frameRate > 0
+      ? segment.frameRate
+      : m.frameRate > 0 ? m.frameRate : 20;
+    const frameOrigin = segment?.startFrame ?? 0;
+    const timeOrigin = segment?.startSeconds ?? 0;
+    const fa = Math.floor(frameOrigin + (fromSec - offset - timeOrigin) * fps);
+    const fb = Math.ceil(frameOrigin + (toSec - offset - timeOrigin) * fps);
+    const minStep = perSecond > 0 ? fps / perSecond : 1;
     const lo = Math.max(fa, part.fromFrame);
     const hi = Math.min(fb, part.toFrame);
     if (hi < lo) continue;
@@ -77,7 +99,7 @@ export function partsBoxes(
       const isLast = i + 1 >= boxes.length || boxes[i + 1].frame > hi;
       if (b.frame - lastFrame < minStep - 1e-6 && !isLast) continue;
       lastFrame = b.frame;
-      out.push([r2(b.frame / fps + offset), r4(b.x / m.width), r4(b.y / m.height), r4(b.w / m.width), r4(b.h / m.height)]);
+      out.push([r2(frameVideoSeconds(b.frame, m, part.trackId)), r4(b.x / m.width), r4(b.y / m.height), r4(b.w / m.width), r4(b.h / m.height)]);
     }
   }
   out.sort((a, b) => a[0] - b[0]);
