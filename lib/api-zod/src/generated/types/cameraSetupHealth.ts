@@ -17,7 +17,13 @@ export interface CameraSetupHealth {
   mainStream: CameraSetupHealthMainStream;
   measured: CameraSetupHealthMeasured;
   recording: CameraSetupHealthRecording;
+  problems: string[];
   live: CameraSetupHealthLive;
   /** @nullable */
   profile: string | null;
+  /** @nullable */
+  shutterCapMs: number | null;
+  /** @nullable */
+  cacheAgeS: number | null;
+  stale: boolean;
 }

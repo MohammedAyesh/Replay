@@ -202,8 +202,8 @@ export interface CameraSetupStatus {
 export type CameraSetupLineDetectionSegmentsItem = { [key: string]: unknown };
 
 export type CameraSetupLineDetectionHalfway = {
-  near?: CameraSetupPoint;
-  far?: CameraSetupPoint;
+  near?: CameraSetupPoint | null;
+  far?: CameraSetupPoint | null;
 } | null;
 
 export interface CameraSetupLineDetection {
@@ -219,6 +219,22 @@ export interface CameraSetupLineDetection {
      */
   confidence: number;
   warnings: string[];
+}
+
+export interface CameraSetupSnapshotCapture {
+  /**
+     * @minLength 1
+     * @maxLength 160
+     */
+  snapshotId: string;
+}
+
+export interface CameraSetupDetectLinesInput {
+  /**
+     * @minLength 1
+     * @maxLength 160
+     */
+  snapshotId?: string;
 }
 
 export interface CameraSetupFitInput {
@@ -250,15 +266,34 @@ export interface CameraSetupFitInput {
   distanceFromTouchlineM?: number;
 }
 
+export type CameraSetupFitResultMethod = typeof CameraSetupFitResultMethod[keyof typeof CameraSetupFitResultMethod];
+
+
+export const CameraSetupFitResultMethod = {
+  'duo3-lens': 'duo3-lens',
+  homography: 'homography',
+} as const;
+
 export type CameraSetupFitResultPitchModel = { [key: string]: unknown };
 
-export type CameraSetupFitResultPlacement = { [key: string]: unknown };
+export type CameraSetupFitResultPerPointErrorPx = {[key: string]: number};
+
+export type CameraSetupFitResultPlacement = {
+  yawDeg: number;
+  tiltDeg: number;
+  rollDeg: number;
+  cameraXM: number;
+  distanceBehindNearTouchlineM: number;
+  heightM: number;
+};
 
 export interface CameraSetupFitResult {
   ok: boolean;
+  method: CameraSetupFitResultMethod;
   pitchModel: CameraSetupFitResultPitchModel;
   /** @minimum 0 */
   errorPx: number;
+  perPointErrorPx: CameraSetupFitResultPerPointErrorPx;
   warnings: string[];
   overlayJpegBase64: string;
   placement: CameraSetupFitResultPlacement;
@@ -304,8 +339,10 @@ export type CameraSetupHealthMainStream = {
 };
 
 export type CameraSetupHealthMeasured = {
+  fpsIn: number;
   fpsOut: number;
   dropPct: number;
+  dropped: number;
   windowS: number;
   at: string;
 } | null;
@@ -314,14 +351,20 @@ export type CameraSetupHealthRecording = {
   /** @nullable */
   lastFileAgeS: number | null;
   /** @nullable */
+  sdFreeMB: number | null;
+  /** @nullable */
   scheduleText: string | null;
+  inSchedule: boolean;
 };
 
 export type CameraSetupHealthLive = {
   playing: boolean;
+  published: boolean;
   advancing: boolean;
   /** @nullable */
   url: string | null;
+  /** @nullable */
+  ageS: number | null;
 };
 
 export interface CameraSetupHealth {
@@ -331,9 +374,15 @@ export interface CameraSetupHealth {
   mainStream: CameraSetupHealthMainStream;
   measured: CameraSetupHealthMeasured;
   recording: CameraSetupHealthRecording;
+  problems: string[];
   live: CameraSetupHealthLive;
   /** @nullable */
   profile: string | null;
+  /** @nullable */
+  shutterCapMs: number | null;
+  /** @nullable */
+  cacheAgeS: number | null;
+  stale: boolean;
 }
 
 export type CameraSetupProfileStatus = typeof CameraSetupProfileStatus[keyof typeof CameraSetupProfileStatus];
@@ -382,6 +431,8 @@ export interface CameraSetupApplyProfileResult {
   /** @nullable */
   message: string | null;
 }
+
+export interface CameraSetupControlResult { [key: string]: unknown }
 
 export type WeeklyHighlightClipEventType = typeof WeeklyHighlightClipEventType[keyof typeof WeeklyHighlightClipEventType];
 
@@ -4547,7 +4598,12 @@ export type GetOwnerCameraSetupSnapshotParams = {
 fieldId?: CameraSetupFieldIdParameter;
 };
 
-export type DetectAdminCameraSetupLinesBody = { [key: string]: unknown };
+export type CaptureOwnerCameraSetupSnapshotParams = {
+/**
+ * @minimum 1
+ */
+fieldId?: CameraSetupFieldIdParameter;
+};
 
 export type DetectOwnerCameraSetupLinesParams = {
 /**
@@ -4555,8 +4611,6 @@ export type DetectOwnerCameraSetupLinesParams = {
  */
 fieldId?: CameraSetupFieldIdParameter;
 };
-
-export type DetectOwnerCameraSetupLinesBody = { [key: string]: unknown };
 
 export type GetOwnerCameraSetupDetectedSnapshotParams = {
 /**
@@ -4580,6 +4634,20 @@ fieldId?: CameraSetupFieldIdParameter;
 };
 
 export type ApplyOwnerCameraSetupProfileParams = {
+/**
+ * @minimum 1
+ */
+fieldId?: CameraSetupFieldIdParameter;
+};
+
+export type StartOwnerCameraSetupLiveParams = {
+/**
+ * @minimum 1
+ */
+fieldId?: CameraSetupFieldIdParameter;
+};
+
+export type StopOwnerCameraSetupLiveParams = {
 /**
  * @minimum 1
  */

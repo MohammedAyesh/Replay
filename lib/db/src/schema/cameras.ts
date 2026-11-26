@@ -3,6 +3,15 @@ import { pgTable, text, jsonb, timestamp, integer, real } from "drizzle-orm/pg-c
 import type { TrackingPitchModel } from "./claimMatch";
 import { fieldsTable } from "./fields";
 
+export type CameraCalibrationPoints = {
+  nearLeft: { x: number; y: number };
+  nearRight: { x: number; y: number };
+  farRight: { x: number; y: number };
+  farLeft: { x: number; y: number };
+  halfwayNear?: { x: number; y: number };
+  halfwayFar?: { x: number; y: number };
+};
+
 /**
  * A physical camera, and the calibration that belongs to it.
  *
@@ -38,7 +47,7 @@ export const camerasTable = pgTable("cameras", {
   fieldWidthM: real("field_width_m"),
   cameraHeightM: real("camera_height_m"),
   distanceFromTouchlineM: real("distance_from_touchline_m"),
-  calibrationPoints: jsonb("calibration_points").$type<Record<string, { x: number; y: number }>>(),
+  calibrationPoints: jsonb("calibration_points").$type<CameraCalibrationPoints>(),
   calibrationOverlayUrl: text("calibration_overlay_url"),
   calibrationErrorPx: real("calibration_error_px"),
   qualityProfile: text("quality_profile"),

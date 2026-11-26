@@ -1,0 +1,348 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import express, { type Express } from "express";
+import request from "supertest";
+import { and, eq } from "drizzle-orm";
+
+const { getLocalUserRecordMock, controlFetchMock, readOverlayMock, writeOverlayMock, liveCameraAliasMock } = vi.hoisted(() => ({
+  getLocalUserRecordMock: vi.fn(),
+  controlFetchMock: vi.fn(),
+  readOverlayMock: vi.fn(),
+  writeOverlayMock: vi.fn(),
+  liveCameraAliasMock: vi.fn(),
+}));
+
+vi.mock("../lib/clerkUserBridge", () => ({
+  getLocalUserRecord: getLocalUserRecordMock,
+  unauthenticatedResponse: vi.fn((res: { status: (code: number) => { json: (body: unknown) => void } }) => {
+    res.status(401).json({ error: "Unauthenticated" });
+  }),
+}));
+vi.mock("../lib/claimMatchStorage", () => ({
+  readCameraSetupOverlay: readOverlayMock,
+  writeCameraSetupOverlay: writeOverlayMock,
+}));
+vi.mock("./contabo", () => ({ controlFetch: controlFetchMock }));
+vi.mock("../lib/liveCameras", () => ({ liveCameraAlias: liveCameraAliasMock }));
+
+import {
+  camerasTable,
+  db,
+  fieldOwnersTable,
+  fieldsTable,
+  usersTable,
+} from "@workspace/db";
+import { getLocalUserRecord } from "../lib/clerkUserBridge";
+import cameraSetupRouter from "./cameraSetup";
+
+const mockedUser = vi.mocked(getLocalUserRecord);
+const mockedControlFetch = vi.mocked(controlFetchMock);
+const TAG = `camera-setup-${Date.now()}`;
+const OWNED_CAMERA = `camera${Date.now() % 900 + 100}`;
+const OTHER_CAMERA = `camera${(Date.now() + 1) % 900 + 100}`;
+
+let app: Express;
+let ownerId: number;
+let otherOwnerId: number;
+let adminId: number;
+let ownedFieldId: number;
+let otherFieldId: number;
+let owner: typeof usersTable.$inferSelect;
+let otherOwner: typeof usersTable.$inferSelect;
+let admin: typeof usersTable.$inferSelect;
+
+beforeAll(async () => {
+  liveCameraAliasMock.mockImplementation((cameraId: string) => cameraId === OWNED_CAMERA ? "camera1" : null);
+  app = express();
+  app.use(express.json());
+  app.use("/api", cameraSetupRouter);
+
+  const [ownerRow] = await db.insert(usersTable).values({
+    name: `Owner ${TAG}`,
+    email: `${TAG}-owner@test.local`,
+    profileComplete: true,
+  }).returning();
+  const [otherOwnerRow] = await db.insert(usersTable).values({
+    name: `Other owner ${TAG}`,
+    email: `${TAG}-other@test.local`,
+    profileComplete: true,
+  }).returning();
+  const [adminRow] = await db.insert(usersTable).values({
+    name: `Admin ${TAG}`,
+    email: `${TAG}-admin@test.local`,
+    profileComplete: true,
+    isAdmin: true,
+  }).returning();
+  owner = ownerRow;
+  otherOwner = otherOwnerRow;
+  admin = adminRow;
+  ownerId = owner.id;
+  otherOwnerId = otherOwner.id;
+  adminId = admin.id;
+
+  const [ownedField] = await db.insert(fieldsTable).values({
+    name: `Owned field ${TAG}`,
+    location: "Test",
+    cameraId: OWNED_CAMERA,
+  }).returning();
+  const [otherField] = await db.insert(fieldsTable).values({
+    name: `Other field ${TAG}`,
+    location: "Test",
+    cameraId: OTHER_CAMERA,
+  }).returning();
+  ownedFieldId = ownedField.id;
+  otherFieldId = otherField.id;
+  await db.insert(fieldOwnersTable).values([
+    { userId: ownerId, fieldId: ownedFieldId },
+    { userId: otherOwnerId, fieldId: otherFieldId },
+  ]);
+  await db.insert(camerasTable).values([
+    { id: OWNED_CAMERA, name: "Owned camera", fieldId: ownedFieldId },
+    { id: OTHER_CAMERA, name: "Other camera", fieldId: otherFieldId },
+  ]);
+});
+
+beforeEach(() => {
+  mockedControlFetch.mockReset();
+  mockedUser.mockReset();
+  readOverlayMock.mockReset();
+  writeOverlayMock.mockReset();
+});
+
+afterAll(async () => {
+  await db.delete(camerasTable).where(eq(camerasTable.id, OWNED_CAMERA));
+  await db.delete(camerasTable).where(eq(camerasTable.id, OTHER_CAMERA));
+  await db.delete(fieldOwnersTable).where(and(
+    eq(fieldOwnersTable.userId, ownerId),
+    eq(fieldOwnersTable.fieldId, ownedFieldId),
+  ));
+  await db.delete(fieldOwnersTable).where(and(
+    eq(fieldOwnersTable.userId, otherOwnerId),
+    eq(fieldOwnersTable.fieldId, otherFieldId),
+  ));
+  await db.delete(fieldsTable).where(eq(fieldsTable.id, ownedFieldId));
+  await db.delete(fieldsTable).where(eq(fieldsTable.id, otherFieldId));
+  await db.delete(usersTable).where(eq(usersTable.id, ownerId));
+  await db.delete(usersTable).where(eq(usersTable.id, otherOwnerId));
+  await db.delete(usersTable).where(eq(usersTable.id, adminId));
+});
+
+describe("fixed camera setup authorization and proxies", () => {
+  it("does not let an owner access another owner's camera", async () => {
+    mockedUser.mockResolvedValue(owner);
+
+    const response = await request(app)
+      .get(`/api/owner/camera-setup/${OTHER_CAMERA}/health?fieldId=${otherFieldId}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toContain("one of your fields");
+    expect(mockedControlFetch).not.toHaveBeenCalled();
+  });
+
+  it("lets admins proxy a health check for a camera", async () => {
+    mockedUser.mockResolvedValue(admin);
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        online: true,
+        firmware: "1.2",
+        mainStream: { width: 4096, height: 1152, fps: 25, bitrateKbps: 40000 },
+        measured: null,
+        recording: { lastFileAgeS: 20, scheduleText: "Always" },
+        live: { playing: true, advancing: true, url: null },
+        profile: "balanced",
+      },
+    });
+
+    const response = await request(app).get(`/api/admin/camera-setup/${OWNED_CAMERA}/health`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.mainStream.fps).toBe(25);
+    expect(mockedControlFetch).toHaveBeenCalledWith(`/onboard/cam${OWNED_CAMERA.slice(6)}/health`, {}, 20_000);
+  });
+
+  it("turns VPS1 404 responses into readable camera-service 502s", async () => {
+    mockedUser.mockResolvedValue(admin);
+    mockedControlFetch.mockResolvedValue({
+      ok: false,
+      status: 404,
+      body: { detail: "Unknown camera" },
+    });
+
+    const response = await request(app).get(`/api/admin/camera-setup/${OWNED_CAMERA}/health`);
+
+    expect(response.status).toBe(502);
+    expect(response.body.error).toContain("Camera service unavailable (HTTP 404): Unknown camera");
+  });
+
+  it("starts and stops only an authorized camera through the existing live endpoints", async () => {
+    mockedUser.mockResolvedValue(owner);
+    mockedControlFetch.mockResolvedValue({ ok: true, status: 200, body: { ok: true } });
+
+    const start = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/live/start?fieldId=${ownedFieldId}`)
+      .send({});
+    const stop = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/live/stop?fieldId=${ownedFieldId}`)
+      .send({});
+
+    expect(start.status).toBe(200);
+    expect(stop.status).toBe(200);
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(1, "/live/start/camera1", {
+      method: "POST",
+      body: "{}",
+    }, 20_000);
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(2, "/live/stop/camera1", {
+      method: "POST",
+      body: "{}",
+    }, 20_000);
+  });
+
+  it("filters owner profiles to tested profiles and preserves the remote refusal message", async () => {
+    mockedUser.mockResolvedValue(owner);
+    mockedControlFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: {
+        current: "balanced",
+        recommended: "balanced",
+        profiles: [
+          { id: "balanced", label: "Balanced", fps: 25, bitrateMbps: 40, shutterMs: 10, status: "tested", result: { fpsOut: 25 } },
+          { id: "experimental", label: "Experimental", fps: 30, bitrateMbps: 50, shutterMs: 8, status: "untested", result: null },
+        ],
+      },
+    });
+    mockedControlFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { ok: false, applied: false, readback: { fps: 20 }, message: "Profile would reduce frame delivery." },
+    });
+
+    const profiles = await request(app)
+      .get(`/api/owner/camera-setup/${OWNED_CAMERA}/profiles?fieldId=${ownedFieldId}`);
+    const apply = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/profile?fieldId=${ownedFieldId}`)
+      .send({ id: "balanced" });
+
+    expect(profiles.status).toBe(200);
+    expect(profiles.body.profiles.map((profile: { id: string }) => profile.id)).toEqual(["balanced"]);
+    expect(apply.status).toBe(200);
+    expect(apply.body.message).toBe("Profile would reduce frame delivery.");
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(2, `/onboard/cam${OWNED_CAMERA.slice(6)}/profile`, {
+      method: "POST",
+      body: JSON.stringify({ id: "balanced" }),
+    }, 120_000);
+    const [saved] = await db.select().from(camerasTable).where(eq(camerasTable.id, OWNED_CAMERA));
+    expect(saved.qualityProfile).toBeNull();
+  });
+
+  it("captures one frame and reuses it for line detection, including partial detections", async () => {
+    mockedUser.mockResolvedValue(owner);
+    mockedControlFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: { snapshotId: "setup-frame-1" },
+    });
+    mockedControlFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      body: {
+        snapshotId: "setup-frame-1",
+        imageWidth: 4096,
+        imageHeight: 1152,
+        segments: [],
+        corners: null,
+        halfway: { near: null, far: { x: 1800, y: 300 } },
+        confidence: 0.2,
+        warnings: ["The near halfway line is below the image."],
+      },
+    });
+
+    const captured = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/snapshot?fieldId=${ownedFieldId}`)
+      .send({});
+    const detected = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/detect-lines?fieldId=${ownedFieldId}`)
+      .send({ snapshotId: captured.body.snapshotId });
+
+    expect(captured.status).toBe(200);
+    expect(captured.body.snapshotId).toBe("setup-frame-1");
+    expect(detected.status).toBe(200);
+    expect(detected.body.corners).toBeNull();
+    expect(detected.body.halfway.near).toBeNull();
+    expect(detected.body.warnings).toEqual(["The near halfway line is below the image."]);
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(1, `/onboard/cam${OWNED_CAMERA.slice(6)}/snapshot`, {
+      method: "POST",
+      body: "{}",
+    }, 20_000);
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(2, `/onboard/cam${OWNED_CAMERA.slice(6)}/detect-lines`, {
+      method: "POST",
+      body: JSON.stringify({ snapshotId: "setup-frame-1" }),
+    }, 20_000);
+  });
+
+  it("returns camera snapshots as proxied JPEG bytes", async () => {
+    mockedUser.mockResolvedValue(owner);
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+
+    const response = await request(app)
+      .get(`/api/owner/camera-setup/${OWNED_CAMERA}/snapshot?fieldId=${ownedFieldId}`);
+
+    expect(response.status).toBe(200);
+    expect(response.headers["content-type"]).toContain("image/jpeg");
+    expect(response.body).toEqual(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    expect(mockedControlFetch).toHaveBeenCalledWith(`/kit/cam${OWNED_CAMERA.slice(6)}/snapshot`, {}, 20_000);
+  });
+
+  it("stores a valid pitch model and proxies its JPEG overlay privately", async () => {
+    mockedUser.mockResolvedValue(owner);
+    const overlay = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    writeOverlayMock.mockResolvedValue(`/private/camera-setup/${OWNED_CAMERA}/calibration.jpg`);
+    readOverlayMock.mockResolvedValue(overlay);
+    const pitchModel = {
+      calibrationId: "fit-test",
+      fittedAt: "2026-11-27T00:00:00.000Z",
+      calibratedAspectRatio: 4096 / 1152,
+      pitchWidthMetres: 40,
+      pitchHeightMetres: 20,
+      grid: [
+        [{ x: 0, y: 0 }, { x: 40, y: 0 }],
+        [{ x: 0, y: 20 }, { x: 40, y: 20 }],
+      ],
+    };
+    const saved = await request(app)
+      .put(`/api/owner/camera-setup/${OWNED_CAMERA}/calibration?fieldId=${ownedFieldId}`)
+      .send({
+        pitchModel,
+        points: {
+          nearLeft: { x: 10, y: 20 },
+          nearRight: { x: 30, y: 20 },
+          farRight: { x: 28, y: 5 },
+          farLeft: { x: 12, y: 5 },
+          halfwayNear: { x: 20, y: 18 },
+          halfwayFar: { x: 20, y: 7 },
+        },
+        lengthM: 40,
+        widthM: 20,
+        cameraHeightM: 6,
+        errorPx: 2.5,
+        overlayJpegBase64: overlay.toString("base64"),
+      });
+    const preview = await request(app)
+      .get(`/api/owner/camera-setup/${OWNED_CAMERA}/overlay?fieldId=${ownedFieldId}`);
+
+    expect(saved.status).toBe(200);
+    expect(saved.body.pitchModel.calibrationId).toBe("fit-test");
+    expect(saved.body.calibrationOverlayUrl).toContain("/api/owner/camera-setup/");
+    expect(writeOverlayMock).toHaveBeenCalledWith(OWNED_CAMERA, overlay);
+    expect(preview.status).toBe(200);
+    expect(preview.headers["content-type"]).toContain("image/jpeg");
+    expect(preview.body).toEqual(overlay);
+    const [camera] = await db.select().from(camerasTable).where(eq(camerasTable.id, OWNED_CAMERA));
+    expect(camera.pitchModel).toMatchObject({ calibrationId: "fit-test" });
+  });
+});

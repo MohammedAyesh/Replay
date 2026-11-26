@@ -6,6 +6,7 @@ import {
   getGetOwnerFieldLedgerQueryKey,
   getListOwnerFieldRequestsQueryKey,
   getListOwnerFieldsQueryKey,
+  getListOwnerCameraSetupCamerasQueryKey,
   useCancelOwnerRequest,
   useCreateOwnerFootageCancellationRequest,
   useCreateOwnerFieldRequest,
@@ -14,6 +15,7 @@ import {
   useGetOwnerFieldLedger,
   useListOwnerFieldRequests,
   useListOwnerFields,
+  useListOwnerCameraSetupCameras,
   useRevokeOwnerRequestLink,
   type OwnerAvailability,
   type OwnerField,
@@ -48,6 +50,7 @@ import {
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { ClipPlayer } from "@/components/clip-player/ClipPlayer";
+import { CameraHealthCard } from "@/components/camera-setup";
 import { HlsPlayer } from "@/components/HlsPlayer";
 import { EarlyPlay } from "@/components/match/EarlyPlay";
 import { StreamingPanel } from "@/components/StreamingPanel";
@@ -331,9 +334,18 @@ export default function Owner({ embedded = false, onOpenVar }: { embedded?: bool
       queryKey: getListOwnerFieldsQueryKey(),
     },
   });
+  const cameraSetupCamerasQuery = useListOwnerCameraSetupCameras({
+    query: {
+      enabled: isSignedIn && !isGuest,
+      queryKey: getListOwnerCameraSetupCamerasQueryKey(),
+    },
+  });
   const fields = fieldsQuery.data ?? [];
   const fieldId = selectedFieldId ?? fields[0]?.id ?? 0;
   const selectedField = fields.find((field) => field.id === fieldId) ?? fields[0];
+  const selectedFieldHasFixedCamera = cameraSetupCamerasQuery.data?.fields.some(
+    (field) => field.id === selectedField?.id && field.cameraId === selectedField.cameraId,
+  ) ?? false;
   const ownerRateFils = useOwnerRate(fieldId);
 
   useEffect(() => {
@@ -648,6 +660,16 @@ export default function Owner({ embedded = false, onOpenVar }: { embedded?: bool
               </span>
             </label>
           )}
+          {selectedField?.cameraId && selectedFieldHasFixedCamera && (
+            <CameraHealthCard
+              role="owner"
+              cameraId={selectedField.cameraId}
+              fieldId={selectedField.id}
+              onSetup={() => setLocation(
+                `/owner/camera-setup?cameraId=${encodeURIComponent(selectedField.cameraId)}&fieldId=${selectedField.id}`,
+              )}
+            />
+          )}
           <div className="grid grid-cols-3 gap-3" data-testid="owner-live-summary">
             <Stat label={copy.status.recording ?? copy.active} value={recordingCount} tone={recordingCount ? "live" : undefined} />
             <Stat label={copy.status.ready ?? copy.myFootage} value={readyCount} tone="floodlight" />
@@ -705,6 +727,18 @@ export default function Owner({ embedded = false, onOpenVar }: { embedded?: bool
             <ChevronDown className="pointer-events-none absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           </span>
         </label>
+        {selectedField?.cameraId && selectedFieldHasFixedCamera && (
+          <div className="mt-3">
+            <CameraHealthCard
+              role="owner"
+              cameraId={selectedField.cameraId}
+              fieldId={selectedField.id}
+              onSetup={() => setLocation(
+                `/owner/camera-setup?cameraId=${encodeURIComponent(selectedField.cameraId)}&fieldId=${selectedField.id}`,
+              )}
+            />
+          </div>
+        )}
         <div className="mt-3 grid grid-cols-3 gap-2" data-testid="owner-live-summary">
           <OwnerMetric icon={<span className="h-1.5 w-1.5 rounded-full bg-live" />} label={copy.status.recording ?? copy.active} value={recordingCount} testId="recording" />
           <OwnerMetric icon={<Check className="h-3.5 w-3.5" />} label={copy.status.ready ?? copy.myFootage} value={readyCount} testId="ready" />

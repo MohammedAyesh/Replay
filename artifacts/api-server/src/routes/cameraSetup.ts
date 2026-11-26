@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { getLocalUserRecord, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { readCameraSetupOverlay, writeCameraSetupOverlay } from "../lib/claimMatchStorage";
+import { liveCameraAlias } from "../lib/liveCameras";
 import { parsePitchModel } from "../lib/pitchModel";
 import { controlFetch } from "./contabo";
 
@@ -32,6 +33,9 @@ const calibrationPoints = z.object({
   farLeft: imagePoint,
   halfwayNear: imagePoint.optional(),
   halfwayFar: imagePoint.optional(),
+});
+const detectLinesBody = z.object({
+  snapshotId: z.string().min(1).max(160).optional(),
 });
 const createCameraBody = z.object({
   id: z.string().regex(/^camera[1-9]\d{0,2}$/),
@@ -165,6 +169,7 @@ function cameraDto(
   camera: NonNullable<Awaited<ReturnType<typeof getOrCreateCamera>>>,
   scope: Scope,
   fieldName: string | null = null,
+  fieldIdOverride?: number | null,
 ) {
   return {
     id: camera.id,
@@ -172,7 +177,7 @@ function cameraDto(
     model: camera.model ?? null,
     host: camera.host ?? null,
     firmware: camera.firmware ?? null,
-    fieldId: camera.fieldId ?? null,
+    fieldId: fieldIdOverride === undefined ? camera.fieldId ?? null : fieldIdOverride,
     fieldName,
     fieldLengthM: camera.fieldLengthM ?? null,
     fieldWidthM: camera.fieldWidthM ?? null,
@@ -219,7 +224,7 @@ async function adminCameraList() {
     camerasById.set(camera.id, camera);
   }
   for (const field of visibleFields) {
-    if (!field.cameraId || camerasById.has(field.cameraId)) continue;
+    if (!field.cameraId) continue;
     const camera = await getOrCreateCamera(field.cameraId, field.id);
     if (camera) camerasById.set(field.cameraId, camera);
   }
@@ -287,9 +292,10 @@ async function controlJson(
   res: Response,
   path: string,
   options: RequestInit = {},
+  timeoutMs = 20_000,
 ): Promise<unknown | undefined> {
   try {
-    const result = await controlFetch(path, options, 20_000);
+    const result = await controlFetch(path, options, timeoutMs);
     if (!result.ok) {
       res.status(502).json({
         error: `Camera service unavailable (HTTP ${result.status}): ${safeUpstreamMessage(result.body)}`,
@@ -411,23 +417,24 @@ function addScopeRoutes(scope: Scope) {
       res.status(404).json({ error: "Camera not found." });
       return null;
     }
+    const resolvedFieldId = fieldId ?? camera.fieldId ?? null;
     if (scope === "owner" && !user.isAdmin) {
       const kitFieldIds = await getKitFieldIds();
-      if (fieldId == null || kitFieldIds.has(fieldId)) {
+      if (resolvedFieldId == null || kitFieldIds.has(resolvedFieldId)) {
         res.status(404).json({ error: "Camera not found for one of your fields." });
         return null;
       }
     }
-    const [field] = camera.fieldId
-      ? await db.select({ name: fieldsTable.name }).from(fieldsTable).where(eq(fieldsTable.id, camera.fieldId)).limit(1)
+    const [field] = resolvedFieldId
+      ? await db.select({ name: fieldsTable.name }).from(fieldsTable).where(eq(fieldsTable.id, resolvedFieldId)).limit(1)
       : [];
-    return { cameraId, camera, user, fieldId, fieldName: field?.name ?? null };
+    return { cameraId, camera, user, fieldId: resolvedFieldId, fieldName: field?.name ?? null };
   };
 
   scopedRouter.get("/:cameraId", async (req, res): Promise<void> => {
     const found = await getAuthorizedCamera(req, res);
     if (!found) return;
-    res.json(cameraDto(found.camera, scope, found.fieldName));
+    res.json(cameraDto(found.camera, scope, found.fieldName, found.fieldId));
   });
 
   scopedRouter.patch("/:cameraId", async (req, res): Promise<void> => {
@@ -477,7 +484,7 @@ function addScopeRoutes(scope: Scope) {
       res.status(404).json({ error: "Camera not found." });
       return;
     }
-    res.json(cameraDto(saved, scope, fieldName));
+    res.json(cameraDto(saved, scope, fieldName, fieldId ?? found.fieldId));
   });
 
   scopedRouter.get("/:cameraId/status", async (req, res): Promise<void> => {
@@ -511,7 +518,7 @@ function addScopeRoutes(scope: Scope) {
     await controlJpeg(res, `/kit/${cam}/snapshot`);
   });
 
-  scopedRouter.post("/:cameraId/detect-lines", async (req, res): Promise<void> => {
+  scopedRouter.post("/:cameraId/snapshot", async (req, res): Promise<void> => {
     const found = await getAuthorizedCamera(req, res);
     if (!found) return;
     const cam = vpsCameraName(found.cameraId);
@@ -519,9 +526,29 @@ function addScopeRoutes(scope: Scope) {
       res.status(502).json({ error: "Camera service unavailable: this camera ID is not mapped to a VPS camera." });
       return;
     }
-    const body = await controlJson(res, `/onboard/${cam}/detect-lines`, {
+    const body = await controlJson(res, `/onboard/${cam}/snapshot`, {
       method: "POST",
       body: JSON.stringify({}),
+    });
+    if (body !== undefined) res.json(body);
+  });
+
+  scopedRouter.post("/:cameraId/detect-lines", async (req, res): Promise<void> => {
+    const found = await getAuthorizedCamera(req, res);
+    if (!found) return;
+    const parsed = detectLinesBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid line-detection request." });
+      return;
+    }
+    const cam = vpsCameraName(found.cameraId);
+    if (!cam) {
+      res.status(502).json({ error: "Camera service unavailable: this camera ID is not mapped to a VPS camera." });
+      return;
+    }
+    const body = await controlJson(res, `/onboard/${cam}/detect-lines`, {
+      method: "POST",
+      body: JSON.stringify(parsed.data),
     });
     if (body !== undefined) res.json(body);
   });
@@ -590,7 +617,7 @@ function addScopeRoutes(scope: Scope) {
     const body = await controlJson(res, `/onboard/${cam}/profile`, {
       method: "POST",
       body: JSON.stringify(parsed.data),
-    });
+    }, 120_000);
     if (body === undefined) return;
     if (body && typeof body === "object" && (body as Record<string, unknown>).applied === true) {
       await db.update(camerasTable)
@@ -620,6 +647,36 @@ function addScopeRoutes(scope: Scope) {
     if (body !== undefined) res.json(body);
   });
 
+  scopedRouter.post("/:cameraId/live/start", async (req, res): Promise<void> => {
+    const found = await getAuthorizedCamera(req, res);
+    if (!found) return;
+    const camera = liveCameraAlias(found.cameraId);
+    if (!camera) {
+      res.status(409).json({ error: "Live preview is not configured for this camera." });
+      return;
+    }
+    const body = await controlJson(res, `/live/start/${camera}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    if (body !== undefined) res.json(body);
+  });
+
+  scopedRouter.post("/:cameraId/live/stop", async (req, res): Promise<void> => {
+    const found = await getAuthorizedCamera(req, res);
+    if (!found) return;
+    const camera = liveCameraAlias(found.cameraId);
+    if (!camera) {
+      res.status(409).json({ error: "Live preview is not configured for this camera." });
+      return;
+    }
+    const body = await controlJson(res, `/live/stop/${camera}`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    if (body !== undefined) res.json(body);
+  });
+
   scopedRouter.put("/:cameraId/calibration", async (req, res): Promise<void> => {
     const found = await getAuthorizedCamera(req, res);
     if (!found) return;
@@ -635,8 +692,11 @@ function addScopeRoutes(scope: Scope) {
     }
     const normalizedBase64 = parsed.data.overlayJpegBase64.replace(/^data:image\/jpeg;base64,/, "");
     const overlay = Buffer.from(normalizedBase64, "base64");
-    if (!overlay.length || overlay.byteLength > 6_000_000) {
-      res.status(400).json({ error: "The calibration overlay is empty or too large." });
+    const isJpeg = overlay.length >= 4
+      && overlay[0] === 0xff && overlay[1] === 0xd8
+      && overlay[overlay.length - 2] === 0xff && overlay[overlay.length - 1] === 0xd9;
+    if (!isJpeg || overlay.byteLength > 6_000_000) {
+      res.status(400).json({ error: "The calibration overlay is invalid or too large." });
       return;
     }
     try {
@@ -666,7 +726,7 @@ function addScopeRoutes(scope: Scope) {
       res.status(404).json({ error: "Camera not found." });
       return;
     }
-    res.json(cameraDto(saved, scope, found.fieldName));
+    res.json(cameraDto(saved, scope, found.fieldName, found.fieldId));
   });
 
   scopedRouter.get("/:cameraId/overlay", async (req, res): Promise<void> => {
@@ -705,7 +765,7 @@ function addScopeRoutes(scope: Scope) {
       res.status(404).json({ error: "Camera not found." });
       return;
     }
-    res.json(cameraDto(saved, scope, found.fieldName));
+    res.json(cameraDto(saved, scope, found.fieldName, found.fieldId));
   });
 
   router.use(base, scopedRouter);

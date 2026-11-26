@@ -7,8 +7,10 @@
  */
 
 export type CameraSetupHealthMeasured = {
+  fpsIn: number;
   fpsOut: number;
   dropPct: number;
+  dropped: number;
   windowS: number;
   at: Date;
 } | null;

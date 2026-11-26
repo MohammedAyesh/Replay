@@ -91,7 +91,7 @@ export async function writeCameraSetupOverlay(cameraId: string, jpeg: Buffer): P
 
 /** Read a calibration preview from private storage for its owner/admin proxy route. */
 export async function readCameraSetupOverlay(cameraId: string): Promise<Buffer> {
-  return downloadWithTimeout(fileForObjectPath(cameraSetupOverlayPath(cameraId)));
+  return downloadWithTimeout(fileForObjectPath(cameraSetupOverlayPath(cameraId)), CLAIM_SEGMENT_DOWNLOAD_TIMEOUT_MS);
 }
 
 export async function deleteClaimSegment(objectPath: string): Promise<void> {

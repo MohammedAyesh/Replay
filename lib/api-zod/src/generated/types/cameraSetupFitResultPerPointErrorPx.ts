@@ -6,4 +6,4 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type DetectOwnerCameraSetupLinesBody = { [key: string]: unknown };
+export type CameraSetupFitResultPerPointErrorPx = {[key: string]: number};

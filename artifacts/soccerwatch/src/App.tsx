@@ -73,6 +73,20 @@ const AcademyFamilyPage = lazyPage(() => import("@/pages/academy-family"));
 const AcademyMatchPage = lazyPage(() => import("@/pages/academy-match"));
 const AcademyInvitePage = lazyPage(() => import("@/pages/academy-invite"));
 const WeeklyHighlightPage = lazyPage(() => import("@/pages/weekly-highlight"));
+const CameraSetupWizard = lazyNamed(() => import("@/components/camera-setup"), "CameraSetupWizard");
+
+function CameraSetupPage({ role }: { role: "admin" | "owner" }) {
+  const search = new URLSearchParams(window.location.search);
+  const rawFieldId = Number(search.get("fieldId"));
+  const initialFieldId = Number.isSafeInteger(rawFieldId) && rawFieldId > 0 ? rawFieldId : undefined;
+  return (
+    <CameraSetupWizard
+      role={role}
+      initialCameraId={search.get("cameraId") ?? undefined}
+      initialFieldId={initialFieldId}
+    />
+  );
+}
 
 const InstagramDevPreview = import.meta.env.DEV
   ? lazy(() => import("@/pages/instagram-dev-preview"))
@@ -648,6 +662,7 @@ function AppRouter() {
         <Route path="/v/:slug" component={VenueSitePage} />
         <Route path="/awards/:slug" component={VenueAwardsPage} />
         <Route path="/account/blocked" component={BlockedPlayers} />
+        <Route path="/owner/camera-setup"><CameraSetupPage role="owner" /></Route>
         <Route path="/owner"><Owner /></Route>
         <Route path="/owner/var/:requestId"><OwnerVar /></Route>
         <Route path="/w/:token" component={OwnerShare} />
@@ -682,6 +697,7 @@ function AppRouter() {
         <Route path="/privacy"><LegalPage doc="privacy" /></Route>
         <Route path="/terms"><LegalPage doc="terms" /></Route>
         <Route path="/delete-account" component={DeleteAccountPage} />
+        <Route path="/admin/camera-setup"><CameraSetupPage role="admin" /></Route>
         <Route path="/admin" component={Admin} />
         <Route path="/admin/debug" component={AdminDebug} />
         <Route path="/admin/setup" component={AdminSetup} />

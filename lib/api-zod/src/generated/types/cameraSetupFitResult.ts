@@ -5,14 +5,18 @@
  * SoccerWatch API
  * OpenAPI spec version: 0.1.0
  */
+import type { CameraSetupFitResultMethod } from './cameraSetupFitResultMethod';
+import type { CameraSetupFitResultPerPointErrorPx } from './cameraSetupFitResultPerPointErrorPx';
 import type { CameraSetupFitResultPitchModel } from './cameraSetupFitResultPitchModel';
 import type { CameraSetupFitResultPlacement } from './cameraSetupFitResultPlacement';
 
 export interface CameraSetupFitResult {
   ok: boolean;
+  method: CameraSetupFitResultMethod;
   pitchModel: CameraSetupFitResultPitchModel;
   /** @minimum 0 */
   errorPx: number;
+  perPointErrorPx: CameraSetupFitResultPerPointErrorPx;
   warnings: string[];
   overlayJpegBase64: string;
   placement: CameraSetupFitResultPlacement;

@@ -7288,6 +7288,25 @@ export const GetAdminCameraSetupSnapshotResponse = zod.unknown()
 
 
 /**
+ * @summary Capture a fresh frame for line detection
+ */
+export const captureAdminCameraSetupSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const CaptureAdminCameraSetupSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(captureAdminCameraSetupSnapshotPathCameraIdRegExp)
+})
+
+export const captureAdminCameraSetupSnapshotResponseSnapshotIdMax = 160;
+
+
+
+export const CaptureAdminCameraSetupSnapshotResponse = zod.object({
+  "snapshotId": zod.string().min(1).max(captureAdminCameraSetupSnapshotResponseSnapshotIdMax)
+})
+
+
+/**
  * @summary Proxy an owned camera panorama snapshot
  */
 export const getOwnerCameraSetupSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7308,6 +7327,32 @@ export const GetOwnerCameraSetupSnapshotResponse = zod.unknown()
 
 
 /**
+ * @summary Capture a fresh frame for an owned camera
+ */
+export const captureOwnerCameraSetupSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const CaptureOwnerCameraSetupSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(captureOwnerCameraSetupSnapshotPathCameraIdRegExp)
+})
+
+
+
+
+export const CaptureOwnerCameraSetupSnapshotQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const captureOwnerCameraSetupSnapshotResponseSnapshotIdMax = 160;
+
+
+
+export const CaptureOwnerCameraSetupSnapshotResponse = zod.object({
+  "snapshotId": zod.string().min(1).max(captureOwnerCameraSetupSnapshotResponseSnapshotIdMax)
+})
+
+
+/**
  * @summary Detect pitch lines in a camera snapshot
  */
 export const detectAdminCameraSetupLinesPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7317,8 +7362,12 @@ export const DetectAdminCameraSetupLinesParams = zod.object({
   "cameraId": zod.coerce.string().regex(detectAdminCameraSetupLinesPathCameraIdRegExp)
 })
 
-export const DetectAdminCameraSetupLinesBody = zod.object({
+export const detectAdminCameraSetupLinesBodySnapshotIdMax = 160;
 
+
+
+export const DetectAdminCameraSetupLinesBody = zod.object({
+  "snapshotId": zod.string().min(1).max(detectAdminCameraSetupLinesBodySnapshotIdMax).optional()
 })
 
 export const detectAdminCameraSetupLinesResponseCornersOneItemXMin = 0;
@@ -7328,13 +7377,13 @@ export const detectAdminCameraSetupLinesResponseCornersOneItemYMin = 0;
 export const detectAdminCameraSetupLinesResponseCornersOneMin = 4;
 export const detectAdminCameraSetupLinesResponseCornersOneMax = 4;
 
-export const detectAdminCameraSetupLinesResponseHalfwayOneNearXMin = 0;
+export const detectAdminCameraSetupLinesResponseHalfwayOneNearOneXMin = 0;
 
-export const detectAdminCameraSetupLinesResponseHalfwayOneNearYMin = 0;
+export const detectAdminCameraSetupLinesResponseHalfwayOneNearOneYMin = 0;
 
-export const detectAdminCameraSetupLinesResponseHalfwayOneFarXMin = 0;
+export const detectAdminCameraSetupLinesResponseHalfwayOneFarOneXMin = 0;
 
-export const detectAdminCameraSetupLinesResponseHalfwayOneFarYMin = 0;
+export const detectAdminCameraSetupLinesResponseHalfwayOneFarOneYMin = 0;
 
 export const detectAdminCameraSetupLinesResponseConfidenceMin = 0;
 export const detectAdminCameraSetupLinesResponseConfidenceMax = 1;
@@ -7351,14 +7400,14 @@ export const DetectAdminCameraSetupLinesResponse = zod.object({
   "y": zod.number().min(detectAdminCameraSetupLinesResponseCornersOneItemYMin)
 })).min(detectAdminCameraSetupLinesResponseCornersOneMin).max(detectAdminCameraSetupLinesResponseCornersOneMax),zod.null()]),
   "halfway": zod.union([zod.object({
-  "near": zod.object({
-  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearXMin),
-  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearYMin)
-}).optional(),
-  "far": zod.object({
-  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarXMin),
-  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarYMin)
-}).optional()
+  "near": zod.union([zod.object({
+  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearOneXMin),
+  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearOneYMin)
+}),zod.null()]).optional(),
+  "far": zod.union([zod.object({
+  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarOneXMin),
+  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarOneYMin)
+}),zod.null()]).optional()
 }),zod.null()]),
   "confidence": zod.number().min(detectAdminCameraSetupLinesResponseConfidenceMin).max(detectAdminCameraSetupLinesResponseConfidenceMax),
   "warnings": zod.array(zod.string())
@@ -7382,8 +7431,12 @@ export const DetectOwnerCameraSetupLinesQueryParams = zod.object({
   "fieldId": zod.coerce.number().min(1).optional()
 })
 
-export const DetectOwnerCameraSetupLinesBody = zod.object({
+export const detectOwnerCameraSetupLinesBodySnapshotIdMax = 160;
 
+
+
+export const DetectOwnerCameraSetupLinesBody = zod.object({
+  "snapshotId": zod.string().min(1).max(detectOwnerCameraSetupLinesBodySnapshotIdMax).optional()
 })
 
 export const detectOwnerCameraSetupLinesResponseCornersOneItemXMin = 0;
@@ -7393,13 +7446,13 @@ export const detectOwnerCameraSetupLinesResponseCornersOneItemYMin = 0;
 export const detectOwnerCameraSetupLinesResponseCornersOneMin = 4;
 export const detectOwnerCameraSetupLinesResponseCornersOneMax = 4;
 
-export const detectOwnerCameraSetupLinesResponseHalfwayOneNearXMin = 0;
+export const detectOwnerCameraSetupLinesResponseHalfwayOneNearOneXMin = 0;
 
-export const detectOwnerCameraSetupLinesResponseHalfwayOneNearYMin = 0;
+export const detectOwnerCameraSetupLinesResponseHalfwayOneNearOneYMin = 0;
 
-export const detectOwnerCameraSetupLinesResponseHalfwayOneFarXMin = 0;
+export const detectOwnerCameraSetupLinesResponseHalfwayOneFarOneXMin = 0;
 
-export const detectOwnerCameraSetupLinesResponseHalfwayOneFarYMin = 0;
+export const detectOwnerCameraSetupLinesResponseHalfwayOneFarOneYMin = 0;
 
 export const detectOwnerCameraSetupLinesResponseConfidenceMin = 0;
 export const detectOwnerCameraSetupLinesResponseConfidenceMax = 1;
@@ -7416,14 +7469,14 @@ export const DetectOwnerCameraSetupLinesResponse = zod.object({
   "y": zod.number().min(detectOwnerCameraSetupLinesResponseCornersOneItemYMin)
 })).min(detectOwnerCameraSetupLinesResponseCornersOneMin).max(detectOwnerCameraSetupLinesResponseCornersOneMax),zod.null()]),
   "halfway": zod.union([zod.object({
-  "near": zod.object({
-  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearXMin),
-  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearYMin)
-}).optional(),
-  "far": zod.object({
-  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarXMin),
-  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarYMin)
-}).optional()
+  "near": zod.union([zod.object({
+  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearOneXMin),
+  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearOneYMin)
+}),zod.null()]).optional(),
+  "far": zod.union([zod.object({
+  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarOneXMin),
+  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarOneYMin)
+}),zod.null()]).optional()
 }),zod.null()]),
   "confidence": zod.number().min(detectOwnerCameraSetupLinesResponseConfidenceMin).max(detectOwnerCameraSetupLinesResponseConfidenceMax),
   "warnings": zod.array(zod.string())
@@ -7466,6 +7519,7 @@ export const GetOwnerCameraSetupDetectedSnapshotResponse = zod.unknown()
 
 
 /**
+ * VPS1 refreshes this health snapshot every five minutes.
  * @summary Read stream, recording, and camera health
  */
 export const getAdminCameraSetupHealthPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7485,25 +7539,36 @@ export const GetAdminCameraSetupHealthResponse = zod.object({
   "bitrateKbps": zod.number()
 }),
   "measured": zod.union([zod.object({
+  "fpsIn": zod.number(),
   "fpsOut": zod.number(),
   "dropPct": zod.number(),
+  "dropped": zod.number(),
   "windowS": zod.number(),
   "at": zod.coerce.date()
 }),zod.null()]),
   "recording": zod.object({
   "lastFileAgeS": zod.number().nullable(),
-  "scheduleText": zod.string().nullable()
+  "sdFreeMB": zod.number().nullable(),
+  "scheduleText": zod.string().nullable(),
+  "inSchedule": zod.boolean()
 }),
+  "problems": zod.array(zod.string()),
   "live": zod.object({
   "playing": zod.boolean(),
+  "published": zod.boolean(),
   "advancing": zod.boolean(),
-  "url": zod.string().nullable()
+  "url": zod.string().nullable(),
+  "ageS": zod.number().nullable()
 }),
-  "profile": zod.string().nullable()
+  "profile": zod.string().nullable(),
+  "shutterCapMs": zod.number().nullable(),
+  "cacheAgeS": zod.number().nullable(),
+  "stale": zod.boolean()
 })
 
 
 /**
+ * VPS1 refreshes this health snapshot every five minutes.
  * @summary Read health for an owned camera
  */
 export const getOwnerCameraSetupHealthPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7530,21 +7595,31 @@ export const GetOwnerCameraSetupHealthResponse = zod.object({
   "bitrateKbps": zod.number()
 }),
   "measured": zod.union([zod.object({
+  "fpsIn": zod.number(),
   "fpsOut": zod.number(),
   "dropPct": zod.number(),
+  "dropped": zod.number(),
   "windowS": zod.number(),
   "at": zod.coerce.date()
 }),zod.null()]),
   "recording": zod.object({
   "lastFileAgeS": zod.number().nullable(),
-  "scheduleText": zod.string().nullable()
+  "sdFreeMB": zod.number().nullable(),
+  "scheduleText": zod.string().nullable(),
+  "inSchedule": zod.boolean()
 }),
+  "problems": zod.array(zod.string()),
   "live": zod.object({
   "playing": zod.boolean(),
+  "published": zod.boolean(),
   "advancing": zod.boolean(),
-  "url": zod.string().nullable()
+  "url": zod.string().nullable(),
+  "ageS": zod.number().nullable()
 }),
-  "profile": zod.string().nullable()
+  "profile": zod.string().nullable(),
+  "shutterCapMs": zod.number().nullable(),
+  "cacheAgeS": zod.number().nullable(),
+  "stale": zod.boolean()
 })
 
 
@@ -7606,6 +7681,7 @@ export const GetOwnerCameraSetupProfilesResponse = zod.object({
 
 
 /**
+ * This takes about 40–60 seconds. VPS1 measures before and after and rolls back automatically if frames drop.
  * @summary Apply a camera quality profile
  */
 export const applyAdminCameraSetupProfilePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7632,6 +7708,7 @@ export const ApplyAdminCameraSetupProfileResponse = zod.object({
 
 
 /**
+ * This takes about 40–60 seconds. VPS1 measures before and after and rolls back automatically if frames drop.
  * @summary Apply a tested quality profile to an owned camera
  */
 export const applyOwnerCameraSetupProfilePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
@@ -7662,6 +7739,72 @@ export const ApplyOwnerCameraSetupProfileResponse = zod.object({
   "readback": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "message": zod.string().nullable()
 })
+
+
+/**
+ * @summary Start live preview for a fixed camera
+ */
+export const startAdminCameraSetupLivePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const StartAdminCameraSetupLiveParams = zod.object({
+  "cameraId": zod.coerce.string().regex(startAdminCameraSetupLivePathCameraIdRegExp)
+})
+
+export const StartAdminCameraSetupLiveResponse = zod.record(zod.string(), zod.unknown())
+
+
+/**
+ * @summary Start live preview for an owned camera
+ */
+export const startOwnerCameraSetupLivePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const StartOwnerCameraSetupLiveParams = zod.object({
+  "cameraId": zod.coerce.string().regex(startOwnerCameraSetupLivePathCameraIdRegExp)
+})
+
+
+
+
+export const StartOwnerCameraSetupLiveQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const StartOwnerCameraSetupLiveResponse = zod.record(zod.string(), zod.unknown())
+
+
+/**
+ * @summary Stop live preview for a fixed camera
+ */
+export const stopAdminCameraSetupLivePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const StopAdminCameraSetupLiveParams = zod.object({
+  "cameraId": zod.coerce.string().regex(stopAdminCameraSetupLivePathCameraIdRegExp)
+})
+
+export const StopAdminCameraSetupLiveResponse = zod.record(zod.string(), zod.unknown())
+
+
+/**
+ * @summary Stop live preview for an owned camera
+ */
+export const stopOwnerCameraSetupLivePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const StopOwnerCameraSetupLiveParams = zod.object({
+  "cameraId": zod.coerce.string().regex(stopOwnerCameraSetupLivePathCameraIdRegExp)
+})
+
+
+
+
+export const StopOwnerCameraSetupLiveQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const StopOwnerCameraSetupLiveResponse = zod.record(zod.string(), zod.unknown())
 
 
 /**
@@ -7749,15 +7892,26 @@ export const FitAdminCameraSetupPitchBody = zod.object({
 
 export const fitAdminCameraSetupPitchResponseErrorPxMin = 0;
 
+export const fitAdminCameraSetupPitchResponsePerPointErrorPxMinOne = 0;
+
 
 
 export const FitAdminCameraSetupPitchResponse = zod.object({
   "ok": zod.boolean(),
+  "method": zod.enum(['duo3-lens', 'homography']),
   "pitchModel": zod.record(zod.string(), zod.unknown()),
   "errorPx": zod.number().min(fitAdminCameraSetupPitchResponseErrorPxMin),
+  "perPointErrorPx": zod.record(zod.string(), zod.number().min(fitAdminCameraSetupPitchResponsePerPointErrorPxMinOne)),
   "warnings": zod.array(zod.string()),
   "overlayJpegBase64": zod.string(),
-  "placement": zod.record(zod.string(), zod.unknown())
+  "placement": zod.object({
+  "yawDeg": zod.number(),
+  "tiltDeg": zod.number(),
+  "rollDeg": zod.number(),
+  "cameraXM": zod.number(),
+  "distanceBehindNearTouchlineM": zod.number(),
+  "heightM": zod.number()
+})
 })
 
 
@@ -7853,15 +8007,26 @@ export const FitOwnerCameraSetupPitchBody = zod.object({
 
 export const fitOwnerCameraSetupPitchResponseErrorPxMin = 0;
 
+export const fitOwnerCameraSetupPitchResponsePerPointErrorPxMinOne = 0;
+
 
 
 export const FitOwnerCameraSetupPitchResponse = zod.object({
   "ok": zod.boolean(),
+  "method": zod.enum(['duo3-lens', 'homography']),
   "pitchModel": zod.record(zod.string(), zod.unknown()),
   "errorPx": zod.number().min(fitOwnerCameraSetupPitchResponseErrorPxMin),
+  "perPointErrorPx": zod.record(zod.string(), zod.number().min(fitOwnerCameraSetupPitchResponsePerPointErrorPxMinOne)),
   "warnings": zod.array(zod.string()),
   "overlayJpegBase64": zod.string(),
-  "placement": zod.record(zod.string(), zod.unknown())
+  "placement": zod.object({
+  "yawDeg": zod.number(),
+  "tiltDeg": zod.number(),
+  "rollDeg": zod.number(),
+  "cameraXM": zod.number(),
+  "distanceBehindNearTouchlineM": zod.number(),
+  "heightM": zod.number()
+})
 })
 
 
@@ -8233,6 +8398,19 @@ export const GetOwnerCameraSetupOverlayQueryParams = zod.object({
 })
 
 export const GetOwnerCameraSetupOverlayResponse = zod.unknown()
+
+
+/**
+ * @summary Proxy a saved overlay to an administrator or the camera's field owner
+ */
+export const getCameraSetupPrivateOverlayPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetCameraSetupPrivateOverlayParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getCameraSetupPrivateOverlayPathCameraIdRegExp)
+})
+
+export const GetCameraSetupPrivateOverlayResponse = zod.unknown()
 
 
 /**

@@ -8,7 +8,10 @@
 
 export type CameraSetupHealthLive = {
   playing: boolean;
+  published: boolean;
   advancing: boolean;
   /** @nullable */
   url: string | null;
+  /** @nullable */
+  ageS: number | null;
 };

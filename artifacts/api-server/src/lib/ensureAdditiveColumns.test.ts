@@ -159,6 +159,38 @@ describe("ensureAdditiveColumns", () => {
     expect(await ensureAdditiveColumns(pool)).toBe(0);
   });
 
+  it("adds nullable fixed-camera onboarding fields (0082) without changing portable kits", async () => {
+    const cameraColumns = COLUMNS.filter((column) => column.table === "cameras");
+    const drops = cameraColumns.map((column) => `DROP COLUMN IF EXISTS "${column.column}"`).join(", ");
+    await pool.query(`ALTER TABLE "cameras" ${drops}`);
+    expect(await ensureAdditiveColumns(pool)).toBe(cameraColumns.length);
+
+    const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0082_camera_setup.sql", import.meta.url), "utf8");
+    for (const column of cameraColumns) {
+      expect(migration).toContain(
+        `ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "${column.column}" ${column.type};`,
+      );
+    }
+
+    const field = await pool.query<{ id: number }>(
+      `INSERT INTO "fields" ("name", "location") VALUES ($1, '') RETURNING "id"`,
+      [`camera-setup-fk-${Date.now()}`],
+    );
+    const cameraId = `camera-setup-fk-${Date.now()}`;
+    await pool.query(
+      `INSERT INTO "cameras" ("id", "name", "field_id") VALUES ($1, $1, $2)`,
+      [cameraId, field.rows[0].id],
+    );
+    await pool.query(`DELETE FROM "fields" WHERE "id" = $1`, [field.rows[0].id]);
+    const camera = await pool.query<{ field_id: number | null }>(
+      `SELECT "field_id" FROM "cameras" WHERE "id" = $1`,
+      [cameraId],
+    );
+    expect(camera.rows[0]?.field_id).toBeNull();
+    await pool.query(`DELETE FROM "cameras" WHERE "id" = $1`, [cameraId]);
+    expect(await ensureAdditiveColumns(pool)).toBe(0);
+  });
+
   it("creates academy_coach_notes (0080), as the migration says", async () => {
     await pool.query(`DROP TABLE IF EXISTS "academy_coach_notes"`);
     expect(await ensureAdditiveColumns(pool)).toBe(1);

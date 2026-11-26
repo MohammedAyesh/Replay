@@ -5678,6 +5678,22 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Administrator access required }
         "502": { description: Camera control service is unavailable }
+    post:
+      operationId: captureAdminCameraSetupSnapshot
+      tags: [cameraSetup]
+      summary: Capture a fresh frame for line detection
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Captured frame identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupSnapshotCapture"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
   /owner/camera-setup/{cameraId}/snapshot:
     parameters:
       - $ref: "#/components/parameters/CameraSetupCameraId"
@@ -5697,6 +5713,22 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Field owner access required }
         "502": { description: Camera control service is unavailable }
+    post:
+      operationId: captureOwnerCameraSetupSnapshot
+      tags: [cameraSetup]
+      summary: Capture a fresh frame for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Captured frame identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupSnapshotCapture"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
 
   /admin/camera-setup/{cameraId}/detect-lines:
     parameters:
@@ -5708,10 +5740,11 @@ paths:
       security:
         - clerkSession: []
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
-            schema: { type: object, additionalProperties: false }
+            schema:
+              $ref: "#/components/schemas/CameraSetupDetectLinesInput"
       responses:
         "200":
           description: Detected lines and an editable snapshot identifier
@@ -5733,10 +5766,11 @@ paths:
       security:
         - clerkSession: []
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
-            schema: { type: object, additionalProperties: false }
+            schema:
+              $ref: "#/components/schemas/CameraSetupDetectLinesInput"
       responses:
         "200":
           description: Detected lines and an editable snapshot identifier
@@ -5803,6 +5837,7 @@ paths:
       operationId: getAdminCameraSetupHealth
       tags: [cameraSetup]
       summary: Read stream, recording, and camera health
+      description: VPS1 refreshes this health snapshot every five minutes.
       security:
         - clerkSession: []
       responses:
@@ -5823,6 +5858,7 @@ paths:
       operationId: getOwnerCameraSetupHealth
       tags: [cameraSetup]
       summary: Read health for an owned camera
+      description: VPS1 refreshes this health snapshot every five minutes.
       security:
         - clerkSession: []
       responses:
@@ -5883,6 +5919,7 @@ paths:
       operationId: applyAdminCameraSetupProfile
       tags: [cameraSetup]
       summary: Apply a camera quality profile
+      description: This takes about 40–60 seconds. VPS1 measures before and after and rolls back automatically if frames drop.
       security:
         - clerkSession: []
       requestBody:
@@ -5909,6 +5946,7 @@ paths:
       operationId: applyOwnerCameraSetupProfile
       tags: [cameraSetup]
       summary: Apply a tested quality profile to an owned camera
+      description: This takes about 40–60 seconds. VPS1 measures before and after and rolls back automatically if frames drop.
       security:
         - clerkSession: []
       requestBody:
@@ -5924,6 +5962,82 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CameraSetupApplyProfileResult"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/live/start:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: startAdminCameraSetupLive
+      tags: [cameraSetup]
+      summary: Start live preview for a fixed camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Live start result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraSetupControlResult" }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/live/start:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: startOwnerCameraSetupLive
+      tags: [cameraSetup]
+      summary: Start live preview for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Live start result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraSetupControlResult" }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/live/stop:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: stopAdminCameraSetupLive
+      tags: [cameraSetup]
+      summary: Stop live preview for a fixed camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Live stop result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraSetupControlResult" }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/live/stop:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: stopOwnerCameraSetupLive
+      tags: [cameraSetup]
+      summary: Stop live preview for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Live stop result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CameraSetupControlResult" }
         "401": { description: Authentication required }
         "403": { description: Field owner access required }
         "502": { description: Camera control service is unavailable }
@@ -6073,6 +6187,24 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Field owner access required }
         "404": { description: Overlay not found }
+
+  /camera-setup/{cameraId}/overlay:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getCameraSetupPrivateOverlay
+      tags: [cameraSetup]
+      summary: Proxy a saved overlay to an administrator or the camera's field owner
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG calibration overlay proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "404": { description: Camera or saved overlay not found for this user }
 
   /admin/camera-setup/{cameraId}/finish:
     parameters:
@@ -6287,14 +6419,32 @@ components:
           anyOf:
             - type: object
               properties:
-                near: { $ref: "#/components/schemas/CameraSetupPoint" }
-                far: { $ref: "#/components/schemas/CameraSetupPoint" }
+                near:
+                  anyOf:
+                    - $ref: "#/components/schemas/CameraSetupPoint"
+                    - type: "null"
+                far:
+                  anyOf:
+                    - $ref: "#/components/schemas/CameraSetupPoint"
+                    - type: "null"
               additionalProperties: false
             - type: "null"
         confidence: { type: number, minimum: 0, maximum: 1 }
         warnings:
           type: array
           items: { type: string }
+
+    CameraSetupSnapshotCapture:
+      type: object
+      required: [snapshotId]
+      properties:
+        snapshotId: { type: string, minLength: 1, maxLength: 160 }
+
+    CameraSetupDetectLinesInput:
+      type: object
+      additionalProperties: false
+      properties:
+        snapshotId: { type: string, minLength: 1, maxLength: 160 }
 
     CameraSetupFitInput:
       type: object
@@ -6310,20 +6460,32 @@ components:
 
     CameraSetupFitResult:
       type: object
-      required: [ok, pitchModel, errorPx, warnings, overlayJpegBase64, placement]
+      required: [ok, method, pitchModel, errorPx, perPointErrorPx, warnings, overlayJpegBase64, placement]
       properties:
         ok: { type: boolean }
+        method: { type: string, enum: [duo3-lens, homography] }
         pitchModel:
           type: object
           additionalProperties: true
         errorPx: { type: number, minimum: 0 }
+        perPointErrorPx:
+          type: object
+          additionalProperties: { type: number, minimum: 0 }
         warnings:
           type: array
           items: { type: string }
         overlayJpegBase64: { type: string, contentEncoding: base64 }
         placement:
           type: object
-          additionalProperties: true
+          required: [yawDeg, tiltDeg, rollDeg, cameraXM, distanceBehindNearTouchlineM, heightM]
+          properties:
+            yawDeg: { type: number }
+            tiltDeg: { type: number }
+            rollDeg: { type: number }
+            cameraXM: { type: number }
+            distanceBehindNearTouchlineM: { type: number }
+            heightM: { type: number }
+          additionalProperties: false
 
     SaveCameraSetupCalibrationInput:
       type: object
@@ -6341,7 +6503,7 @@ components:
 
     CameraSetupHealth:
       type: object
-      required: [online, firmware, mainStream, measured, recording, live, profile]
+      required: [online, firmware, mainStream, measured, recording, problems, live, profile, shutterCapMs, cacheAgeS, stale]
       properties:
         online: { type: boolean }
         firmware: { type: ["string", "null"] }
@@ -6356,27 +6518,39 @@ components:
         measured:
           anyOf:
             - type: object
-              required: [fpsOut, dropPct, windowS, at]
+              required: [fpsIn, fpsOut, dropPct, dropped, windowS, at]
               properties:
+                fpsIn: { type: number }
                 fpsOut: { type: number }
                 dropPct: { type: number }
+                dropped: { type: number }
                 windowS: { type: number }
                 at: { type: string, format: date-time }
             - type: "null"
         recording:
           type: object
-          required: [lastFileAgeS, scheduleText]
+          required: [lastFileAgeS, sdFreeMB, scheduleText, inSchedule]
           properties:
             lastFileAgeS: { type: ["number", "null"] }
+            sdFreeMB: { type: ["number", "null"] }
             scheduleText: { type: ["string", "null"] }
+            inSchedule: { type: boolean }
+        problems:
+          type: array
+          items: { type: string }
         live:
           type: object
-          required: [playing, advancing, url]
+          required: [playing, published, advancing, url, ageS]
           properties:
             playing: { type: boolean }
+            published: { type: boolean }
             advancing: { type: boolean }
             url: { type: ["string", "null"] }
+            ageS: { type: ["number", "null"] }
         profile: { type: ["string", "null"] }
+        shutterCapMs: { type: ["number", "null"] }
+        cacheAgeS: { type: ["number", "null"] }
+        stale: { type: boolean }
 
     CameraSetupProfile:
       type: object
@@ -6423,6 +6597,10 @@ components:
               additionalProperties: true
             - type: "null"
         message: { type: ["string", "null"] }
+
+    CameraSetupControlResult:
+      type: object
+      additionalProperties: true
 
     WeeklyHighlightClip:
       type: object

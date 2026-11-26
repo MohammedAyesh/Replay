@@ -32,6 +32,7 @@ import { HlsPlayer as SharedHlsPlayer } from "@/components/HlsPlayer";
 import AdminVarTab from "@/components/admin/AdminVarTab";
 import CreativePackPanel from "@/components/admin/CreativePackPanel";
 import { StreamingPanel } from "@/components/StreamingPanel";
+import { CameraHealthCard } from "@/components/camera-setup";
 import StatPaymentsTab from "@/components/admin/StatPaymentsTab";
 import { ReportsTab } from "@/components/admin/ReportsTab";
 import { useAdminReports } from "@/lib/safety-api";
@@ -71,12 +72,14 @@ import {
   useGetRecordingViewers,
   type RecordingViewer,
   getListBannersQueryKey,
+  getListAdminCameraSetupCamerasQueryKey,
   getListAdminAcademiesQueryKey,
   getListAcademyMembersQueryKey,
   useListAdminAcademies,
   useListAcademyMembers,
   useAddAcademyMember,
   useRemoveAcademyMemberRole,
+  useListAdminCameraSetupCameras,
   type AcademyMemberRole,
   type AdminOwnerRecording,
 } from "@workspace/api-client-react";
@@ -1926,12 +1929,18 @@ function UsersTab() {
  * spelled out rather than left blank.
  */
 function CameraPitchModelsSection() {
+  const { locale } = useLocale();
+  const [, setLocation] = useLocation();
   const [cameras, setCameras] = useState<AdminCamera[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyCamera, setBusyCamera] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputs = useRef(new Map<string, HTMLInputElement | null>());
+  const setupCamerasQuery = useListAdminCameraSetupCameras({
+    query: { enabled: true, queryKey: getListAdminCameraSetupCamerasQueryKey(), staleTime: 60_000 },
+  });
+  const setupCameraIds = new Set((setupCamerasQuery.data?.cameras ?? []).map((camera) => camera.id));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2054,6 +2063,7 @@ function CameraPitchModelsSection() {
               && typeof model.calibratedAspectRatio === "number",
             );
             const busy = busyCamera === camera.id;
+            const hasFixedSetup = setupCameraIds.has(camera.id);
             return (
               <div
                 key={camera.id}
@@ -2078,6 +2088,19 @@ function CameraPitchModelsSection() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
+                    {hasFixedSetup && (
+                      <button
+                        type="button"
+                        className="flex items-center gap-1.5 rounded-lg border border-turf/40 px-2.5 py-1.5 text-xs font-semibold text-turf transition-colors hover:bg-turf/10"
+                        data-testid={`button-camera-setup-${camera.id}`}
+                        onClick={() => setLocation(
+                          `/admin/camera-setup?cameraId=${encodeURIComponent(camera.id)}`
+                          + (camera.fields[0] ? `&fieldId=${camera.fields[0].id}` : ""),
+                        )}
+                      >
+                        {locale === "ar" ? "إعداد الكاميرا" : "Set up camera"}
+                      </button>
+                    )}
                     <input
                       ref={(element) => { fileInputs.current.set(camera.id, element); }}
                       type="file"
@@ -2124,6 +2147,19 @@ function CameraPitchModelsSection() {
                       + (usable ? "" : " · distance and speed unavailable")
                     : "No calibration — no distance or speed for this camera's recordings"}
                 </p>
+                {hasFixedSetup && (
+                  <div className="mt-3">
+                    <CameraHealthCard
+                      role="admin"
+                      cameraId={camera.id}
+                      fieldId={camera.fields[0]?.id}
+                      onSetup={() => setLocation(
+                        `/admin/camera-setup?cameraId=${encodeURIComponent(camera.id)}`
+                        + (camera.fields[0] ? `&fieldId=${camera.fields[0].id}` : ""),
+                      )}
+                    />
+                  </div>
+                )}
                 {model && camera.pitchModelUpdatedAt && (
                   <p className="mt-0.5 text-[10px] text-zinc-500">
                     Uploaded {calibrationDateLabel(camera.pitchModelUpdatedAt)}

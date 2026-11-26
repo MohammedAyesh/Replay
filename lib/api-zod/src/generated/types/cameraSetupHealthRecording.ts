@@ -10,5 +10,8 @@ export type CameraSetupHealthRecording = {
   /** @nullable */
   lastFileAgeS: number | null;
   /** @nullable */
+  sdFreeMB: number | null;
+  /** @nullable */
   scheduleText: string | null;
+  inSchedule: boolean;
 };

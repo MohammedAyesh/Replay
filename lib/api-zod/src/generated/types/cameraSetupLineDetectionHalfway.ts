@@ -8,6 +8,6 @@
 import type { CameraSetupPoint } from './cameraSetupPoint';
 
 export type CameraSetupLineDetectionHalfway = {
-  near?: CameraSetupPoint;
-  far?: CameraSetupPoint;
+  near?: CameraSetupPoint | null;
+  far?: CameraSetupPoint | null;
 } | null;

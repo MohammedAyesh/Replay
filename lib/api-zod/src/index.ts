@@ -9,6 +9,7 @@ export type {
 } from "./generated/types";
 export {
   ApplyOwnerCameraSetupProfileParams,
+  CaptureOwnerCameraSetupSnapshotParams,
   DetectAdminCameraSetupLinesBody,
   DetectOwnerCameraSetupLinesBody,
   DetectOwnerCameraSetupLinesParams,
@@ -22,12 +23,13 @@ export {
   GetOwnerCameraSetupSnapshotParams,
   GetOwnerCameraSetupStatusParams,
   SaveOwnerCameraSetupCalibrationParams,
+  StartOwnerCameraSetupLiveParams,
+  StopOwnerCameraSetupLiveParams,
   UpdateOwnerCameraSetupCameraParams,
 } from "./generated/api";
 export type {
   ApplyOwnerCameraSetupProfileParams as ApplyOwnerCameraSetupProfileQuery,
-  DetectAdminCameraSetupLinesBody as DetectAdminCameraSetupLinesBodyInput,
-  DetectOwnerCameraSetupLinesBody as DetectOwnerCameraSetupLinesBodyInput,
+  CaptureOwnerCameraSetupSnapshotParams as CaptureOwnerCameraSetupSnapshotQuery,
   DetectOwnerCameraSetupLinesParams as DetectOwnerCameraSetupLinesQuery,
   FinishOwnerCameraSetupParams as FinishOwnerCameraSetupQuery,
   FitOwnerCameraSetupPitchParams as FitOwnerCameraSetupPitchQuery,
@@ -39,6 +41,8 @@ export type {
   GetOwnerCameraSetupSnapshotParams as GetOwnerCameraSetupSnapshotQuery,
   GetOwnerCameraSetupStatusParams as GetOwnerCameraSetupStatusQuery,
   SaveOwnerCameraSetupCalibrationParams as SaveOwnerCameraSetupCalibrationQuery,
+  StartOwnerCameraSetupLiveParams as StartOwnerCameraSetupLiveQuery,
+  StopOwnerCameraSetupLiveParams as StopOwnerCameraSetupLiveQuery,
   UpdateOwnerCameraSetupCameraParams as UpdateOwnerCameraSetupCameraQuery,
 } from "./generated/types";
 export * from "./recordingSchedule";

@@ -9,7 +9,7 @@ vi.mock("../lib/clerkUserBridge", () => ({
 }));
 
 import { getLocalUserId } from "../lib/clerkUserBridge";
-import contaboRouter from "./contabo";
+import contaboRouter, { controlFetch } from "./contabo";
 
 const mockedGetLocalUserId = vi.mocked(getLocalUserId);
 const TAG = `contabo_var_${Date.now()}`;
@@ -74,6 +74,12 @@ beforeAll(async () => {
     }
     if (url.endsWith("/livepan/stop/camera1")) {
       return jsonResponse({ cam: "camera1", on: false, state: "off" });
+    }
+    if (url.endsWith("/kit/cam1/snapshot")) {
+      return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
     }
     if (url.endsWith("/livepan/start/camera2")) {
       return jsonResponse({ message: "Camera is reserved for a scheduled match" }, 409);
@@ -162,5 +168,14 @@ describe("admin livepan control proxy", () => {
     const requestsBeforeInvalidCamera = requests.length;
     await request(app).get("/api/admin/contabo/livepan/status/camera9").expect(400);
     expect(requests).toHaveLength(requestsBeforeInvalidCamera);
+  });
+});
+
+describe("control response image handling", () => {
+  it("preserves JPEG bytes for the camera setup proxy", async () => {
+    const result = await controlFetch("/kit/cam1/snapshot");
+    expect(result.ok).toBe(true);
+    expect(Buffer.isBuffer(result.body)).toBe(true);
+    expect(result.body).toEqual(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   });
 });

@@ -6,4 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type CameraSetupFitResultPlacement = { [key: string]: unknown };
+export type CameraSetupFitResultPlacement = {
+  yawDeg: number;
+  tiltDeg: number;
+  rollDeg: number;
+  cameraXM: number;
+  distanceBehindNearTouchlineM: number;
+  heightM: number;
+};

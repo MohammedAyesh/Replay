@@ -6,4 +6,4 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type DetectAdminCameraSetupLinesBody = { [key: string]: unknown };
+export interface CameraSetupControlResult { [key: string]: unknown }
