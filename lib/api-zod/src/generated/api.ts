@@ -6422,3 +6422,1999 @@ export const UndoClaimChainLastResponse = zod.object({
 })
 
 
+/**
+ * @summary List fixed cameras and assignable fields for administrators
+ */
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftYMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightYMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightYMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftYMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const ListAdminCameraSetupCamerasResponse = zod.object({
+  "cameras": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(listAdminCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string(),
+  "cameraId": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Add a fixed camera to a field
+ */
+export const createAdminCameraSetupCameraBodyIdRegExp = new RegExp('^camera[1-9][0-9]{0,2}$');
+export const createAdminCameraSetupCameraBodyNameMax = 120;
+
+export const createAdminCameraSetupCameraBodyModelMax = 120;
+
+export const createAdminCameraSetupCameraBodyHostMax = 253;
+
+
+
+
+export const CreateAdminCameraSetupCameraBody = zod.object({
+  "id": zod.string().regex(createAdminCameraSetupCameraBodyIdRegExp),
+  "name": zod.string().min(1).max(createAdminCameraSetupCameraBodyNameMax),
+  "model": zod.string().max(createAdminCameraSetupCameraBodyModelMax).nullish(),
+  "host": zod.string().max(createAdminCameraSetupCameraBodyHostMax).nullish(),
+  "fieldId": zod.number().min(1)
+})
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const CreateAdminCameraSetupCameraResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(createAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary List cameras belonging to the signed-in owner's fields
+ */
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftYMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightYMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightYMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftYMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const ListOwnerCameraSetupCamerasResponse = zod.object({
+  "cameras": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(listOwnerCameraSetupCamerasResponseCamerasItemCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string(),
+  "cameraId": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Read a fixed camera's saved setup
+ */
+export const getAdminCameraSetupCameraPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupCameraParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupCameraPathCameraIdRegExp)
+})
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const GetAdminCameraSetupCameraResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(getAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Save camera setup progress and measurements
+ */
+export const updateAdminCameraSetupCameraPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const UpdateAdminCameraSetupCameraParams = zod.object({
+  "cameraId": zod.coerce.string().regex(updateAdminCameraSetupCameraPathCameraIdRegExp)
+})
+
+export const updateAdminCameraSetupCameraBodyNameMax = 120;
+
+export const updateAdminCameraSetupCameraBodyModelMax = 120;
+
+export const updateAdminCameraSetupCameraBodyHostMax = 253;
+
+export const updateAdminCameraSetupCameraBodyFirmwareMax = 120;
+
+
+export const updateAdminCameraSetupCameraBodyFieldLengthMMin = 15;
+export const updateAdminCameraSetupCameraBodyFieldLengthMMax = 120;
+
+export const updateAdminCameraSetupCameraBodyFieldWidthMMin = 10;
+export const updateAdminCameraSetupCameraBodyFieldWidthMMax = 90;
+
+export const updateAdminCameraSetupCameraBodyCameraHeightMMax = 20;
+
+export const updateAdminCameraSetupCameraBodyDistanceFromTouchlineMMin = 0;
+export const updateAdminCameraSetupCameraBodyDistanceFromTouchlineMMax = 100;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneNearLeftXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneNearLeftYMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneNearRightXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneNearRightYMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneFarRightXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneFarRightYMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneFarLeftXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneFarLeftYMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const UpdateAdminCameraSetupCameraBody = zod.object({
+  "name": zod.string().min(1).max(updateAdminCameraSetupCameraBodyNameMax).optional(),
+  "model": zod.string().max(updateAdminCameraSetupCameraBodyModelMax).nullish(),
+  "host": zod.string().max(updateAdminCameraSetupCameraBodyHostMax).nullish(),
+  "firmware": zod.string().max(updateAdminCameraSetupCameraBodyFirmwareMax).nullish(),
+  "fieldId": zod.number().min(1).optional(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullish(),
+  "fieldLengthM": zod.number().min(updateAdminCameraSetupCameraBodyFieldLengthMMin).max(updateAdminCameraSetupCameraBodyFieldLengthMMax).nullish(),
+  "fieldWidthM": zod.number().min(updateAdminCameraSetupCameraBodyFieldWidthMMin).max(updateAdminCameraSetupCameraBodyFieldWidthMMax).nullish(),
+  "cameraHeightM": zod.number().min(1).max(updateAdminCameraSetupCameraBodyCameraHeightMMax).nullish(),
+  "distanceFromTouchlineM": zod.number().min(updateAdminCameraSetupCameraBodyDistanceFromTouchlineMMin).max(updateAdminCameraSetupCameraBodyDistanceFromTouchlineMMax).nullish(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]).optional()
+})
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const UpdateAdminCameraSetupCameraResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(updateAdminCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Read a camera setup for one of the owner's fields
+ */
+export const getOwnerCameraSetupCameraPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupCameraParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupCameraPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupCameraQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const GetOwnerCameraSetupCameraResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(getOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Save setup progress for the owner's camera
+ */
+export const updateOwnerCameraSetupCameraPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const UpdateOwnerCameraSetupCameraParams = zod.object({
+  "cameraId": zod.coerce.string().regex(updateOwnerCameraSetupCameraPathCameraIdRegExp)
+})
+
+
+
+
+export const UpdateOwnerCameraSetupCameraQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const updateOwnerCameraSetupCameraBodyNameMax = 120;
+
+export const updateOwnerCameraSetupCameraBodyModelMax = 120;
+
+export const updateOwnerCameraSetupCameraBodyHostMax = 253;
+
+export const updateOwnerCameraSetupCameraBodyFirmwareMax = 120;
+
+
+export const updateOwnerCameraSetupCameraBodyFieldLengthMMin = 15;
+export const updateOwnerCameraSetupCameraBodyFieldLengthMMax = 120;
+
+export const updateOwnerCameraSetupCameraBodyFieldWidthMMin = 10;
+export const updateOwnerCameraSetupCameraBodyFieldWidthMMax = 90;
+
+export const updateOwnerCameraSetupCameraBodyCameraHeightMMax = 20;
+
+export const updateOwnerCameraSetupCameraBodyDistanceFromTouchlineMMin = 0;
+export const updateOwnerCameraSetupCameraBodyDistanceFromTouchlineMMax = 100;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearLeftXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearLeftYMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearRightXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearRightYMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarRightXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarRightYMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarLeftXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarLeftYMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const UpdateOwnerCameraSetupCameraBody = zod.object({
+  "name": zod.string().min(1).max(updateOwnerCameraSetupCameraBodyNameMax).optional(),
+  "model": zod.string().max(updateOwnerCameraSetupCameraBodyModelMax).nullish(),
+  "host": zod.string().max(updateOwnerCameraSetupCameraBodyHostMax).nullish(),
+  "firmware": zod.string().max(updateOwnerCameraSetupCameraBodyFirmwareMax).nullish(),
+  "fieldId": zod.number().min(1).optional(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullish(),
+  "fieldLengthM": zod.number().min(updateOwnerCameraSetupCameraBodyFieldLengthMMin).max(updateOwnerCameraSetupCameraBodyFieldLengthMMax).nullish(),
+  "fieldWidthM": zod.number().min(updateOwnerCameraSetupCameraBodyFieldWidthMMin).max(updateOwnerCameraSetupCameraBodyFieldWidthMMax).nullish(),
+  "cameraHeightM": zod.number().min(1).max(updateOwnerCameraSetupCameraBodyCameraHeightMMax).nullish(),
+  "distanceFromTouchlineM": zod.number().min(updateOwnerCameraSetupCameraBodyDistanceFromTouchlineMMin).max(updateOwnerCameraSetupCameraBodyDistanceFromTouchlineMMax).nullish(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraBodyCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]).optional()
+})
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const UpdateOwnerCameraSetupCameraResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(updateOwnerCameraSetupCameraResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Read camera connection status from the control service
+ */
+export const getAdminCameraSetupStatusPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupStatusParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupStatusPathCameraIdRegExp)
+})
+
+export const GetAdminCameraSetupStatusResponse = zod.object({
+  "online": zod.boolean(),
+  "model": zod.string().nullable(),
+  "firmware": zod.string().nullable()
+})
+
+
+/**
+ * @summary Read an owned camera's connection status
+ */
+export const getOwnerCameraSetupStatusPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupStatusParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupStatusPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupStatusQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupStatusResponse = zod.object({
+  "online": zod.boolean(),
+  "model": zod.string().nullable(),
+  "firmware": zod.string().nullable()
+})
+
+
+/**
+ * @summary Proxy a camera panorama snapshot
+ */
+export const getAdminCameraSetupSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupSnapshotPathCameraIdRegExp)
+})
+
+export const GetAdminCameraSetupSnapshotResponse = zod.unknown()
+
+
+/**
+ * @summary Proxy an owned camera panorama snapshot
+ */
+export const getOwnerCameraSetupSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupSnapshotPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupSnapshotQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupSnapshotResponse = zod.unknown()
+
+
+/**
+ * @summary Detect pitch lines in a camera snapshot
+ */
+export const detectAdminCameraSetupLinesPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const DetectAdminCameraSetupLinesParams = zod.object({
+  "cameraId": zod.coerce.string().regex(detectAdminCameraSetupLinesPathCameraIdRegExp)
+})
+
+export const DetectAdminCameraSetupLinesBody = zod.object({
+
+})
+
+export const detectAdminCameraSetupLinesResponseCornersOneItemXMin = 0;
+
+export const detectAdminCameraSetupLinesResponseCornersOneItemYMin = 0;
+
+export const detectAdminCameraSetupLinesResponseCornersOneMin = 4;
+export const detectAdminCameraSetupLinesResponseCornersOneMax = 4;
+
+export const detectAdminCameraSetupLinesResponseHalfwayOneNearXMin = 0;
+
+export const detectAdminCameraSetupLinesResponseHalfwayOneNearYMin = 0;
+
+export const detectAdminCameraSetupLinesResponseHalfwayOneFarXMin = 0;
+
+export const detectAdminCameraSetupLinesResponseHalfwayOneFarYMin = 0;
+
+export const detectAdminCameraSetupLinesResponseConfidenceMin = 0;
+export const detectAdminCameraSetupLinesResponseConfidenceMax = 1;
+
+
+
+export const DetectAdminCameraSetupLinesResponse = zod.object({
+  "snapshotId": zod.string(),
+  "imageWidth": zod.number(),
+  "imageHeight": zod.number(),
+  "segments": zod.array(zod.record(zod.string(), zod.unknown())),
+  "corners": zod.union([zod.array(zod.object({
+  "x": zod.number().min(detectAdminCameraSetupLinesResponseCornersOneItemXMin),
+  "y": zod.number().min(detectAdminCameraSetupLinesResponseCornersOneItemYMin)
+})).min(detectAdminCameraSetupLinesResponseCornersOneMin).max(detectAdminCameraSetupLinesResponseCornersOneMax),zod.null()]),
+  "halfway": zod.union([zod.object({
+  "near": zod.object({
+  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearXMin),
+  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneNearYMin)
+}).optional(),
+  "far": zod.object({
+  "x": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarXMin),
+  "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarYMin)
+}).optional()
+}),zod.null()]),
+  "confidence": zod.number().min(detectAdminCameraSetupLinesResponseConfidenceMin).max(detectAdminCameraSetupLinesResponseConfidenceMax),
+  "warnings": zod.array(zod.string())
+})
+
+
+/**
+ * @summary Detect pitch lines in an owned camera snapshot
+ */
+export const detectOwnerCameraSetupLinesPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const DetectOwnerCameraSetupLinesParams = zod.object({
+  "cameraId": zod.coerce.string().regex(detectOwnerCameraSetupLinesPathCameraIdRegExp)
+})
+
+
+
+
+export const DetectOwnerCameraSetupLinesQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const DetectOwnerCameraSetupLinesBody = zod.object({
+
+})
+
+export const detectOwnerCameraSetupLinesResponseCornersOneItemXMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseCornersOneItemYMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseCornersOneMin = 4;
+export const detectOwnerCameraSetupLinesResponseCornersOneMax = 4;
+
+export const detectOwnerCameraSetupLinesResponseHalfwayOneNearXMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseHalfwayOneNearYMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseHalfwayOneFarXMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseHalfwayOneFarYMin = 0;
+
+export const detectOwnerCameraSetupLinesResponseConfidenceMin = 0;
+export const detectOwnerCameraSetupLinesResponseConfidenceMax = 1;
+
+
+
+export const DetectOwnerCameraSetupLinesResponse = zod.object({
+  "snapshotId": zod.string(),
+  "imageWidth": zod.number(),
+  "imageHeight": zod.number(),
+  "segments": zod.array(zod.record(zod.string(), zod.unknown())),
+  "corners": zod.union([zod.array(zod.object({
+  "x": zod.number().min(detectOwnerCameraSetupLinesResponseCornersOneItemXMin),
+  "y": zod.number().min(detectOwnerCameraSetupLinesResponseCornersOneItemYMin)
+})).min(detectOwnerCameraSetupLinesResponseCornersOneMin).max(detectOwnerCameraSetupLinesResponseCornersOneMax),zod.null()]),
+  "halfway": zod.union([zod.object({
+  "near": zod.object({
+  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearXMin),
+  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneNearYMin)
+}).optional(),
+  "far": zod.object({
+  "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarXMin),
+  "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarYMin)
+}).optional()
+}),zod.null()]),
+  "confidence": zod.number().min(detectOwnerCameraSetupLinesResponseConfidenceMin).max(detectOwnerCameraSetupLinesResponseConfidenceMax),
+  "warnings": zod.array(zod.string())
+})
+
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+export const getAdminCameraSetupDetectedSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupDetectedSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupDetectedSnapshotPathCameraIdRegExp),
+  "snapshotId": zod.coerce.string()
+})
+
+export const GetAdminCameraSetupDetectedSnapshotResponse = zod.unknown()
+
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+export const getOwnerCameraSetupDetectedSnapshotPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupDetectedSnapshotParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupDetectedSnapshotPathCameraIdRegExp),
+  "snapshotId": zod.coerce.string()
+})
+
+
+
+
+export const GetOwnerCameraSetupDetectedSnapshotQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupDetectedSnapshotResponse = zod.unknown()
+
+
+/**
+ * @summary Read stream, recording, and camera health
+ */
+export const getAdminCameraSetupHealthPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupHealthParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupHealthPathCameraIdRegExp)
+})
+
+export const GetAdminCameraSetupHealthResponse = zod.object({
+  "online": zod.boolean(),
+  "firmware": zod.string().nullable(),
+  "mainStream": zod.object({
+  "width": zod.number(),
+  "height": zod.number(),
+  "fps": zod.number(),
+  "bitrateKbps": zod.number()
+}),
+  "measured": zod.union([zod.object({
+  "fpsOut": zod.number(),
+  "dropPct": zod.number(),
+  "windowS": zod.number(),
+  "at": zod.coerce.date()
+}),zod.null()]),
+  "recording": zod.object({
+  "lastFileAgeS": zod.number().nullable(),
+  "scheduleText": zod.string().nullable()
+}),
+  "live": zod.object({
+  "playing": zod.boolean(),
+  "advancing": zod.boolean(),
+  "url": zod.string().nullable()
+}),
+  "profile": zod.string().nullable()
+})
+
+
+/**
+ * @summary Read health for an owned camera
+ */
+export const getOwnerCameraSetupHealthPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupHealthParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupHealthPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupHealthQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupHealthResponse = zod.object({
+  "online": zod.boolean(),
+  "firmware": zod.string().nullable(),
+  "mainStream": zod.object({
+  "width": zod.number(),
+  "height": zod.number(),
+  "fps": zod.number(),
+  "bitrateKbps": zod.number()
+}),
+  "measured": zod.union([zod.object({
+  "fpsOut": zod.number(),
+  "dropPct": zod.number(),
+  "windowS": zod.number(),
+  "at": zod.coerce.date()
+}),zod.null()]),
+  "recording": zod.object({
+  "lastFileAgeS": zod.number().nullable(),
+  "scheduleText": zod.string().nullable()
+}),
+  "live": zod.object({
+  "playing": zod.boolean(),
+  "advancing": zod.boolean(),
+  "url": zod.string().nullable()
+}),
+  "profile": zod.string().nullable()
+})
+
+
+/**
+ * @summary List all available camera quality profiles
+ */
+export const getAdminCameraSetupProfilesPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupProfilesParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupProfilesPathCameraIdRegExp)
+})
+
+export const GetAdminCameraSetupProfilesResponse = zod.object({
+  "current": zod.string().nullable(),
+  "recommended": zod.string().nullable(),
+  "profiles": zod.array(zod.object({
+  "id": zod.string(),
+  "label": zod.string(),
+  "fps": zod.number(),
+  "bitrateMbps": zod.number(),
+  "shutterMs": zod.number(),
+  "status": zod.enum(['tested', 'untested', 'unsupported']),
+  "result": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()])
+}))
+})
+
+
+/**
+ * @summary List tested camera profiles for an owned camera
+ */
+export const getOwnerCameraSetupProfilesPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupProfilesParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupProfilesPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupProfilesQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupProfilesResponse = zod.object({
+  "current": zod.string().nullable(),
+  "recommended": zod.string().nullable(),
+  "profiles": zod.array(zod.object({
+  "id": zod.string(),
+  "label": zod.string(),
+  "fps": zod.number(),
+  "bitrateMbps": zod.number(),
+  "shutterMs": zod.number(),
+  "status": zod.enum(['tested', 'untested', 'unsupported']),
+  "result": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()])
+}))
+})
+
+
+/**
+ * @summary Apply a camera quality profile
+ */
+export const applyAdminCameraSetupProfilePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const ApplyAdminCameraSetupProfileParams = zod.object({
+  "cameraId": zod.coerce.string().regex(applyAdminCameraSetupProfilePathCameraIdRegExp)
+})
+
+export const applyAdminCameraSetupProfileBodyIdMax = 120;
+
+
+
+export const ApplyAdminCameraSetupProfileBody = zod.object({
+  "id": zod.string().min(1).max(applyAdminCameraSetupProfileBodyIdMax)
+})
+
+export const ApplyAdminCameraSetupProfileResponse = zod.object({
+  "ok": zod.boolean(),
+  "applied": zod.boolean(),
+  "readback": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "message": zod.string().nullable()
+})
+
+
+/**
+ * @summary Apply a tested quality profile to an owned camera
+ */
+export const applyOwnerCameraSetupProfilePathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const ApplyOwnerCameraSetupProfileParams = zod.object({
+  "cameraId": zod.coerce.string().regex(applyOwnerCameraSetupProfilePathCameraIdRegExp)
+})
+
+
+
+
+export const ApplyOwnerCameraSetupProfileQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const applyOwnerCameraSetupProfileBodyIdMax = 120;
+
+
+
+export const ApplyOwnerCameraSetupProfileBody = zod.object({
+  "id": zod.string().min(1).max(applyOwnerCameraSetupProfileBodyIdMax)
+})
+
+export const ApplyOwnerCameraSetupProfileResponse = zod.object({
+  "ok": zod.boolean(),
+  "applied": zod.boolean(),
+  "readback": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "message": zod.string().nullable()
+})
+
+
+/**
+ * @summary Fit a pitch model from the marked snapshot points
+ */
+export const fitAdminCameraSetupPitchPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const FitAdminCameraSetupPitchParams = zod.object({
+  "cameraId": zod.coerce.string().regex(fitAdminCameraSetupPitchPathCameraIdRegExp)
+})
+
+export const fitAdminCameraSetupPitchBodySnapshotIdMax = 160;
+
+export const fitAdminCameraSetupPitchBodyPointsNearLeftXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsNearLeftYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsNearRightXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsNearRightYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsFarRightXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsFarRightYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsFarLeftXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsFarLeftYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsHalfwayNearOneXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsHalfwayNearOneYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsHalfwayFarOneXMin = 0;
+
+export const fitAdminCameraSetupPitchBodyPointsHalfwayFarOneYMin = 0;
+
+export const fitAdminCameraSetupPitchBodyLengthMMin = 15;
+export const fitAdminCameraSetupPitchBodyLengthMMax = 120;
+
+export const fitAdminCameraSetupPitchBodyWidthMMin = 10;
+export const fitAdminCameraSetupPitchBodyWidthMMax = 90;
+
+export const fitAdminCameraSetupPitchBodyCameraHeightMMax = 20;
+
+export const fitAdminCameraSetupPitchBodyDistanceFromTouchlineMMin = 0;
+export const fitAdminCameraSetupPitchBodyDistanceFromTouchlineMMax = 100;
+
+
+
+export const FitAdminCameraSetupPitchBody = zod.object({
+  "snapshotId": zod.string().min(1).max(fitAdminCameraSetupPitchBodySnapshotIdMax),
+  "points": zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsNearLeftXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsNearRightXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsFarRightXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsFarLeftXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsHalfwayNearOneXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(fitAdminCameraSetupPitchBodyPointsHalfwayFarOneXMin),
+  "y": zod.number().min(fitAdminCameraSetupPitchBodyPointsHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),
+  "lengthM": zod.number().min(fitAdminCameraSetupPitchBodyLengthMMin).max(fitAdminCameraSetupPitchBodyLengthMMax),
+  "widthM": zod.number().min(fitAdminCameraSetupPitchBodyWidthMMin).max(fitAdminCameraSetupPitchBodyWidthMMax),
+  "cameraHeightM": zod.number().min(1).max(fitAdminCameraSetupPitchBodyCameraHeightMMax),
+  "distanceFromTouchlineM": zod.number().min(fitAdminCameraSetupPitchBodyDistanceFromTouchlineMMin).max(fitAdminCameraSetupPitchBodyDistanceFromTouchlineMMax).optional()
+})
+
+export const fitAdminCameraSetupPitchResponseErrorPxMin = 0;
+
+
+
+export const FitAdminCameraSetupPitchResponse = zod.object({
+  "ok": zod.boolean(),
+  "pitchModel": zod.record(zod.string(), zod.unknown()),
+  "errorPx": zod.number().min(fitAdminCameraSetupPitchResponseErrorPxMin),
+  "warnings": zod.array(zod.string()),
+  "overlayJpegBase64": zod.string(),
+  "placement": zod.record(zod.string(), zod.unknown())
+})
+
+
+/**
+ * @summary Fit a pitch model for an owned camera
+ */
+export const fitOwnerCameraSetupPitchPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const FitOwnerCameraSetupPitchParams = zod.object({
+  "cameraId": zod.coerce.string().regex(fitOwnerCameraSetupPitchPathCameraIdRegExp)
+})
+
+
+
+
+export const FitOwnerCameraSetupPitchQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const fitOwnerCameraSetupPitchBodySnapshotIdMax = 160;
+
+export const fitOwnerCameraSetupPitchBodyPointsNearLeftXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsNearLeftYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsNearRightXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsNearRightYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsFarRightXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsFarRightYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsFarLeftXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsFarLeftYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsHalfwayNearOneXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsHalfwayNearOneYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsHalfwayFarOneXMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyPointsHalfwayFarOneYMin = 0;
+
+export const fitOwnerCameraSetupPitchBodyLengthMMin = 15;
+export const fitOwnerCameraSetupPitchBodyLengthMMax = 120;
+
+export const fitOwnerCameraSetupPitchBodyWidthMMin = 10;
+export const fitOwnerCameraSetupPitchBodyWidthMMax = 90;
+
+export const fitOwnerCameraSetupPitchBodyCameraHeightMMax = 20;
+
+export const fitOwnerCameraSetupPitchBodyDistanceFromTouchlineMMin = 0;
+export const fitOwnerCameraSetupPitchBodyDistanceFromTouchlineMMax = 100;
+
+
+
+export const FitOwnerCameraSetupPitchBody = zod.object({
+  "snapshotId": zod.string().min(1).max(fitOwnerCameraSetupPitchBodySnapshotIdMax),
+  "points": zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsNearLeftXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsNearRightXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsFarRightXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsFarLeftXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsHalfwayNearOneXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(fitOwnerCameraSetupPitchBodyPointsHalfwayFarOneXMin),
+  "y": zod.number().min(fitOwnerCameraSetupPitchBodyPointsHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),
+  "lengthM": zod.number().min(fitOwnerCameraSetupPitchBodyLengthMMin).max(fitOwnerCameraSetupPitchBodyLengthMMax),
+  "widthM": zod.number().min(fitOwnerCameraSetupPitchBodyWidthMMin).max(fitOwnerCameraSetupPitchBodyWidthMMax),
+  "cameraHeightM": zod.number().min(1).max(fitOwnerCameraSetupPitchBodyCameraHeightMMax),
+  "distanceFromTouchlineM": zod.number().min(fitOwnerCameraSetupPitchBodyDistanceFromTouchlineMMin).max(fitOwnerCameraSetupPitchBodyDistanceFromTouchlineMMax).optional()
+})
+
+export const fitOwnerCameraSetupPitchResponseErrorPxMin = 0;
+
+
+
+export const FitOwnerCameraSetupPitchResponse = zod.object({
+  "ok": zod.boolean(),
+  "pitchModel": zod.record(zod.string(), zod.unknown()),
+  "errorPx": zod.number().min(fitOwnerCameraSetupPitchResponseErrorPxMin),
+  "warnings": zod.array(zod.string()),
+  "overlayJpegBase64": zod.string(),
+  "placement": zod.record(zod.string(), zod.unknown())
+})
+
+
+/**
+ * @summary Save the fitted pitch model and its private overlay
+ */
+export const saveAdminCameraSetupCalibrationPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const SaveAdminCameraSetupCalibrationParams = zod.object({
+  "cameraId": zod.coerce.string().regex(saveAdminCameraSetupCalibrationPathCameraIdRegExp)
+})
+
+export const saveAdminCameraSetupCalibrationBodyPointsNearLeftXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsNearLeftYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsNearRightXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsNearRightYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsFarRightXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsFarRightYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsFarLeftXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsFarLeftYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsHalfwayNearOneXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsHalfwayNearOneYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsHalfwayFarOneXMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyPointsHalfwayFarOneYMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyLengthMMin = 15;
+export const saveAdminCameraSetupCalibrationBodyLengthMMax = 120;
+
+export const saveAdminCameraSetupCalibrationBodyWidthMMin = 10;
+export const saveAdminCameraSetupCalibrationBodyWidthMMax = 90;
+
+export const saveAdminCameraSetupCalibrationBodyCameraHeightMMax = 20;
+
+export const saveAdminCameraSetupCalibrationBodyDistanceFromTouchlineMMin = 0;
+export const saveAdminCameraSetupCalibrationBodyDistanceFromTouchlineMMax = 100;
+
+export const saveAdminCameraSetupCalibrationBodyErrorPxMin = 0;
+
+export const saveAdminCameraSetupCalibrationBodyOverlayJpegBase64Max = 8000000;
+
+
+
+export const SaveAdminCameraSetupCalibrationBody = zod.object({
+  "pitchModel": zod.record(zod.string(), zod.unknown()),
+  "points": zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsNearLeftXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsNearRightXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsFarRightXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsFarLeftXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsHalfwayNearOneXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsHalfwayFarOneXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationBodyPointsHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),
+  "lengthM": zod.number().min(saveAdminCameraSetupCalibrationBodyLengthMMin).max(saveAdminCameraSetupCalibrationBodyLengthMMax),
+  "widthM": zod.number().min(saveAdminCameraSetupCalibrationBodyWidthMMin).max(saveAdminCameraSetupCalibrationBodyWidthMMax),
+  "cameraHeightM": zod.number().min(1).max(saveAdminCameraSetupCalibrationBodyCameraHeightMMax),
+  "distanceFromTouchlineM": zod.number().min(saveAdminCameraSetupCalibrationBodyDistanceFromTouchlineMMin).max(saveAdminCameraSetupCalibrationBodyDistanceFromTouchlineMMax).nullish(),
+  "errorPx": zod.number().min(saveAdminCameraSetupCalibrationBodyErrorPxMin),
+  "overlayJpegBase64": zod.string().max(saveAdminCameraSetupCalibrationBodyOverlayJpegBase64Max)
+})
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const SaveAdminCameraSetupCalibrationResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(saveAdminCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Save a fitted pitch model for an owned camera
+ */
+export const saveOwnerCameraSetupCalibrationPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const SaveOwnerCameraSetupCalibrationParams = zod.object({
+  "cameraId": zod.coerce.string().regex(saveOwnerCameraSetupCalibrationPathCameraIdRegExp)
+})
+
+
+
+
+export const SaveOwnerCameraSetupCalibrationQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const saveOwnerCameraSetupCalibrationBodyPointsNearLeftXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsNearLeftYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsNearRightXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsNearRightYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsFarRightXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsFarRightYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsFarLeftXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsFarLeftYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsHalfwayNearOneXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsHalfwayNearOneYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsHalfwayFarOneXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyPointsHalfwayFarOneYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyLengthMMin = 15;
+export const saveOwnerCameraSetupCalibrationBodyLengthMMax = 120;
+
+export const saveOwnerCameraSetupCalibrationBodyWidthMMin = 10;
+export const saveOwnerCameraSetupCalibrationBodyWidthMMax = 90;
+
+export const saveOwnerCameraSetupCalibrationBodyCameraHeightMMax = 20;
+
+export const saveOwnerCameraSetupCalibrationBodyDistanceFromTouchlineMMin = 0;
+export const saveOwnerCameraSetupCalibrationBodyDistanceFromTouchlineMMax = 100;
+
+export const saveOwnerCameraSetupCalibrationBodyErrorPxMin = 0;
+
+export const saveOwnerCameraSetupCalibrationBodyOverlayJpegBase64Max = 8000000;
+
+
+
+export const SaveOwnerCameraSetupCalibrationBody = zod.object({
+  "pitchModel": zod.record(zod.string(), zod.unknown()),
+  "points": zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsNearLeftXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsNearRightXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsFarRightXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsFarLeftXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsHalfwayNearOneXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsHalfwayFarOneXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationBodyPointsHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),
+  "lengthM": zod.number().min(saveOwnerCameraSetupCalibrationBodyLengthMMin).max(saveOwnerCameraSetupCalibrationBodyLengthMMax),
+  "widthM": zod.number().min(saveOwnerCameraSetupCalibrationBodyWidthMMin).max(saveOwnerCameraSetupCalibrationBodyWidthMMax),
+  "cameraHeightM": zod.number().min(1).max(saveOwnerCameraSetupCalibrationBodyCameraHeightMMax),
+  "distanceFromTouchlineM": zod.number().min(saveOwnerCameraSetupCalibrationBodyDistanceFromTouchlineMMin).max(saveOwnerCameraSetupCalibrationBodyDistanceFromTouchlineMMax).nullish(),
+  "errorPx": zod.number().min(saveOwnerCameraSetupCalibrationBodyErrorPxMin),
+  "overlayJpegBase64": zod.string().max(saveOwnerCameraSetupCalibrationBodyOverlayJpegBase64Max)
+})
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const SaveOwnerCameraSetupCalibrationResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(saveOwnerCameraSetupCalibrationResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Proxy a saved private calibration overlay
+ */
+export const getAdminCameraSetupOverlayPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetAdminCameraSetupOverlayParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getAdminCameraSetupOverlayPathCameraIdRegExp)
+})
+
+export const GetAdminCameraSetupOverlayResponse = zod.unknown()
+
+
+/**
+ * @summary Proxy an owned camera's saved calibration overlay
+ */
+export const getOwnerCameraSetupOverlayPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const GetOwnerCameraSetupOverlayParams = zod.object({
+  "cameraId": zod.coerce.string().regex(getOwnerCameraSetupOverlayPathCameraIdRegExp)
+})
+
+
+
+
+export const GetOwnerCameraSetupOverlayQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const GetOwnerCameraSetupOverlayResponse = zod.unknown()
+
+
+/**
+ * @summary Mark an administrator camera setup complete
+ */
+export const finishAdminCameraSetupPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const FinishAdminCameraSetupParams = zod.object({
+  "cameraId": zod.coerce.string().regex(finishAdminCameraSetupPathCameraIdRegExp)
+})
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const finishAdminCameraSetupResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const FinishAdminCameraSetupResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(finishAdminCameraSetupResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Complete setup for an owned camera
+ */
+export const finishOwnerCameraSetupPathCameraIdRegExp = new RegExp('^[A-Za-z0-9._-]{1,64}$');
+
+
+export const FinishOwnerCameraSetupParams = zod.object({
+  "cameraId": zod.coerce.string().regex(finishOwnerCameraSetupPathCameraIdRegExp)
+})
+
+
+
+
+export const FinishOwnerCameraSetupQueryParams = zod.object({
+  "fieldId": zod.coerce.number().min(1).optional()
+})
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const FinishOwnerCameraSetupResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(finishOwnerCameraSetupResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+

@@ -125,7 +125,11 @@ export async function controlFetch(
   let body: unknown = null;
   const ct = res.headers.get("content-type") ?? "";
   try {
-    body = ct.includes("application/json") ? await res.json() : await res.text();
+    body = ct.includes("application/json")
+      ? await res.json()
+      : ct.startsWith("image/")
+        ? Buffer.from(await res.arrayBuffer())
+        : await res.text();
   } catch { /* non-JSON body */ }
 
   return { ok: res.ok, status: res.status, body };

@@ -1,6 +1,7 @@
-import { pgTable, text, jsonb, timestamp, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, jsonb, timestamp, integer, real } from "drizzle-orm/pg-core";
 
 import type { TrackingPitchModel } from "./claimMatch";
+import { fieldsTable } from "./fields";
 
 /**
  * A physical camera, and the calibration that belongs to it.
@@ -29,6 +30,20 @@ export const camerasTable = pgTable("cameras", {
   pitchModel: jsonb("pitch_model").$type<TrackingPitchModel>(),
   pitchModelUpdatedAt: timestamp("pitch_model_updated_at", { withTimezone: true }),
   pitchModelUpdatedBy: integer("pitch_model_updated_by"),
+  model: text("model"),
+  host: text("host"),
+  firmware: text("firmware"),
+  fieldId: integer("field_id").references(() => fieldsTable.id, { onDelete: "set null" }),
+  fieldLengthM: real("field_length_m"),
+  fieldWidthM: real("field_width_m"),
+  cameraHeightM: real("camera_height_m"),
+  distanceFromTouchlineM: real("distance_from_touchline_m"),
+  calibrationPoints: jsonb("calibration_points").$type<Record<string, { x: number; y: number }>>(),
+  calibrationOverlayUrl: text("calibration_overlay_url"),
+  calibrationErrorPx: real("calibration_error_px"),
+  qualityProfile: text("quality_profile"),
+  onboardingStep: text("onboarding_step"),
+  onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

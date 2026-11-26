@@ -1,0 +1,14 @@
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "model" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "host" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "firmware" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "field_id" integer CONSTRAINT "cameras_field_id_fields_id_fk" REFERENCES "fields"("id") ON DELETE SET NULL;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "field_length_m" real;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "field_width_m" real;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "camera_height_m" real;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "distance_from_touchline_m" real;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "calibration_points" jsonb;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "calibration_overlay_url" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "calibration_error_px" real;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "quality_profile" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
+ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "onboarded_at" timestamp with time zone;

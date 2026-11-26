@@ -47,6 +47,8 @@ tags:
     description: Field owner footage console
   - name: streaming
     description: Social stream controls
+  - name: cameraSetup
+    description: Fixed-camera setup and health checks
 
 paths:
   /admin/reviewer-sign-in-links:
@@ -5472,8 +5474,956 @@ paths:
         "404":
           description: Recording or tracking bundle not found
 
+  /admin/camera-setup/cameras:
+    get:
+      operationId: listAdminCameraSetupCameras
+      tags: [cameraSetup]
+      summary: List fixed cameras and assignable fields for administrators
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Cameras and fields available to administrators
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCameraSetupList"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+    post:
+      operationId: createAdminCameraSetupCamera
+      tags: [cameraSetup]
+      summary: Add a fixed camera to a field
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCameraSetupCameraInput"
+      responses:
+        "201":
+          description: Camera added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "400": { description: Invalid camera details }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "409": { description: Camera or field assignment conflict }
+
+  /owner/camera-setup/cameras:
+    get:
+      operationId: listOwnerCameraSetupCameras
+      tags: [cameraSetup]
+      summary: List cameras belonging to the signed-in owner's fields
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Cameras for fields owned by the signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerCameraSetupList"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+
+  /admin/camera-setup/{cameraId}:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupCamera
+      tags: [cameraSetup]
+      summary: Read a fixed camera's saved setup
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Camera setup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "404": { description: Camera not found }
+    patch:
+      operationId: updateAdminCameraSetupCamera
+      tags: [cameraSetup]
+      summary: Save camera setup progress and measurements
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCameraSetupCameraInput"
+      responses:
+        "200":
+          description: Updated camera setup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "400": { description: Invalid setup details }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "404": { description: Camera or field not found }
+        "409": { description: Field assignment conflict }
+
+  /owner/camera-setup/{cameraId}:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupCamera
+      tags: [cameraSetup]
+      summary: Read a camera setup for one of the owner's fields
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Camera setup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "404": { description: Camera is not assigned to an owned field }
+    patch:
+      operationId: updateOwnerCameraSetupCamera
+      tags: [cameraSetup]
+      summary: Save setup progress for the owner's camera
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCameraSetupCameraInput"
+      responses:
+        "200":
+          description: Updated camera setup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "400": { description: Invalid setup details }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "404": { description: Camera is not assigned to an owned field }
+
+  /admin/camera-setup/{cameraId}/status:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupStatus
+      tags: [cameraSetup]
+      summary: Read camera connection status from the control service
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Connection status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupStatus"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/status:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupStatus
+      tags: [cameraSetup]
+      summary: Read an owned camera's connection status
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Connection status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupStatus"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "404": { description: Camera is not assigned to an owned field }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/snapshot:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupSnapshot
+      tags: [cameraSetup]
+      summary: Proxy a camera panorama snapshot
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG snapshot proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/snapshot:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupSnapshot
+      tags: [cameraSetup]
+      summary: Proxy an owned camera panorama snapshot
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG snapshot proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/detect-lines:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: detectAdminCameraSetupLines
+      tags: [cameraSetup]
+      summary: Detect pitch lines in a camera snapshot
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: Detected lines and an editable snapshot identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupLineDetection"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/detect-lines:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: detectOwnerCameraSetupLines
+      tags: [cameraSetup]
+      summary: Detect pitch lines in an owned camera snapshot
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: Detected lines and an editable snapshot identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupLineDetection"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/snapshot/{snapshotId}:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - name: snapshotId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getAdminCameraSetupDetectedSnapshot
+      tags: [cameraSetup]
+      summary: Proxy the exact frame used for line detection
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG snapshot proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/snapshot/{snapshotId}:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+      - name: snapshotId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getOwnerCameraSetupDetectedSnapshot
+      tags: [cameraSetup]
+      summary: Proxy the exact frame used for line detection
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG snapshot proxied through the API
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/health:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupHealth
+      tags: [cameraSetup]
+      summary: Read stream, recording, and camera health
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Current camera health
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupHealth"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/health:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupHealth
+      tags: [cameraSetup]
+      summary: Read health for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Current camera health
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupHealth"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/profiles:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupProfiles
+      tags: [cameraSetup]
+      summary: List all available camera quality profiles
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Tested and untested profiles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupProfiles"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/profiles:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupProfiles
+      tags: [cameraSetup]
+      summary: List tested camera profiles for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Profiles tested for this camera
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupProfiles"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/profile:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: applyAdminCameraSetupProfile
+      tags: [cameraSetup]
+      summary: Apply a camera quality profile
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupApplyProfileInput"
+      responses:
+        "200":
+          description: Camera read-back and whether the profile was applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupApplyProfileResult"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/profile:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: applyOwnerCameraSetupProfile
+      tags: [cameraSetup]
+      summary: Apply a tested quality profile to an owned camera
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupApplyProfileInput"
+      responses:
+        "200":
+          description: Camera read-back and whether the profile was applied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupApplyProfileResult"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/fit:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: fitAdminCameraSetupPitch
+      tags: [cameraSetup]
+      summary: Fit a pitch model from the marked snapshot points
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupFitInput"
+      responses:
+        "200":
+          description: Fit result and preview overlay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupFitResult"
+        "400": { description: Invalid marked points or dimensions }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/fit:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: fitOwnerCameraSetupPitch
+      tags: [cameraSetup]
+      summary: Fit a pitch model for an owned camera
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupFitInput"
+      responses:
+        "200":
+          description: Fit result and preview overlay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupFitResult"
+        "400": { description: Invalid marked points or dimensions }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
+  /admin/camera-setup/{cameraId}/calibration:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    put:
+      operationId: saveAdminCameraSetupCalibration
+      tags: [cameraSetup]
+      summary: Save the fitted pitch model and its private overlay
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveCameraSetupCalibrationInput"
+      responses:
+        "200":
+          description: Saved calibration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "400": { description: Invalid calibration }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "503": { description: Private image storage is unavailable }
+  /owner/camera-setup/{cameraId}/calibration:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    put:
+      operationId: saveOwnerCameraSetupCalibration
+      tags: [cameraSetup]
+      summary: Save a fitted pitch model for an owned camera
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveCameraSetupCalibrationInput"
+      responses:
+        "200":
+          description: Saved calibration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "400": { description: Invalid calibration }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "503": { description: Private image storage is unavailable }
+
+  /admin/camera-setup/{cameraId}/overlay:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    get:
+      operationId: getAdminCameraSetupOverlay
+      tags: [cameraSetup]
+      summary: Proxy a saved private calibration overlay
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG calibration overlay proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "404": { description: Overlay not found }
+  /owner/camera-setup/{cameraId}/overlay:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    get:
+      operationId: getOwnerCameraSetupOverlay
+      tags: [cameraSetup]
+      summary: Proxy an owned camera's saved calibration overlay
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: JPEG calibration overlay proxied through the API
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "404": { description: Overlay not found }
+
+  /admin/camera-setup/{cameraId}/finish:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: finishAdminCameraSetup
+      tags: [cameraSetup]
+      summary: Mark an administrator camera setup complete
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Camera setup completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "409": { description: Calibration must be saved first }
+  /owner/camera-setup/{cameraId}/finish:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+      - $ref: "#/components/parameters/CameraSetupFieldId"
+    post:
+      operationId: finishOwnerCameraSetup
+      tags: [cameraSetup]
+      summary: Complete setup for an owned camera
+      security:
+        - clerkSession: []
+      responses:
+        "200":
+          description: Camera setup completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupCamera"
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "409": { description: Calibration must be saved first }
+
 components:
+  parameters:
+    CameraSetupCameraId:
+      name: cameraId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,64}$"
+    CameraSetupFieldId:
+      name: fieldId
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
   schemas:
+    CameraSetupPoint:
+      type: object
+      required: [x, y]
+      properties:
+        x: { type: number, minimum: 0 }
+        y: { type: number, minimum: 0 }
+
+    CameraSetupCalibrationPoints:
+      type: object
+      required: [nearLeft, nearRight, farRight, farLeft]
+      properties:
+        nearLeft: { $ref: "#/components/schemas/CameraSetupPoint" }
+        nearRight: { $ref: "#/components/schemas/CameraSetupPoint" }
+        farRight: { $ref: "#/components/schemas/CameraSetupPoint" }
+        farLeft: { $ref: "#/components/schemas/CameraSetupPoint" }
+        halfwayNear:
+          anyOf:
+            - $ref: "#/components/schemas/CameraSetupPoint"
+            - type: "null"
+        halfwayFar:
+          anyOf:
+            - $ref: "#/components/schemas/CameraSetupPoint"
+            - type: "null"
+
+    CameraSetupField:
+      type: object
+      required: [id, name, cameraId]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        cameraId: { type: ["string", "null"] }
+
+    CameraSetupCamera:
+      type: object
+      required: [id, name, model, host, firmware, fieldId, fieldName, fieldLengthM, fieldWidthM, cameraHeightM, distanceFromTouchlineM, calibrationPoints, calibrationOverlayUrl, calibrationErrorPx, qualityProfile, onboardingStep, onboardedAt, pitchModel, pitchModelUpdatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        model: { type: ["string", "null"] }
+        host: { type: ["string", "null"] }
+        firmware: { type: ["string", "null"] }
+        fieldId: { type: ["integer", "null"] }
+        fieldName: { type: ["string", "null"] }
+        fieldLengthM: { type: ["number", "null"] }
+        fieldWidthM: { type: ["number", "null"] }
+        cameraHeightM: { type: ["number", "null"] }
+        distanceFromTouchlineM: { type: ["number", "null"] }
+        calibrationPoints:
+          anyOf:
+            - $ref: "#/components/schemas/CameraSetupCalibrationPoints"
+            - type: "null"
+        calibrationOverlayUrl: { type: ["string", "null"] }
+        calibrationErrorPx: { type: ["number", "null"] }
+        qualityProfile: { type: ["string", "null"] }
+        onboardingStep:
+          type: ["string", "null"]
+          enum: [camera, connection, field, dimensions, fit, quality, watch, complete, null]
+        onboardedAt: { type: ["string", "null"], format: date-time }
+        pitchModel:
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: "null"
+        pitchModelUpdatedAt: { type: ["string", "null"], format: date-time }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+
+    AdminCameraSetupList:
+      type: object
+      required: [cameras, fields]
+      properties:
+        cameras:
+          type: array
+          items: { $ref: "#/components/schemas/CameraSetupCamera" }
+        fields:
+          type: array
+          items: { $ref: "#/components/schemas/CameraSetupField" }
+
+    OwnerCameraSetupList:
+      type: object
+      required: [cameras, fields]
+      properties:
+        cameras:
+          type: array
+          items: { $ref: "#/components/schemas/CameraSetupCamera" }
+        fields:
+          type: array
+          items: { $ref: "#/components/schemas/CameraSetupField" }
+
+    CreateCameraSetupCameraInput:
+      type: object
+      required: [id, name, fieldId]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: "^camera[1-9][0-9]{0,2}$" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        model: { type: ["string", "null"], maxLength: 120 }
+        host: { type: ["string", "null"], maxLength: 253 }
+        fieldId: { type: integer, minimum: 1 }
+
+    UpdateCameraSetupCameraInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        model: { type: ["string", "null"], maxLength: 120 }
+        host: { type: ["string", "null"], maxLength: 253 }
+        firmware: { type: ["string", "null"], maxLength: 120 }
+        fieldId: { type: integer, minimum: 1 }
+        onboardingStep:
+          type: ["string", "null"]
+          enum: [camera, connection, field, dimensions, fit, quality, watch, complete, null]
+        fieldLengthM: { type: ["number", "null"], minimum: 15, maximum: 120 }
+        fieldWidthM: { type: ["number", "null"], minimum: 10, maximum: 90 }
+        cameraHeightM: { type: ["number", "null"], minimum: 1, maximum: 20 }
+        distanceFromTouchlineM: { type: ["number", "null"], minimum: 0, maximum: 100 }
+        calibrationPoints:
+          anyOf:
+            - $ref: "#/components/schemas/CameraSetupCalibrationPoints"
+            - type: "null"
+
+    CameraSetupStatus:
+      type: object
+      required: [online, model, firmware]
+      properties:
+        online: { type: boolean }
+        model: { type: ["string", "null"] }
+        firmware: { type: ["string", "null"] }
+
+    CameraSetupLineDetection:
+      type: object
+      required: [snapshotId, imageWidth, imageHeight, segments, corners, halfway, confidence, warnings]
+      properties:
+        snapshotId: { type: string }
+        imageWidth: { type: number }
+        imageHeight: { type: number }
+        segments:
+          type: array
+          items: { type: object, additionalProperties: true }
+        corners:
+          anyOf:
+            - type: array
+              minItems: 4
+              maxItems: 4
+              items: { $ref: "#/components/schemas/CameraSetupPoint" }
+            - type: "null"
+        halfway:
+          anyOf:
+            - type: object
+              properties:
+                near: { $ref: "#/components/schemas/CameraSetupPoint" }
+                far: { $ref: "#/components/schemas/CameraSetupPoint" }
+              additionalProperties: false
+            - type: "null"
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        warnings:
+          type: array
+          items: { type: string }
+
+    CameraSetupFitInput:
+      type: object
+      required: [snapshotId, points, lengthM, widthM, cameraHeightM]
+      additionalProperties: false
+      properties:
+        snapshotId: { type: string, minLength: 1, maxLength: 160 }
+        points: { $ref: "#/components/schemas/CameraSetupCalibrationPoints" }
+        lengthM: { type: number, minimum: 15, maximum: 120 }
+        widthM: { type: number, minimum: 10, maximum: 90 }
+        cameraHeightM: { type: number, minimum: 1, maximum: 20 }
+        distanceFromTouchlineM: { type: number, minimum: 0, maximum: 100 }
+
+    CameraSetupFitResult:
+      type: object
+      required: [ok, pitchModel, errorPx, warnings, overlayJpegBase64, placement]
+      properties:
+        ok: { type: boolean }
+        pitchModel:
+          type: object
+          additionalProperties: true
+        errorPx: { type: number, minimum: 0 }
+        warnings:
+          type: array
+          items: { type: string }
+        overlayJpegBase64: { type: string, contentEncoding: base64 }
+        placement:
+          type: object
+          additionalProperties: true
+
+    SaveCameraSetupCalibrationInput:
+      type: object
+      required: [pitchModel, points, lengthM, widthM, cameraHeightM, errorPx, overlayJpegBase64]
+      additionalProperties: false
+      properties:
+        pitchModel: { type: object, additionalProperties: true }
+        points: { $ref: "#/components/schemas/CameraSetupCalibrationPoints" }
+        lengthM: { type: number, minimum: 15, maximum: 120 }
+        widthM: { type: number, minimum: 10, maximum: 90 }
+        cameraHeightM: { type: number, minimum: 1, maximum: 20 }
+        distanceFromTouchlineM: { type: ["number", "null"], minimum: 0, maximum: 100 }
+        errorPx: { type: number, minimum: 0 }
+        overlayJpegBase64: { type: string, contentEncoding: base64, maxLength: 8000000 }
+
+    CameraSetupHealth:
+      type: object
+      required: [online, firmware, mainStream, measured, recording, live, profile]
+      properties:
+        online: { type: boolean }
+        firmware: { type: ["string", "null"] }
+        mainStream:
+          type: object
+          required: [width, height, fps, bitrateKbps]
+          properties:
+            width: { type: number }
+            height: { type: number }
+            fps: { type: number }
+            bitrateKbps: { type: number }
+        measured:
+          anyOf:
+            - type: object
+              required: [fpsOut, dropPct, windowS, at]
+              properties:
+                fpsOut: { type: number }
+                dropPct: { type: number }
+                windowS: { type: number }
+                at: { type: string, format: date-time }
+            - type: "null"
+        recording:
+          type: object
+          required: [lastFileAgeS, scheduleText]
+          properties:
+            lastFileAgeS: { type: ["number", "null"] }
+            scheduleText: { type: ["string", "null"] }
+        live:
+          type: object
+          required: [playing, advancing, url]
+          properties:
+            playing: { type: boolean }
+            advancing: { type: boolean }
+            url: { type: ["string", "null"] }
+        profile: { type: ["string", "null"] }
+
+    CameraSetupProfile:
+      type: object
+      required: [id, label, fps, bitrateMbps, shutterMs, status, result]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        fps: { type: number }
+        bitrateMbps: { type: number }
+        shutterMs: { type: number }
+        status: { type: string, enum: [tested, untested, unsupported] }
+        result:
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: "null"
+
+    CameraSetupProfiles:
+      type: object
+      required: [current, recommended, profiles]
+      properties:
+        current: { type: ["string", "null"] }
+        recommended: { type: ["string", "null"] }
+        profiles:
+          type: array
+          items: { $ref: "#/components/schemas/CameraSetupProfile" }
+
+    CameraSetupApplyProfileInput:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string, minLength: 1, maxLength: 120 }
+
+    CameraSetupApplyProfileResult:
+      type: object
+      required: [ok, applied, readback, message]
+      properties:
+        ok: { type: boolean }
+        applied: { type: boolean }
+        readback:
+          anyOf:
+            - type: object
+              additionalProperties: true
+            - type: "null"
+        message: { type: ["string", "null"] }
+
     WeeklyHighlightClip:
       type: object
       required: [position, clipId, eventType, title, startTime, endTime, videoUrl, previewUrl, previewStart, previewEnd, downloadAvailable]

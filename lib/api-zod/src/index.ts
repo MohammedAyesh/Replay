@@ -7,6 +7,40 @@ export { ListAcademyConsoleRegistrationsParams } from "./generated/api";
 export type {
   ListAcademyConsoleRegistrationsParams as ListAcademyConsoleRegistrationsQuery,
 } from "./generated/types";
+export {
+  ApplyOwnerCameraSetupProfileParams,
+  DetectAdminCameraSetupLinesBody,
+  DetectOwnerCameraSetupLinesBody,
+  DetectOwnerCameraSetupLinesParams,
+  FinishOwnerCameraSetupParams,
+  FitOwnerCameraSetupPitchParams,
+  GetOwnerCameraSetupCameraParams,
+  GetOwnerCameraSetupDetectedSnapshotParams,
+  GetOwnerCameraSetupHealthParams,
+  GetOwnerCameraSetupOverlayParams,
+  GetOwnerCameraSetupProfilesParams,
+  GetOwnerCameraSetupSnapshotParams,
+  GetOwnerCameraSetupStatusParams,
+  SaveOwnerCameraSetupCalibrationParams,
+  UpdateOwnerCameraSetupCameraParams,
+} from "./generated/api";
+export type {
+  ApplyOwnerCameraSetupProfileParams as ApplyOwnerCameraSetupProfileQuery,
+  DetectAdminCameraSetupLinesBody as DetectAdminCameraSetupLinesBodyInput,
+  DetectOwnerCameraSetupLinesBody as DetectOwnerCameraSetupLinesBodyInput,
+  DetectOwnerCameraSetupLinesParams as DetectOwnerCameraSetupLinesQuery,
+  FinishOwnerCameraSetupParams as FinishOwnerCameraSetupQuery,
+  FitOwnerCameraSetupPitchParams as FitOwnerCameraSetupPitchQuery,
+  GetOwnerCameraSetupCameraParams as GetOwnerCameraSetupCameraQuery,
+  GetOwnerCameraSetupDetectedSnapshotParams as GetOwnerCameraSetupDetectedSnapshotQuery,
+  GetOwnerCameraSetupHealthParams as GetOwnerCameraSetupHealthQuery,
+  GetOwnerCameraSetupOverlayParams as GetOwnerCameraSetupOverlayQuery,
+  GetOwnerCameraSetupProfilesParams as GetOwnerCameraSetupProfilesQuery,
+  GetOwnerCameraSetupSnapshotParams as GetOwnerCameraSetupSnapshotQuery,
+  GetOwnerCameraSetupStatusParams as GetOwnerCameraSetupStatusQuery,
+  SaveOwnerCameraSetupCalibrationParams as SaveOwnerCameraSetupCalibrationQuery,
+  UpdateOwnerCameraSetupCameraParams as UpdateOwnerCameraSetupCameraQuery,
+} from "./generated/types";
 export * from "./recordingSchedule";
 export * from "./videoTitle";
 export * from "./statsRanking";

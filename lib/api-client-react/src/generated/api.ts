@@ -86,6 +86,7 @@ import type {
   AdStats,
   AddAcademyRecordingInput,
   AdminAdEntry,
+  AdminCameraSetupList,
   AdminClipExportRepairInput,
   AdminClipExportRepairResponse,
   AdminClipIdsInput,
@@ -109,10 +110,20 @@ import type {
   AdminTrackingBundlePatchBody,
   AdminTrackingBundlePatchResponse,
   AnalysisJobQuote,
+  ApplyOwnerCameraSetupProfileParams,
   AuthResponse,
   Banner,
   BunnyCollection,
   BunnyVideo,
+  CameraSetupApplyProfileInput,
+  CameraSetupApplyProfileResult,
+  CameraSetupCamera,
+  CameraSetupFitInput,
+  CameraSetupFitResult,
+  CameraSetupHealth,
+  CameraSetupLineDetection,
+  CameraSetupProfiles,
+  CameraSetupStatus,
   ClaimChain,
   ClaimChainConflict,
   ClaimChainForUser,
@@ -132,14 +143,27 @@ import type {
   Clip,
   CreateAcademyInput,
   CreateAdInput,
+  CreateCameraSetupCameraInput,
   CreateUserClipInput,
+  DetectAdminCameraSetupLinesBody,
+  DetectOwnerCameraSetupLinesBody,
+  DetectOwnerCameraSetupLinesParams,
   EngagementResult,
   FeedClip,
   Field,
   FieldRecording,
+  FinishOwnerCameraSetupParams,
+  FitOwnerCameraSetupPitchParams,
   FollowResult,
   GetAcademyFamilyMeParams,
   GetAdminAnalysisJobQuoteParams,
+  GetOwnerCameraSetupCameraParams,
+  GetOwnerCameraSetupDetectedSnapshotParams,
+  GetOwnerCameraSetupHealthParams,
+  GetOwnerCameraSetupOverlayParams,
+  GetOwnerCameraSetupProfilesParams,
+  GetOwnerCameraSetupSnapshotParams,
+  GetOwnerCameraSetupStatusParams,
   GetWeeklyHighlightCandidatesParams,
   HealthStatus,
   ImpressionInput,
@@ -155,6 +179,7 @@ import type {
   MatchLiveStatusResponse,
   MediaConsentInput,
   OwnerAvailability,
+  OwnerCameraSetupList,
   OwnerCancellationInput,
   OwnerCancellationRequest,
   OwnerField,
@@ -175,6 +200,8 @@ import type {
   ReplaceTrackingBundleBodyTwo,
   ResolveClaimMatchDisputeInput,
   ReviewerSignInLinksResponse,
+  SaveCameraSetupCalibrationInput,
+  SaveOwnerCameraSetupCalibrationParams,
   SentPlayerIdentificationRequest,
   ShareLinkResult,
   StreamingStartInput,
@@ -183,6 +210,8 @@ import type {
   TrackingBundleSummary,
   TrackingSegment,
   UpdateAcademyInput,
+  UpdateCameraSetupCameraInput,
+  UpdateOwnerCameraSetupCameraParams,
   UpdatePortfolioInput,
   UpdateUserClipInput,
   User,
@@ -14657,5 +14686,2279 @@ export const useUndoClaimChainLast = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getUndoClaimChainLastMutationOptions(options));
+    }
+
+export const getListAdminCameraSetupCamerasUrl = () => {
+
+
+
+
+  return `/api/admin/camera-setup/cameras`
+}
+
+/**
+ * @summary List fixed cameras and assignable fields for administrators
+ */
+export const listAdminCameraSetupCameras = async ( options?: RequestInit): Promise<AdminCameraSetupList> => {
+
+  return customFetch<AdminCameraSetupList>(getListAdminCameraSetupCamerasUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAdminCameraSetupCamerasQueryKey = () => {
+    return [
+    `/api/admin/camera-setup/cameras`
+    ] as const;
+    }
+
+
+export const getListAdminCameraSetupCamerasQueryOptions = <TData = Awaited<ReturnType<typeof listAdminCameraSetupCameras>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAdminCameraSetupCameras>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAdminCameraSetupCamerasQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAdminCameraSetupCameras>>> = ({ signal }) => listAdminCameraSetupCameras({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAdminCameraSetupCameras>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListAdminCameraSetupCamerasQueryResult = NonNullable<Awaited<ReturnType<typeof listAdminCameraSetupCameras>>>
+export type ListAdminCameraSetupCamerasQueryError = ErrorType<void>
+
+
+/**
+ * @summary List fixed cameras and assignable fields for administrators
+ */
+
+export function useListAdminCameraSetupCameras<TData = Awaited<ReturnType<typeof listAdminCameraSetupCameras>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAdminCameraSetupCameras>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListAdminCameraSetupCamerasQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateAdminCameraSetupCameraUrl = () => {
+
+
+
+
+  return `/api/admin/camera-setup/cameras`
+}
+
+/**
+ * @summary Add a fixed camera to a field
+ */
+export const createAdminCameraSetupCamera = async (createCameraSetupCameraInput: CreateCameraSetupCameraInput, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getCreateAdminCameraSetupCameraUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createCameraSetupCameraInput)
+  }
+);}
+
+
+
+
+export const getCreateAdminCameraSetupCameraMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraSetupCamera>>, TError,{data: BodyType<CreateCameraSetupCameraInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraSetupCamera>>, TError,{data: BodyType<CreateCameraSetupCameraInput>}, TContext> => {
+
+const mutationKey = ['createAdminCameraSetupCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAdminCameraSetupCamera>>, {data: BodyType<CreateCameraSetupCameraInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAdminCameraSetupCamera(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAdminCameraSetupCameraMutationResult = NonNullable<Awaited<ReturnType<typeof createAdminCameraSetupCamera>>>
+    export type CreateAdminCameraSetupCameraMutationBody = BodyType<CreateCameraSetupCameraInput>
+    export type CreateAdminCameraSetupCameraMutationError = ErrorType<void>
+
+    /**
+ * @summary Add a fixed camera to a field
+ */
+export const useCreateAdminCameraSetupCamera = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraSetupCamera>>, TError,{data: BodyType<CreateCameraSetupCameraInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createAdminCameraSetupCamera>>,
+        TError,
+        {data: BodyType<CreateCameraSetupCameraInput>},
+        TContext
+      > => {
+      return useMutation(getCreateAdminCameraSetupCameraMutationOptions(options));
+    }
+
+export const getListOwnerCameraSetupCamerasUrl = () => {
+
+
+
+
+  return `/api/owner/camera-setup/cameras`
+}
+
+/**
+ * @summary List cameras belonging to the signed-in owner's fields
+ */
+export const listOwnerCameraSetupCameras = async ( options?: RequestInit): Promise<OwnerCameraSetupList> => {
+
+  return customFetch<OwnerCameraSetupList>(getListOwnerCameraSetupCamerasUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListOwnerCameraSetupCamerasQueryKey = () => {
+    return [
+    `/api/owner/camera-setup/cameras`
+    ] as const;
+    }
+
+
+export const getListOwnerCameraSetupCamerasQueryOptions = <TData = Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListOwnerCameraSetupCamerasQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>> = ({ signal }) => listOwnerCameraSetupCameras({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListOwnerCameraSetupCamerasQueryResult = NonNullable<Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>>
+export type ListOwnerCameraSetupCamerasQueryError = ErrorType<void>
+
+
+/**
+ * @summary List cameras belonging to the signed-in owner's fields
+ */
+
+export function useListOwnerCameraSetupCameras<TData = Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listOwnerCameraSetupCameras>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListOwnerCameraSetupCamerasQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAdminCameraSetupCameraUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}`
+}
+
+/**
+ * @summary Read a fixed camera's saved setup
+ */
+export const getAdminCameraSetupCamera = async (cameraId: string, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getGetAdminCameraSetupCameraUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupCameraQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupCameraQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupCamera>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupCamera>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupCameraQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupCamera>>> = ({ signal }) => getAdminCameraSetupCamera(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupCamera>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupCameraQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupCamera>>>
+export type GetAdminCameraSetupCameraQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read a fixed camera's saved setup
+ */
+
+export function useGetAdminCameraSetupCamera<TData = Awaited<ReturnType<typeof getAdminCameraSetupCamera>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupCamera>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupCameraQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateAdminCameraSetupCameraUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}`
+}
+
+/**
+ * @summary Save camera setup progress and measurements
+ */
+export const updateAdminCameraSetupCamera = async (cameraId: string,
+    updateCameraSetupCameraInput: UpdateCameraSetupCameraInput, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getUpdateAdminCameraSetupCameraUrl(cameraId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateCameraSetupCameraInput)
+  }
+);}
+
+
+
+
+export const getUpdateAdminCameraSetupCameraMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>}, TContext> => {
+
+const mutationKey = ['updateAdminCameraSetupCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>, {cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  updateAdminCameraSetupCamera(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAdminCameraSetupCameraMutationResult = NonNullable<Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>>
+    export type UpdateAdminCameraSetupCameraMutationBody = BodyType<UpdateCameraSetupCameraInput>
+    export type UpdateAdminCameraSetupCameraMutationError = ErrorType<void>
+
+    /**
+ * @summary Save camera setup progress and measurements
+ */
+export const useUpdateAdminCameraSetupCamera = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateAdminCameraSetupCamera>>,
+        TError,
+        {cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateAdminCameraSetupCameraMutationOptions(options));
+    }
+
+export const getGetOwnerCameraSetupCameraUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupCameraParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}`
+}
+
+/**
+ * @summary Read a camera setup for one of the owner's fields
+ */
+export const getOwnerCameraSetupCamera = async (cameraId: string,
+    params?: GetOwnerCameraSetupCameraParams, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getGetOwnerCameraSetupCameraUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupCameraQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupCameraParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupCameraQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupCameraParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupCameraQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>> = ({ signal }) => getOwnerCameraSetupCamera(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupCameraQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>>
+export type GetOwnerCameraSetupCameraQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read a camera setup for one of the owner's fields
+ */
+
+export function useGetOwnerCameraSetupCamera<TData = Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupCameraParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupCamera>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupCameraQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateOwnerCameraSetupCameraUrl = (cameraId: string,
+    params?: UpdateOwnerCameraSetupCameraParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}`
+}
+
+/**
+ * @summary Save setup progress for the owner's camera
+ */
+export const updateOwnerCameraSetupCamera = async (cameraId: string,
+    updateCameraSetupCameraInput: UpdateCameraSetupCameraInput,
+    params?: UpdateOwnerCameraSetupCameraParams, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getUpdateOwnerCameraSetupCameraUrl(cameraId,params),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateCameraSetupCameraInput)
+  }
+);}
+
+
+
+
+export const getUpdateOwnerCameraSetupCameraMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>;params?: UpdateOwnerCameraSetupCameraParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>;params?: UpdateOwnerCameraSetupCameraParams}, TContext> => {
+
+const mutationKey = ['updateOwnerCameraSetupCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>, {cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>;params?: UpdateOwnerCameraSetupCameraParams}> = (props) => {
+          const {cameraId,data,params} = props ?? {};
+
+          return  updateOwnerCameraSetupCamera(cameraId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateOwnerCameraSetupCameraMutationResult = NonNullable<Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>>
+    export type UpdateOwnerCameraSetupCameraMutationBody = BodyType<UpdateCameraSetupCameraInput>
+    export type UpdateOwnerCameraSetupCameraMutationError = ErrorType<void>
+
+    /**
+ * @summary Save setup progress for the owner's camera
+ */
+export const useUpdateOwnerCameraSetupCamera = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>, TError,{cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>;params?: UpdateOwnerCameraSetupCameraParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateOwnerCameraSetupCamera>>,
+        TError,
+        {cameraId: string;data: BodyType<UpdateCameraSetupCameraInput>;params?: UpdateOwnerCameraSetupCameraParams},
+        TContext
+      > => {
+      return useMutation(getUpdateOwnerCameraSetupCameraMutationOptions(options));
+    }
+
+export const getGetAdminCameraSetupStatusUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/status`
+}
+
+/**
+ * @summary Read camera connection status from the control service
+ */
+export const getAdminCameraSetupStatus = async (cameraId: string, options?: RequestInit): Promise<CameraSetupStatus> => {
+
+  return customFetch<CameraSetupStatus>(getGetAdminCameraSetupStatusUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupStatusQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/status`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupStatusQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupStatus>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupStatusQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupStatus>>> = ({ signal }) => getAdminCameraSetupStatus(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupStatus>>>
+export type GetAdminCameraSetupStatusQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read camera connection status from the control service
+ */
+
+export function useGetAdminCameraSetupStatus<TData = Awaited<ReturnType<typeof getAdminCameraSetupStatus>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupStatusQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupStatusUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupStatusParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/status?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/status`
+}
+
+/**
+ * @summary Read an owned camera's connection status
+ */
+export const getOwnerCameraSetupStatus = async (cameraId: string,
+    params?: GetOwnerCameraSetupStatusParams, options?: RequestInit): Promise<CameraSetupStatus> => {
+
+  return customFetch<CameraSetupStatus>(getGetOwnerCameraSetupStatusUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupStatusQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupStatusParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/status`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupStatusQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupStatusQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>> = ({ signal }) => getOwnerCameraSetupStatus(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>>
+export type GetOwnerCameraSetupStatusQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read an owned camera's connection status
+ */
+
+export function useGetOwnerCameraSetupStatus<TData = Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupStatusQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAdminCameraSetupSnapshotUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/snapshot`
+}
+
+/**
+ * @summary Proxy a camera panorama snapshot
+ */
+export const getAdminCameraSetupSnapshot = async (cameraId: string, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAdminCameraSetupSnapshotUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupSnapshotQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/snapshot`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupSnapshotQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupSnapshotQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>> = ({ signal }) => getAdminCameraSetupSnapshot(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupSnapshotQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>>
+export type GetAdminCameraSetupSnapshotQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy a camera panorama snapshot
+ */
+
+export function useGetAdminCameraSetupSnapshot<TData = Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupSnapshotQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupSnapshotUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupSnapshotParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/snapshot?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/snapshot`
+}
+
+/**
+ * @summary Proxy an owned camera panorama snapshot
+ */
+export const getOwnerCameraSetupSnapshot = async (cameraId: string,
+    params?: GetOwnerCameraSetupSnapshotParams, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetOwnerCameraSetupSnapshotUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupSnapshotQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupSnapshotParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/snapshot`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupSnapshotQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupSnapshotParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupSnapshotQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>> = ({ signal }) => getOwnerCameraSetupSnapshot(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupSnapshotQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>>
+export type GetOwnerCameraSetupSnapshotQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy an owned camera panorama snapshot
+ */
+
+export function useGetOwnerCameraSetupSnapshot<TData = Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupSnapshotParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupSnapshotQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getDetectAdminCameraSetupLinesUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/detect-lines`
+}
+
+/**
+ * @summary Detect pitch lines in a camera snapshot
+ */
+export const detectAdminCameraSetupLines = async (cameraId: string,
+    detectAdminCameraSetupLinesBody: DetectAdminCameraSetupLinesBody, options?: RequestInit): Promise<CameraSetupLineDetection> => {
+
+  return customFetch<CameraSetupLineDetection>(getDetectAdminCameraSetupLinesUrl(cameraId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(detectAdminCameraSetupLinesBody)
+  }
+);}
+
+
+
+
+export const getDetectAdminCameraSetupLinesMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detectAdminCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectAdminCameraSetupLinesBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof detectAdminCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectAdminCameraSetupLinesBody>}, TContext> => {
+
+const mutationKey = ['detectAdminCameraSetupLines'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof detectAdminCameraSetupLines>>, {cameraId: string;data: BodyType<DetectAdminCameraSetupLinesBody>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  detectAdminCameraSetupLines(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DetectAdminCameraSetupLinesMutationResult = NonNullable<Awaited<ReturnType<typeof detectAdminCameraSetupLines>>>
+    export type DetectAdminCameraSetupLinesMutationBody = BodyType<DetectAdminCameraSetupLinesBody>
+    export type DetectAdminCameraSetupLinesMutationError = ErrorType<void>
+
+    /**
+ * @summary Detect pitch lines in a camera snapshot
+ */
+export const useDetectAdminCameraSetupLines = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detectAdminCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectAdminCameraSetupLinesBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof detectAdminCameraSetupLines>>,
+        TError,
+        {cameraId: string;data: BodyType<DetectAdminCameraSetupLinesBody>},
+        TContext
+      > => {
+      return useMutation(getDetectAdminCameraSetupLinesMutationOptions(options));
+    }
+
+export const getDetectOwnerCameraSetupLinesUrl = (cameraId: string,
+    params?: DetectOwnerCameraSetupLinesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/detect-lines?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/detect-lines`
+}
+
+/**
+ * @summary Detect pitch lines in an owned camera snapshot
+ */
+export const detectOwnerCameraSetupLines = async (cameraId: string,
+    detectOwnerCameraSetupLinesBody: DetectOwnerCameraSetupLinesBody,
+    params?: DetectOwnerCameraSetupLinesParams, options?: RequestInit): Promise<CameraSetupLineDetection> => {
+
+  return customFetch<CameraSetupLineDetection>(getDetectOwnerCameraSetupLinesUrl(cameraId,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(detectOwnerCameraSetupLinesBody)
+  }
+);}
+
+
+
+
+export const getDetectOwnerCameraSetupLinesMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectOwnerCameraSetupLinesBody>;params?: DetectOwnerCameraSetupLinesParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectOwnerCameraSetupLinesBody>;params?: DetectOwnerCameraSetupLinesParams}, TContext> => {
+
+const mutationKey = ['detectOwnerCameraSetupLines'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>, {cameraId: string;data: BodyType<DetectOwnerCameraSetupLinesBody>;params?: DetectOwnerCameraSetupLinesParams}> = (props) => {
+          const {cameraId,data,params} = props ?? {};
+
+          return  detectOwnerCameraSetupLines(cameraId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DetectOwnerCameraSetupLinesMutationResult = NonNullable<Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>>
+    export type DetectOwnerCameraSetupLinesMutationBody = BodyType<DetectOwnerCameraSetupLinesBody>
+    export type DetectOwnerCameraSetupLinesMutationError = ErrorType<void>
+
+    /**
+ * @summary Detect pitch lines in an owned camera snapshot
+ */
+export const useDetectOwnerCameraSetupLines = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>, TError,{cameraId: string;data: BodyType<DetectOwnerCameraSetupLinesBody>;params?: DetectOwnerCameraSetupLinesParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof detectOwnerCameraSetupLines>>,
+        TError,
+        {cameraId: string;data: BodyType<DetectOwnerCameraSetupLinesBody>;params?: DetectOwnerCameraSetupLinesParams},
+        TContext
+      > => {
+      return useMutation(getDetectOwnerCameraSetupLinesMutationOptions(options));
+    }
+
+export const getGetAdminCameraSetupDetectedSnapshotUrl = (cameraId: string,
+    snapshotId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/snapshot/${snapshotId}`
+}
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+export const getAdminCameraSetupDetectedSnapshot = async (cameraId: string,
+    snapshotId: string, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAdminCameraSetupDetectedSnapshotUrl(cameraId,snapshotId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupDetectedSnapshotQueryKey = (cameraId: string,
+    snapshotId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/snapshot/${snapshotId}`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupDetectedSnapshotQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>, TError = ErrorType<void>>(cameraId: string,
+    snapshotId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupDetectedSnapshotQueryKey(cameraId,snapshotId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>> = ({ signal }) => getAdminCameraSetupDetectedSnapshot(cameraId,snapshotId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined && snapshotId !== null && snapshotId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupDetectedSnapshotQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>>
+export type GetAdminCameraSetupDetectedSnapshotQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+
+export function useGetAdminCameraSetupDetectedSnapshot<TData = Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>, TError = ErrorType<void>>(
+ cameraId: string,
+    snapshotId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupDetectedSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupDetectedSnapshotQueryOptions(cameraId,snapshotId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupDetectedSnapshotUrl = (cameraId: string,
+    snapshotId: string,
+    params?: GetOwnerCameraSetupDetectedSnapshotParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/snapshot/${snapshotId}?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/snapshot/${snapshotId}`
+}
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+export const getOwnerCameraSetupDetectedSnapshot = async (cameraId: string,
+    snapshotId: string,
+    params?: GetOwnerCameraSetupDetectedSnapshotParams, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetOwnerCameraSetupDetectedSnapshotUrl(cameraId,snapshotId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupDetectedSnapshotQueryKey = (cameraId: string,
+    snapshotId: string,
+    params?: GetOwnerCameraSetupDetectedSnapshotParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/snapshot/${snapshotId}`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupDetectedSnapshotQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>, TError = ErrorType<void>>(cameraId: string,
+    snapshotId: string,
+    params?: GetOwnerCameraSetupDetectedSnapshotParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupDetectedSnapshotQueryKey(cameraId,snapshotId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>> = ({ signal }) => getOwnerCameraSetupDetectedSnapshot(cameraId,snapshotId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined && snapshotId !== null && snapshotId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupDetectedSnapshotQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>>
+export type GetOwnerCameraSetupDetectedSnapshotQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy the exact frame used for line detection
+ */
+
+export function useGetOwnerCameraSetupDetectedSnapshot<TData = Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>, TError = ErrorType<void>>(
+ cameraId: string,
+    snapshotId: string,
+    params?: GetOwnerCameraSetupDetectedSnapshotParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupDetectedSnapshot>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupDetectedSnapshotQueryOptions(cameraId,snapshotId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAdminCameraSetupHealthUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/health`
+}
+
+/**
+ * @summary Read stream, recording, and camera health
+ */
+export const getAdminCameraSetupHealth = async (cameraId: string, options?: RequestInit): Promise<CameraSetupHealth> => {
+
+  return customFetch<CameraSetupHealth>(getGetAdminCameraSetupHealthUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupHealthQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/health`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupHealthQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupHealth>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupHealth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupHealthQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupHealth>>> = ({ signal }) => getAdminCameraSetupHealth(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupHealth>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupHealthQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupHealth>>>
+export type GetAdminCameraSetupHealthQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read stream, recording, and camera health
+ */
+
+export function useGetAdminCameraSetupHealth<TData = Awaited<ReturnType<typeof getAdminCameraSetupHealth>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupHealth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupHealthQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupHealthUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupHealthParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/health?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/health`
+}
+
+/**
+ * @summary Read health for an owned camera
+ */
+export const getOwnerCameraSetupHealth = async (cameraId: string,
+    params?: GetOwnerCameraSetupHealthParams, options?: RequestInit): Promise<CameraSetupHealth> => {
+
+  return customFetch<CameraSetupHealth>(getGetOwnerCameraSetupHealthUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupHealthQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupHealthParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/health`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupHealthQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupHealthParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupHealthQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>> = ({ signal }) => getOwnerCameraSetupHealth(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupHealthQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>>
+export type GetOwnerCameraSetupHealthQueryError = ErrorType<void>
+
+
+/**
+ * @summary Read health for an owned camera
+ */
+
+export function useGetOwnerCameraSetupHealth<TData = Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupHealthParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupHealth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupHealthQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAdminCameraSetupProfilesUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/profiles`
+}
+
+/**
+ * @summary List all available camera quality profiles
+ */
+export const getAdminCameraSetupProfiles = async (cameraId: string, options?: RequestInit): Promise<CameraSetupProfiles> => {
+
+  return customFetch<CameraSetupProfiles>(getGetAdminCameraSetupProfilesUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupProfilesQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/profiles`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupProfilesQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupProfilesQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>> = ({ signal }) => getAdminCameraSetupProfiles(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupProfilesQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>>
+export type GetAdminCameraSetupProfilesQueryError = ErrorType<void>
+
+
+/**
+ * @summary List all available camera quality profiles
+ */
+
+export function useGetAdminCameraSetupProfiles<TData = Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupProfiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupProfilesQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupProfilesUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupProfilesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/profiles?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/profiles`
+}
+
+/**
+ * @summary List tested camera profiles for an owned camera
+ */
+export const getOwnerCameraSetupProfiles = async (cameraId: string,
+    params?: GetOwnerCameraSetupProfilesParams, options?: RequestInit): Promise<CameraSetupProfiles> => {
+
+  return customFetch<CameraSetupProfiles>(getGetOwnerCameraSetupProfilesUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupProfilesQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupProfilesParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/profiles`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupProfilesQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupProfilesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupProfilesQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>> = ({ signal }) => getOwnerCameraSetupProfiles(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupProfilesQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>>
+export type GetOwnerCameraSetupProfilesQueryError = ErrorType<void>
+
+
+/**
+ * @summary List tested camera profiles for an owned camera
+ */
+
+export function useGetOwnerCameraSetupProfiles<TData = Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupProfilesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupProfiles>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupProfilesQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getApplyAdminCameraSetupProfileUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/profile`
+}
+
+/**
+ * @summary Apply a camera quality profile
+ */
+export const applyAdminCameraSetupProfile = async (cameraId: string,
+    cameraSetupApplyProfileInput: CameraSetupApplyProfileInput, options?: RequestInit): Promise<CameraSetupApplyProfileResult> => {
+
+  return customFetch<CameraSetupApplyProfileResult>(getApplyAdminCameraSetupProfileUrl(cameraId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupApplyProfileInput)
+  }
+);}
+
+
+
+
+export const getApplyAdminCameraSetupProfileMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>}, TContext> => {
+
+const mutationKey = ['applyAdminCameraSetupProfile'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>, {cameraId: string;data: BodyType<CameraSetupApplyProfileInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  applyAdminCameraSetupProfile(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyAdminCameraSetupProfileMutationResult = NonNullable<Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>>
+    export type ApplyAdminCameraSetupProfileMutationBody = BodyType<CameraSetupApplyProfileInput>
+    export type ApplyAdminCameraSetupProfileMutationError = ErrorType<void>
+
+    /**
+ * @summary Apply a camera quality profile
+ */
+export const useApplyAdminCameraSetupProfile = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof applyAdminCameraSetupProfile>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupApplyProfileInput>},
+        TContext
+      > => {
+      return useMutation(getApplyAdminCameraSetupProfileMutationOptions(options));
+    }
+
+export const getApplyOwnerCameraSetupProfileUrl = (cameraId: string,
+    params?: ApplyOwnerCameraSetupProfileParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/profile?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/profile`
+}
+
+/**
+ * @summary Apply a tested quality profile to an owned camera
+ */
+export const applyOwnerCameraSetupProfile = async (cameraId: string,
+    cameraSetupApplyProfileInput: CameraSetupApplyProfileInput,
+    params?: ApplyOwnerCameraSetupProfileParams, options?: RequestInit): Promise<CameraSetupApplyProfileResult> => {
+
+  return customFetch<CameraSetupApplyProfileResult>(getApplyOwnerCameraSetupProfileUrl(cameraId,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupApplyProfileInput)
+  }
+);}
+
+
+
+
+export const getApplyOwnerCameraSetupProfileMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>;params?: ApplyOwnerCameraSetupProfileParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>;params?: ApplyOwnerCameraSetupProfileParams}, TContext> => {
+
+const mutationKey = ['applyOwnerCameraSetupProfile'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>, {cameraId: string;data: BodyType<CameraSetupApplyProfileInput>;params?: ApplyOwnerCameraSetupProfileParams}> = (props) => {
+          const {cameraId,data,params} = props ?? {};
+
+          return  applyOwnerCameraSetupProfile(cameraId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyOwnerCameraSetupProfileMutationResult = NonNullable<Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>>
+    export type ApplyOwnerCameraSetupProfileMutationBody = BodyType<CameraSetupApplyProfileInput>
+    export type ApplyOwnerCameraSetupProfileMutationError = ErrorType<void>
+
+    /**
+ * @summary Apply a tested quality profile to an owned camera
+ */
+export const useApplyOwnerCameraSetupProfile = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>, TError,{cameraId: string;data: BodyType<CameraSetupApplyProfileInput>;params?: ApplyOwnerCameraSetupProfileParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof applyOwnerCameraSetupProfile>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupApplyProfileInput>;params?: ApplyOwnerCameraSetupProfileParams},
+        TContext
+      > => {
+      return useMutation(getApplyOwnerCameraSetupProfileMutationOptions(options));
+    }
+
+export const getFitAdminCameraSetupPitchUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/fit`
+}
+
+/**
+ * @summary Fit a pitch model from the marked snapshot points
+ */
+export const fitAdminCameraSetupPitch = async (cameraId: string,
+    cameraSetupFitInput: CameraSetupFitInput, options?: RequestInit): Promise<CameraSetupFitResult> => {
+
+  return customFetch<CameraSetupFitResult>(getFitAdminCameraSetupPitchUrl(cameraId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupFitInput)
+  }
+);}
+
+
+
+
+export const getFitAdminCameraSetupPitchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>}, TContext> => {
+
+const mutationKey = ['fitAdminCameraSetupPitch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>, {cameraId: string;data: BodyType<CameraSetupFitInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  fitAdminCameraSetupPitch(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FitAdminCameraSetupPitchMutationResult = NonNullable<Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>>
+    export type FitAdminCameraSetupPitchMutationBody = BodyType<CameraSetupFitInput>
+    export type FitAdminCameraSetupPitchMutationError = ErrorType<void>
+
+    /**
+ * @summary Fit a pitch model from the marked snapshot points
+ */
+export const useFitAdminCameraSetupPitch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof fitAdminCameraSetupPitch>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupFitInput>},
+        TContext
+      > => {
+      return useMutation(getFitAdminCameraSetupPitchMutationOptions(options));
+    }
+
+export const getFitOwnerCameraSetupPitchUrl = (cameraId: string,
+    params?: FitOwnerCameraSetupPitchParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/fit?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/fit`
+}
+
+/**
+ * @summary Fit a pitch model for an owned camera
+ */
+export const fitOwnerCameraSetupPitch = async (cameraId: string,
+    cameraSetupFitInput: CameraSetupFitInput,
+    params?: FitOwnerCameraSetupPitchParams, options?: RequestInit): Promise<CameraSetupFitResult> => {
+
+  return customFetch<CameraSetupFitResult>(getFitOwnerCameraSetupPitchUrl(cameraId,params),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupFitInput)
+  }
+);}
+
+
+
+
+export const getFitOwnerCameraSetupPitchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>;params?: FitOwnerCameraSetupPitchParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>;params?: FitOwnerCameraSetupPitchParams}, TContext> => {
+
+const mutationKey = ['fitOwnerCameraSetupPitch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>, {cameraId: string;data: BodyType<CameraSetupFitInput>;params?: FitOwnerCameraSetupPitchParams}> = (props) => {
+          const {cameraId,data,params} = props ?? {};
+
+          return  fitOwnerCameraSetupPitch(cameraId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FitOwnerCameraSetupPitchMutationResult = NonNullable<Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>>
+    export type FitOwnerCameraSetupPitchMutationBody = BodyType<CameraSetupFitInput>
+    export type FitOwnerCameraSetupPitchMutationError = ErrorType<void>
+
+    /**
+ * @summary Fit a pitch model for an owned camera
+ */
+export const useFitOwnerCameraSetupPitch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupFitInput>;params?: FitOwnerCameraSetupPitchParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof fitOwnerCameraSetupPitch>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupFitInput>;params?: FitOwnerCameraSetupPitchParams},
+        TContext
+      > => {
+      return useMutation(getFitOwnerCameraSetupPitchMutationOptions(options));
+    }
+
+export const getSaveAdminCameraSetupCalibrationUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/calibration`
+}
+
+/**
+ * @summary Save the fitted pitch model and its private overlay
+ */
+export const saveAdminCameraSetupCalibration = async (cameraId: string,
+    saveCameraSetupCalibrationInput: SaveCameraSetupCalibrationInput, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getSaveAdminCameraSetupCalibrationUrl(cameraId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(saveCameraSetupCalibrationInput)
+  }
+);}
+
+
+
+
+export const getSaveAdminCameraSetupCalibrationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>}, TContext> => {
+
+const mutationKey = ['saveAdminCameraSetupCalibration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>, {cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  saveAdminCameraSetupCalibration(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveAdminCameraSetupCalibrationMutationResult = NonNullable<Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>>
+    export type SaveAdminCameraSetupCalibrationMutationBody = BodyType<SaveCameraSetupCalibrationInput>
+    export type SaveAdminCameraSetupCalibrationMutationError = ErrorType<void>
+
+    /**
+ * @summary Save the fitted pitch model and its private overlay
+ */
+export const useSaveAdminCameraSetupCalibration = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof saveAdminCameraSetupCalibration>>,
+        TError,
+        {cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>},
+        TContext
+      > => {
+      return useMutation(getSaveAdminCameraSetupCalibrationMutationOptions(options));
+    }
+
+export const getSaveOwnerCameraSetupCalibrationUrl = (cameraId: string,
+    params?: SaveOwnerCameraSetupCalibrationParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/calibration?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/calibration`
+}
+
+/**
+ * @summary Save a fitted pitch model for an owned camera
+ */
+export const saveOwnerCameraSetupCalibration = async (cameraId: string,
+    saveCameraSetupCalibrationInput: SaveCameraSetupCalibrationInput,
+    params?: SaveOwnerCameraSetupCalibrationParams, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getSaveOwnerCameraSetupCalibrationUrl(cameraId,params),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(saveCameraSetupCalibrationInput)
+  }
+);}
+
+
+
+
+export const getSaveOwnerCameraSetupCalibrationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>;params?: SaveOwnerCameraSetupCalibrationParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>;params?: SaveOwnerCameraSetupCalibrationParams}, TContext> => {
+
+const mutationKey = ['saveOwnerCameraSetupCalibration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>, {cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>;params?: SaveOwnerCameraSetupCalibrationParams}> = (props) => {
+          const {cameraId,data,params} = props ?? {};
+
+          return  saveOwnerCameraSetupCalibration(cameraId,data,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SaveOwnerCameraSetupCalibrationMutationResult = NonNullable<Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>>
+    export type SaveOwnerCameraSetupCalibrationMutationBody = BodyType<SaveCameraSetupCalibrationInput>
+    export type SaveOwnerCameraSetupCalibrationMutationError = ErrorType<void>
+
+    /**
+ * @summary Save a fitted pitch model for an owned camera
+ */
+export const useSaveOwnerCameraSetupCalibration = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>, TError,{cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>;params?: SaveOwnerCameraSetupCalibrationParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof saveOwnerCameraSetupCalibration>>,
+        TError,
+        {cameraId: string;data: BodyType<SaveCameraSetupCalibrationInput>;params?: SaveOwnerCameraSetupCalibrationParams},
+        TContext
+      > => {
+      return useMutation(getSaveOwnerCameraSetupCalibrationMutationOptions(options));
+    }
+
+export const getGetAdminCameraSetupOverlayUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/overlay`
+}
+
+/**
+ * @summary Proxy a saved private calibration overlay
+ */
+export const getAdminCameraSetupOverlay = async (cameraId: string, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetAdminCameraSetupOverlayUrl(cameraId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminCameraSetupOverlayQueryKey = (cameraId: string,) => {
+    return [
+    `/api/admin/camera-setup/${cameraId}/overlay`
+    ] as const;
+    }
+
+
+export const getGetAdminCameraSetupOverlayQueryOptions = <TData = Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>, TError = ErrorType<void>>(cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminCameraSetupOverlayQueryKey(cameraId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>> = ({ signal }) => getAdminCameraSetupOverlay(cameraId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminCameraSetupOverlayQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>>
+export type GetAdminCameraSetupOverlayQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy a saved private calibration overlay
+ */
+
+export function useGetAdminCameraSetupOverlay<TData = Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>, TError = ErrorType<void>>(
+ cameraId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminCameraSetupOverlay>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminCameraSetupOverlayQueryOptions(cameraId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetOwnerCameraSetupOverlayUrl = (cameraId: string,
+    params?: GetOwnerCameraSetupOverlayParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/overlay?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/overlay`
+}
+
+/**
+ * @summary Proxy an owned camera's saved calibration overlay
+ */
+export const getOwnerCameraSetupOverlay = async (cameraId: string,
+    params?: GetOwnerCameraSetupOverlayParams, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetOwnerCameraSetupOverlayUrl(cameraId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerCameraSetupOverlayQueryKey = (cameraId: string,
+    params?: GetOwnerCameraSetupOverlayParams,) => {
+    return [
+    `/api/owner/camera-setup/${cameraId}/overlay`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetOwnerCameraSetupOverlayQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>, TError = ErrorType<void>>(cameraId: string,
+    params?: GetOwnerCameraSetupOverlayParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerCameraSetupOverlayQueryKey(cameraId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>> = ({ signal }) => getOwnerCameraSetupOverlay(cameraId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: cameraId !== null && cameraId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerCameraSetupOverlayQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>>
+export type GetOwnerCameraSetupOverlayQueryError = ErrorType<void>
+
+
+/**
+ * @summary Proxy an owned camera's saved calibration overlay
+ */
+
+export function useGetOwnerCameraSetupOverlay<TData = Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>, TError = ErrorType<void>>(
+ cameraId: string,
+    params?: GetOwnerCameraSetupOverlayParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerCameraSetupOverlay>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerCameraSetupOverlayQueryOptions(cameraId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getFinishAdminCameraSetupUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/finish`
+}
+
+/**
+ * @summary Mark an administrator camera setup complete
+ */
+export const finishAdminCameraSetup = async (cameraId: string, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getFinishAdminCameraSetupUrl(cameraId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getFinishAdminCameraSetupMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishAdminCameraSetup>>, TError,{cameraId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof finishAdminCameraSetup>>, TError,{cameraId: string}, TContext> => {
+
+const mutationKey = ['finishAdminCameraSetup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof finishAdminCameraSetup>>, {cameraId: string}> = (props) => {
+          const {cameraId} = props ?? {};
+
+          return  finishAdminCameraSetup(cameraId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FinishAdminCameraSetupMutationResult = NonNullable<Awaited<ReturnType<typeof finishAdminCameraSetup>>>
+
+    export type FinishAdminCameraSetupMutationError = ErrorType<void>
+
+    /**
+ * @summary Mark an administrator camera setup complete
+ */
+export const useFinishAdminCameraSetup = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishAdminCameraSetup>>, TError,{cameraId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof finishAdminCameraSetup>>,
+        TError,
+        {cameraId: string},
+        TContext
+      > => {
+      return useMutation(getFinishAdminCameraSetupMutationOptions(options));
+    }
+
+export const getFinishOwnerCameraSetupUrl = (cameraId: string,
+    params?: FinishOwnerCameraSetupParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/owner/camera-setup/${cameraId}/finish?${stringifiedParams}` : `/api/owner/camera-setup/${cameraId}/finish`
+}
+
+/**
+ * @summary Complete setup for an owned camera
+ */
+export const finishOwnerCameraSetup = async (cameraId: string,
+    params?: FinishOwnerCameraSetupParams, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getFinishOwnerCameraSetupUrl(cameraId,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getFinishOwnerCameraSetupMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishOwnerCameraSetup>>, TError,{cameraId: string;params?: FinishOwnerCameraSetupParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof finishOwnerCameraSetup>>, TError,{cameraId: string;params?: FinishOwnerCameraSetupParams}, TContext> => {
+
+const mutationKey = ['finishOwnerCameraSetup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof finishOwnerCameraSetup>>, {cameraId: string;params?: FinishOwnerCameraSetupParams}> = (props) => {
+          const {cameraId,params} = props ?? {};
+
+          return  finishOwnerCameraSetup(cameraId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type FinishOwnerCameraSetupMutationResult = NonNullable<Awaited<ReturnType<typeof finishOwnerCameraSetup>>>
+
+    export type FinishOwnerCameraSetupMutationError = ErrorType<void>
+
+    /**
+ * @summary Complete setup for an owned camera
+ */
+export const useFinishOwnerCameraSetup = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof finishOwnerCameraSetup>>, TError,{cameraId: string;params?: FinishOwnerCameraSetupParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof finishOwnerCameraSetup>>,
+        TError,
+        {cameraId: string;params?: FinishOwnerCameraSetupParams},
+        TContext
+      > => {
+      return useMutation(getFinishOwnerCameraSetupMutationOptions(options));
     }
 

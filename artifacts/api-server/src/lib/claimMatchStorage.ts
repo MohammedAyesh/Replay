@@ -70,6 +70,30 @@ export async function writeClaimSegment(
   return { objectPath, compressedBytes: body.byteLength };
 }
 
+function cameraSetupOverlayPath(cameraId: string): string {
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(cameraId)) {
+    throw new Error("Invalid camera id");
+  }
+  return privateObjectPath(`camera-setup/${cameraId}/calibration.jpg`);
+}
+
+/** Save a private calibration preview; it is served only through an authorized API route. */
+export async function writeCameraSetupOverlay(cameraId: string, jpeg: Buffer): Promise<void> {
+  const file = fileForObjectPath(cameraSetupOverlayPath(cameraId));
+  await file.save(jpeg, {
+    resumable: false,
+    metadata: {
+      contentType: "image/jpeg",
+      cacheControl: "private, no-store",
+    },
+  });
+}
+
+/** Read a calibration preview from private storage for its owner/admin proxy route. */
+export async function readCameraSetupOverlay(cameraId: string): Promise<Buffer> {
+  return downloadWithTimeout(fileForObjectPath(cameraSetupOverlayPath(cameraId)));
+}
+
 export async function deleteClaimSegment(objectPath: string): Promise<void> {
   const file = fileForObjectPath(objectPath);
   await file.delete({ ignoreNotFound: true });

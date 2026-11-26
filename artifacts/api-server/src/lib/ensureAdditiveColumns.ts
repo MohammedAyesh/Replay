@@ -424,6 +424,21 @@ export const COLUMNS: Array<{ table: string; column: string; type: string }> = [
   { table: "venue_pitches", column: "length_m", type: "real" },
   { table: "venue_pitches", column: "width_m", type: "real" },
   { table: "venue_pitches", column: "auto_approve_size", type: "boolean DEFAULT true NOT NULL" },
+  // 0082_camera_setup.sql
+  { table: "cameras", column: "model", type: "text" },
+  { table: "cameras", column: "host", type: "text" },
+  { table: "cameras", column: "firmware", type: "text" },
+  { table: "cameras", column: "field_id", type: `integer CONSTRAINT "cameras_field_id_fields_id_fk" REFERENCES "fields"("id") ON DELETE SET NULL` },
+  { table: "cameras", column: "field_length_m", type: "real" },
+  { table: "cameras", column: "field_width_m", type: "real" },
+  { table: "cameras", column: "camera_height_m", type: "real" },
+  { table: "cameras", column: "distance_from_touchline_m", type: "real" },
+  { table: "cameras", column: "calibration_points", type: "jsonb" },
+  { table: "cameras", column: "calibration_overlay_url", type: "text" },
+  { table: "cameras", column: "calibration_error_px", type: "real" },
+  { table: "cameras", column: "quality_profile", type: "text" },
+  { table: "cameras", column: "onboarding_step", type: "text" },
+  { table: "cameras", column: "onboarded_at", type: "timestamp with time zone" },
   // 0052_academy_profile.sql
   // 0069_marketing_practices.sql
   { table: "academies", column: "google_review_url", type: "text" },
