@@ -6473,11 +6473,12 @@ components:
 
     CameraUidProbeResult:
       type: object
-      required: [uid, online, loggedIn, model, firmware, path, error, checkedAt]
+      required: [uid, online, loggedIn, alreadyManaged, model, firmware, path, error, checkedAt]
       properties:
         uid: { type: string, pattern: "^9527[0-9A-Z]{12}$" }
         online: { type: boolean }
         loggedIn: { type: boolean }
+        alreadyManaged: { type: boolean }
         model: { type: ["string", "null"] }
         firmware: { type: ["string", "null"] }
         path: { type: ["string", "null"] }

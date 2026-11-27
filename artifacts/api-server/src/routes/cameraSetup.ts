@@ -33,6 +33,7 @@ const createByUidBody = z.object({
 const uidProbeResponse = z.object({
   online: z.boolean(),
   loggedIn: z.boolean(),
+  alreadyManaged: z.boolean().optional().default(false),
   model: z.string().nullable(),
   firmware: z.string().nullable(),
   path: z.string().nullable(),

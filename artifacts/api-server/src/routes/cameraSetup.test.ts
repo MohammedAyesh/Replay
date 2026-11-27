@@ -160,6 +160,7 @@ describe("fixed camera setup authorization and proxies", () => {
         uid: UID,
         online: true,
         loggedIn: true,
+        alreadyManaged: false,
         model: "Reolink Duo 3 WiFi",
         firmware: "v3.1",
         path: "lan",
@@ -173,13 +174,39 @@ describe("fixed camera setup authorization and proxies", () => {
       .send({ uid: UID });
 
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ uid: UID, online: true, loggedIn: true, model: "Reolink Duo 3 WiFi" });
+    expect(response.body).toMatchObject({ uid: UID, online: true, loggedIn: true, alreadyManaged: false, model: "Reolink Duo 3 WiFi" });
     expect(mockedControlFetch).toHaveBeenCalledWith(
       "/onboard/by-uid/probe",
       { method: "POST", body: JSON.stringify({ uid: UID }) },
       60_000,
     );
     expect(JSON.parse(String(mockedControlFetch.mock.calls[0]?.[1]?.body))).toEqual({ uid: UID });
+  });
+
+  it("preserves the control service's alreadyManaged flag in the probe response", async () => {
+    mockedUser.mockResolvedValue({ ...admin, id: adminId + 100 });
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        uid: UID,
+        online: true,
+        loggedIn: true,
+        alreadyManaged: true,
+        model: "Reolink Duo 3 WiFi",
+        firmware: "v3.1",
+        path: "lan",
+        error: null,
+        checkedAt: "2026-11-27T12:00:00Z",
+      },
+    });
+
+    const response = await request(app)
+      .post("/api/admin/camera-setup/by-uid/probe")
+      .send({ uid: UID });
+
+    expect(response.status).toBe(200);
+    expect(response.body.alreadyManaged).toBe(true);
   });
 
   it("rejects invalid UIDs and limits each signed-in user to one probe per eight seconds", async () => {

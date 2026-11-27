@@ -18,7 +18,7 @@ import { useTranslation } from "@/i18n";
 import "./new-camera-setup.css";
 
 type Role = "admin" | "owner";
-type Stage = "details" | "qr" | "probing" | "found" | "already" | "timeout" | "field" | "success";
+type Stage = "details" | "qr" | "probing" | "found" | "already" | "managed" | "timeout" | "field" | "success";
 type DetectorInstance = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
 type DetectorConstructor = new (options?: { formats?: string[] }) => DetectorInstance;
 
@@ -30,6 +30,15 @@ const TEXT = {
     title: "شغّل الكاميرا في الملعب.", intro: "إعداد واضح وموثوق لكاميرا Reolink جديدة في الملعب.", trust: "تبقى كلمة مرور WiFi على هذا الجهاز.", top: "تركيب الكاميرا", detailsTitle: "الكاميرا وWiFi", detailsHelp: "امسح رمز UID على ملصق الكاميرا، ثم أدخل شبكة الملعب.", cameraId: "معرّف الكاميرا", cameraPlaceholder: "امسح أو أدخل UID المكوّن من 16 حرفاً", validId: (last: string) => `معرّف الكاميرا …${last}`, invalidId: "أدخل معرّف Reolink صالحاً من 16 حرفاً يبدأ بـ 9527.", scan: "امسح رمز الملصق", manual: "أدخل المعرّف يدوياً", typeInstead: "اكتب المعرّف بدلاً من ذلك", stopScan: "إيقاف المسح", cameraPermission: "الوصول إلى الكاميرا غير متاح. أدخل المعرّف يدوياً.", scanHelp: "اسمح بالوصول إلى الكاميرا وضع ملصق QR داخل الإطار.", wifi: "اسم شبكة WiFi", wifiPlaceholder: "اسم الشبكة", wifiHint: "اتصل بشبكة WiFi بتردد 2.4 GHz وبإنترنت في الملعب. ليس 5 GHz.", password: "كلمة مرور WiFi", show: "إظهار كلمة المرور", hide: "إخفاء كلمة المرور", prepare: "إنشاء رمز الإعداد", codeTitle: "امسح هذا الرمز بكاميرتك", codeHelp: "يحتوي الرمز على بيانات WiFi، ويتم إنشاؤه في هذا المتصفح فقط.", codePrivacy: "تبقى كلمة مرور WiFi في المتصفح فقط ولا تُرسل إلى SoccerWatch.", enlarge: "تكبير الرمز", instructions: "في الملعب", plug: "صِل الكاميرا الجديدة بالطاقة. إن استُخدمت من قبل، اضغط زر RST أسفل غطاء بطاقة SD لإعادة ضبطها.", wait: "انتظر حتى تعلن الكاميرا أنها جاهزة للإعداد.", brightness: "ارفع سطوع الشاشة إلى أقصى حد. أمسكها على بُعد 20–30 سم أمام عدسات الكاميرا حتى تسمع الرنين.", chimed: "سمعت الرنين", timer: (s: number) => `سيبدأ فحص الاتصال تلقائياً خلال ${s} ثانية`, probingTitle: "جارٍ البحث عن الكاميرا...", probingHelp: "أبقِ الكاميرا قيد التشغيل وبالقرب من موجّه WiFi. لا نجري الفحص أكثر من مرة كل 10 ثوانٍ.", looking: "جارٍ البحث عن الكاميرا...", offline: "لم نعثر على الكاميرا بعد. أبقِ الرمز ظاهراً وتأكد من تشغيل الكاميرا واتصالها بشبكة WiFi بتردد 2.4 GHz.", foundTitle: "تم العثور على الكاميرا", found: (model: string, firmware: string) => `تم العثور على ${model} (البرنامج الثابت ${firmware}).`, firmware: "البرنامج الثابت", foundHelp: "الكاميرا متصلة وجاهزة لإضافتها إلى ملعب.", alreadyTitle: "للكاميرا كلمة مرور مسبقة", alreadyHelp: "الكاميرا متصلة بالإنترنت لكن لديها كلمة مرور مسبقة. أعد ضبطها بزر RST أسفل غطاء بطاقة SD وابدأ من جديد.", alreadyRegistered: "هذه الكاميرا مسجلة بالفعل.", duplicateAdmin: (cameraId: string) => `هذه الكاميرا مسجلة بالفعل باسم ${cameraId}.`, timeoutTitle: "لم تتصل الكاميرا بعد", timeoutHelp: "جرّب هذه الخطوات، ثم اعرض الرمز مجدداً.", tip1: "تأكد من توصيل الكاميرا بالطاقة واكتمال تشغيلها.", tip2: "استخدم شبكة 2.4 GHz متصلة بالإنترنت في الملعب.", tip3: "تحقق من كتابة اسم الشبكة وكلمة المرور بشكل صحيح، ثم قرّب الكاميرا من الموجّه.", showAgain: "اعرض الرمز مجدداً", retry: "تحقق مجدداً", chooseField: "اختر ملعباً", fieldHelp: "حدد الملعب الذي ستُركب فيه هذه الكاميرا.", field: "الملعب", selectField: "اختر ملعباً", noFields: "لا توجد ملاعب متاحة مدرجة لحسابك.", addCamera: "إضافة الكاميرا", adding: "جارٍ إضافة الكاميرا…", conflict: "تعذرت إضافة هذه الكاميرا إلى هذا الملعب. اختر ملعباً آخر متاحاً أو تواصل مع الدعم.", successTitle: "تمت إضافة الكاميرا.", success: "تمت إضافة الكاميرا وهي متصلة. سيكمل Replay ربطها للتسجيل، وستظهر ضمن كاميراتك.", back: "رجوع", retryList: "إعادة تحميل الملاعب", cameraError: "تعذر تحميل الملاعب المتاحة. حاول مجدداً.", setupError: "تعذر إكمال هذه الخطوة. حاول مجدداً.", wifiValidation: "استخدم أحرف ISO-8859-1 فقط، وتجنب < و> و&. الحد الأقصى لاسم الشبكة 32 بايت وكلمة المرور 64 بايت.", step: (n: number) => `الخطوة ${n} من 3`, online: "متصلة", connection: "فحص الاتصال", camera: "كاميرا Reolink جديدة", close: "إغلاق الرمز المكبّر", continue: "متابعة",
   },
 } as const;
+
+function alreadyManagedMessage(role: Role, ar: boolean): string {
+  if (role === "admin") {
+    return ar
+      ? "هذه الكاميرا مُدارة بالفعل بواسطة Replay (وتقبل كلمة مرور Replay)."
+      : "This camera is already managed by Replay (it accepts the Replay password).";
+  }
+  return ar ? "هذه الكاميرا مسجلة بالفعل." : "This camera is already registered.";
+}
 
 function errorStatus(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) return undefined;
@@ -204,7 +213,8 @@ export default function NewCameraSetup({ role }: { role: Role }) {
         : await probeOwner.mutateAsync({ data: { uid: normalizedUid } });
       if (!probingActiveRef.current || Date.now() - startedAtRef.current >= 5 * 60 * 1000) return;
       setProbeResult(result);
-      if (result.online && result.loggedIn) { probingActiveRef.current = false; setStage("found"); }
+      if (result.alreadyManaged) { probingActiveRef.current = false; setStage("managed"); }
+      else if (result.online && result.loggedIn) { probingActiveRef.current = false; setStage("found"); }
       else if (result.online && !result.loggedIn) { probingActiveRef.current = false; setStage("already"); }
       else setOffline(true);
     } catch (error) {
@@ -270,7 +280,7 @@ export default function NewCameraSetup({ role }: { role: Role }) {
   };
 
   const createCamera = async () => {
-    if (!normalizedUid || !selectedField || !probeResult) return;
+    if (!normalizedUid || !selectedField || !probeResult || probeResult.alreadyManaged) return;
     setSaveError("");
     const data = { uid: normalizedUid, fieldId: Number(selectedField), model: probeResult.model, firmware: probeResult.firmware };
     try {
@@ -293,7 +303,7 @@ export default function NewCameraSetup({ role }: { role: Role }) {
     }
   };
 
-  const stepNumber = ["details", "qr", "probing", "found", "already", "timeout", "field"].includes(stage) ? (stage === "details" ? 1 : stage === "qr" || stage === "probing" || stage === "timeout" ? 2 : 3) : 3;
+  const stepNumber = ["details", "qr", "probing", "found", "already", "managed", "timeout", "field"].includes(stage) ? (stage === "details" ? 1 : stage === "qr" || stage === "probing" || stage === "timeout" ? 2 : 3) : 3;
   const selectField = (fieldId: string) => setSelectedField(fieldId);
 
   return (
@@ -387,6 +397,10 @@ export default function NewCameraSetup({ role }: { role: Role }) {
             {stage === "already" && <div className="fc-body">
               <div className="fc-error" role="alert" data-testid="status-camera-already-password"><CircleAlert size={17} />{probeError || c.alreadyHelp}</div>
               <button type="button" className="fc-button fc-button-secondary" onClick={showCodeAgain} data-testid="button-retry-after-reset">{c.showAgain}</button>
+            </div>}
+
+            {stage === "managed" && <div className="fc-body">
+              <div className="fc-error" role="alert" data-testid="status-camera-already-managed"><CircleAlert size={17} />{alreadyManagedMessage(role, ar)}</div>
             </div>}
 
             {stage === "timeout" && <div className="fc-body">
