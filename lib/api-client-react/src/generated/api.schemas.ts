@@ -133,6 +133,7 @@ export interface CameraUidProbeResult {
   uid: string;
   online: boolean;
   loggedIn: boolean;
+  alreadyManaged: boolean;
   /** @nullable */
   model: string | null;
   /** @nullable */
