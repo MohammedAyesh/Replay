@@ -5,7 +5,8 @@
  * SoccerWatch API
  * OpenAPI spec version: 0.1.0
  */
-import type { CameraSetupCalibrationPoints } from './cameraSetupCalibrationPoints';
+import type { CameraSetupHalfwayGuide } from './cameraSetupHalfwayGuide';
+import type { CameraSetupMarkingPoints } from './cameraSetupMarkingPoints';
 
 export interface CameraSetupFitInput {
   /**
@@ -13,7 +14,12 @@ export interface CameraSetupFitInput {
      * @maxLength 160
      */
   snapshotId: string;
-  points: CameraSetupCalibrationPoints;
+  /** @exclusiveMinimum 0 */
+  imageWidth: number;
+  /** @exclusiveMinimum 0 */
+  imageHeight: number;
+  points: CameraSetupMarkingPoints;
+  halfwayGuide?: CameraSetupHalfwayGuide;
   /**
      * @minimum 15
      * @maximum 120

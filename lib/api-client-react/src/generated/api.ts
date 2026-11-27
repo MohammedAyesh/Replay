@@ -124,6 +124,8 @@ import type {
   CameraSetupFitResult,
   CameraSetupHealth,
   CameraSetupLineDetection,
+  CameraSetupModelInput,
+  CameraSetupModelResult,
   CameraSetupProfiles,
   CameraSetupSnapshotCapture,
   CameraSetupStatus,
@@ -17083,6 +17085,148 @@ export const useStopOwnerCameraSetupLive = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getStopOwnerCameraSetupLiveMutationOptions(options));
+    }
+
+export const getModelAdminCameraSetupPitchUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/admin/camera-setup/${cameraId}/model`
+}
+
+/**
+ * @summary Build curved pitch lines from marked camera points
+ */
+export const modelAdminCameraSetupPitch = async (cameraId: string,
+    cameraSetupModelInput: CameraSetupModelInput, options?: RequestInit): Promise<CameraSetupModelResult> => {
+
+  return customFetch<CameraSetupModelResult>(getModelAdminCameraSetupPitchUrl(cameraId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupModelInput)
+  }
+);}
+
+
+
+
+export const getModelAdminCameraSetupPitchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext> => {
+
+const mutationKey = ['modelAdminCameraSetupPitch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>, {cameraId: string;data: BodyType<CameraSetupModelInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  modelAdminCameraSetupPitch(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ModelAdminCameraSetupPitchMutationResult = NonNullable<Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>>
+    export type ModelAdminCameraSetupPitchMutationBody = BodyType<CameraSetupModelInput>
+    export type ModelAdminCameraSetupPitchMutationError = ErrorType<void>
+
+    /**
+ * @summary Build curved pitch lines from marked camera points
+ */
+export const useModelAdminCameraSetupPitch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof modelAdminCameraSetupPitch>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupModelInput>},
+        TContext
+      > => {
+      return useMutation(getModelAdminCameraSetupPitchMutationOptions(options));
+    }
+
+export const getModelOwnerCameraSetupPitchUrl = (cameraId: string,) => {
+
+
+
+
+  return `/api/owner/camera-setup/${cameraId}/model`
+}
+
+/**
+ * @summary Build curved pitch lines for an owned camera
+ */
+export const modelOwnerCameraSetupPitch = async (cameraId: string,
+    cameraSetupModelInput: CameraSetupModelInput, options?: RequestInit): Promise<CameraSetupModelResult> => {
+
+  return customFetch<CameraSetupModelResult>(getModelOwnerCameraSetupPitchUrl(cameraId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraSetupModelInput)
+  }
+);}
+
+
+
+
+export const getModelOwnerCameraSetupPitchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext> => {
+
+const mutationKey = ['modelOwnerCameraSetupPitch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>, {cameraId: string;data: BodyType<CameraSetupModelInput>}> = (props) => {
+          const {cameraId,data} = props ?? {};
+
+          return  modelOwnerCameraSetupPitch(cameraId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ModelOwnerCameraSetupPitchMutationResult = NonNullable<Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>>
+    export type ModelOwnerCameraSetupPitchMutationBody = BodyType<CameraSetupModelInput>
+    export type ModelOwnerCameraSetupPitchMutationError = ErrorType<void>
+
+    /**
+ * @summary Build curved pitch lines for an owned camera
+ */
+export const useModelOwnerCameraSetupPitch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>, TError,{cameraId: string;data: BodyType<CameraSetupModelInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof modelOwnerCameraSetupPitch>>,
+        TError,
+        {cameraId: string;data: BodyType<CameraSetupModelInput>},
+        TContext
+      > => {
+      return useMutation(getModelOwnerCameraSetupPitchMutationOptions(options));
     }
 
 export const getFitAdminCameraSetupPitchUrl = (cameraId: string,) => {

@@ -16,12 +16,12 @@ import { controlFetch } from "./contabo";
 
 const router: IRouter = Router();
 type Scope = "admin" | "owner";
-type SetupStep = "camera" | "connection" | "field" | "dimensions" | "fit" | "quality" | "watch" | "complete" | "online-by-uid";
+type SetupStep = "camera" | "connection" | "field" | "dimensions" | "field-v2" | "dimensions-v2" | "fit" | "quality" | "watch" | "complete" | "online-by-uid";
 type LocalUser = NonNullable<Awaited<ReturnType<typeof getLocalUserRecord>>>;
 
 const CAMERA_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const VPS_CAMERA_ID = /^(?:camera|cam)([1-9]\d{0,2})$/;
-const setupSteps: SetupStep[] = ["camera", "connection", "field", "dimensions", "fit", "quality", "watch", "complete", "online-by-uid"];
+const setupSteps: SetupStep[] = ["camera", "connection", "field", "dimensions", "field-v2", "dimensions-v2", "fit", "quality", "watch", "complete", "online-by-uid"];
 const REOLINK_UID = /^9527[0-9A-Z]{12}$/;
 const probeUidBody = z.object({ uid: z.string().regex(REOLINK_UID) }).strict();
 const createByUidBody = z.object({
@@ -50,9 +50,30 @@ const calibrationPoints = z.object({
   nearRight: imagePoint,
   farRight: imagePoint,
   farLeft: imagePoint,
-  halfwayNear: imagePoint.optional(),
   halfwayFar: imagePoint.optional(),
 });
+const pitchPoints = z.object({
+  nearLeft: imagePoint,
+  nearRight: imagePoint,
+  farRight: imagePoint,
+  farLeft: imagePoint,
+  halfwayFar: imagePoint.optional(),
+}).strict();
+const halfwayGuide = z.object({
+  x1: z.number().finite().nonnegative(),
+  y1: z.number().finite().nonnegative(),
+  x2: z.number().finite().nonnegative(),
+  y2: z.number().finite().nonnegative(),
+}).strict();
+const pitchModelInput = z.object({
+  imageWidth: z.number().finite().positive(),
+  imageHeight: z.number().finite().positive(),
+  points: pitchPoints,
+  halfwayGuide: halfwayGuide.optional(),
+  lengthM: z.number().finite().min(15).max(120),
+  widthM: z.number().finite().min(10).max(90),
+  cameraHeightM: z.number().finite().min(1).max(20),
+}).strict();
 const detectLinesBody = z.object({
   snapshotId: z.string().min(1).max(160).optional(),
 });
@@ -76,14 +97,10 @@ const patchCameraBody = z.object({
   distanceFromTouchlineM: z.number().finite().min(0).max(100).nullable().optional(),
   calibrationPoints: calibrationPoints.nullable().optional(),
 });
-const fitBody = z.object({
+const fitBody = pitchModelInput.extend({
   snapshotId: z.string().min(1).max(160),
-  points: calibrationPoints,
-  lengthM: z.number().finite().min(15).max(120),
-  widthM: z.number().finite().min(10).max(90),
-  cameraHeightM: z.number().finite().min(1).max(20),
   distanceFromTouchlineM: z.number().finite().min(0).max(100).optional(),
-});
+}).strict();
 const saveCalibrationBody = z.object({
   pitchModel: z.unknown(),
   points: calibrationPoints,
@@ -836,6 +853,26 @@ function addScopeRoutes(scope: Scope) {
       method: "POST",
       body: JSON.stringify(parsed.data),
     });
+    if (body !== undefined) res.json(body);
+  });
+
+  scopedRouter.post("/:cameraId/model", async (req, res): Promise<void> => {
+    const found = await getAuthorizedCamera(req, res);
+    if (!found) return;
+    const parsed = pitchModelInput.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Check the marked points and field dimensions." });
+      return;
+    }
+    const cam = vpsCameraName(found.cameraId);
+    if (!cam) {
+      res.status(502).json({ error: "Camera service unavailable: this camera ID is not mapped to a VPS camera." });
+      return;
+    }
+    const body = await controlJson(res, `/onboard/${cam}/model`, {
+      method: "POST",
+      body: JSON.stringify(parsed.data),
+    }, 60_000);
     if (body !== undefined) res.json(body);
   });
 

@@ -8,7 +8,8 @@
 import type { CameraSetupFitResultMethod } from './cameraSetupFitResultMethod';
 import type { CameraSetupFitResultPerPointErrorPx } from './cameraSetupFitResultPerPointErrorPx';
 import type { CameraSetupFitResultPitchModel } from './cameraSetupFitResultPitchModel';
-import type { CameraSetupFitResultPlacement } from './cameraSetupFitResultPlacement';
+import type { CameraSetupPlacement } from './cameraSetupPlacement';
+import type { CameraSetupPolylines } from './cameraSetupPolylines';
 
 export interface CameraSetupFitResult {
   ok: boolean;
@@ -19,5 +20,6 @@ export interface CameraSetupFitResult {
   perPointErrorPx: CameraSetupFitResultPerPointErrorPx;
   warnings: string[];
   overlayJpegBase64: string;
-  placement: CameraSetupFitResultPlacement;
+  placement: CameraSetupPlacement;
+  polylines: CameraSetupPolylines;
 }

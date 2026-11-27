@@ -148,6 +148,8 @@ describe("fixed camera setup authorization and proxies", () => {
     mockedUser.mockResolvedValue(null);
     await request(app).post("/api/admin/camera-setup/by-uid/probe").send({ uid: UID }).expect(401);
     await request(app).post("/api/owner/camera-setup/by-uid/probe").send({ uid: UID }).expect(401);
+    await request(app).post(`/api/admin/camera-setup/${OWNED_CAMERA}/model`).send({}).expect(401);
+    await request(app).post(`/api/owner/camera-setup/${OWNED_CAMERA}/model`).send({}).expect(401);
     expect(mockedControlFetch).not.toHaveBeenCalled();
   });
 
@@ -431,6 +433,85 @@ describe("fixed camera setup authorization and proxies", () => {
       method: "POST",
       body: JSON.stringify({ snapshotId: "setup-frame-1" }),
     }, 20_000);
+  });
+
+  it("validates and proxies the live pitch model only for authorized owners", async () => {
+    mockedUser.mockResolvedValue(owner);
+    const body = {
+      imageWidth: 4096,
+      imageHeight: 1152,
+      points: {
+        nearLeft: { x: 155, y: 713 },
+        nearRight: { x: 3973, y: 700 },
+        farRight: { x: 3142, y: 347 },
+        farLeft: { x: 1031, y: 347 },
+        halfwayFar: { x: 2106, y: 249 },
+      },
+      halfwayGuide: { x1: 2100.5, y1: 172.8, x2: 2096, y2: 1150 },
+      lengthM: 40.8,
+      widthM: 18.8,
+      cameraHeightM: 2.6,
+    };
+    const polylines = {
+      farTouchline: [[[120, 280], [200, 270], [300, 265]]],
+      nearTouchline: [],
+      leftGoalLine: [],
+      rightGoalLine: [],
+      halfwayLine: [[[2100, 170], [2098, 400], [2096, 650]]],
+    };
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        ok: true,
+        errorPx: 3.2,
+        perPointErrorPx: { nearLeft: 3.2 },
+        halfwayLineErrorPx: 2.1,
+        warnings: [],
+        pitch: { lengthM: 40.8, widthM: 18.8 },
+        placement: { yawDeg: 0, tiltDeg: 20, rollDeg: 0, cameraXM: 0, distanceBehindNearTouchlineM: 2, heightM: 2.6 },
+        polylines,
+      },
+    });
+
+    await request(app)
+      .post(`/api/owner/camera-setup/${OTHER_CAMERA}/model`)
+      .send(body)
+      .expect(403);
+    await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/model`)
+      .send({ ...body, widthM: 0 })
+      .expect(400);
+    await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/model`)
+      .send({ ...body, points: { ...body.points, halfwayNear: { x: 2000, y: 1100 } } })
+      .expect(400);
+    expect(mockedControlFetch).not.toHaveBeenCalled();
+
+    const response = await request(app)
+      .post(`/api/owner/camera-setup/${OWNED_CAMERA}/model`)
+      .send(body);
+
+    expect(response.status).toBe(200);
+    expect(response.body.polylines).toEqual(polylines);
+    expect(mockedControlFetch).toHaveBeenCalledWith(
+      `/onboard/cam${OWNED_CAMERA.slice(6)}/model`,
+      { method: "POST", body: JSON.stringify(body) },
+      60_000,
+    );
+    expect(JSON.parse(String(mockedControlFetch.mock.calls[0]?.[1]?.body))).not.toHaveProperty("points.halfwayNear");
+
+    mockedUser.mockResolvedValue(admin);
+    const adminResponse = await request(app)
+      .post(`/api/admin/camera-setup/${OWNED_CAMERA}/model`)
+      .send(body);
+    expect(adminResponse.status).toBe(200);
+    expect(mockedControlFetch).toHaveBeenNthCalledWith(
+      2,
+      `/onboard/cam${OWNED_CAMERA.slice(6)}/model`,
+      { method: "POST", body: JSON.stringify(body) },
+      60_000,
+    );
   });
 
   it("returns camera snapshots as proxied JPEG bytes", async () => {

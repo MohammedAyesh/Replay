@@ -6137,6 +6137,59 @@ paths:
         "403": { description: Field owner access required }
         "502": { description: Camera control service is unavailable }
 
+  /admin/camera-setup/{cameraId}/model:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: modelAdminCameraSetupPitch
+      tags: [cameraSetup]
+      summary: Build curved pitch lines from marked camera points
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupModelInput"
+      responses:
+        "200":
+          description: Live pitch model and curved line overlays
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupModelResult"
+        "400": { description: Invalid marked points or dimensions }
+        "401": { description: Authentication required }
+        "403": { description: Administrator access required }
+        "502": { description: Camera control service is unavailable }
+  /owner/camera-setup/{cameraId}/model:
+    parameters:
+      - $ref: "#/components/parameters/CameraSetupCameraId"
+    post:
+      operationId: modelOwnerCameraSetupPitch
+      tags: [cameraSetup]
+      summary: Build curved pitch lines for an owned camera
+      security:
+        - clerkSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraSetupModelInput"
+      responses:
+        "200":
+          description: Live pitch model and curved line overlays
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraSetupModelResult"
+        "400": { description: Invalid marked points or dimensions }
+        "401": { description: Authentication required }
+        "403": { description: Field owner access required }
+        "502": { description: Camera control service is unavailable }
+
   /admin/camera-setup/{cameraId}/fit:
     parameters:
       - $ref: "#/components/parameters/CameraSetupCameraId"
@@ -6382,6 +6435,99 @@ components:
             - $ref: "#/components/schemas/CameraSetupPoint"
             - type: "null"
 
+    CameraSetupMarkingPoints:
+      type: object
+      required: [nearLeft, nearRight, farRight, farLeft]
+      additionalProperties: false
+      properties:
+        nearLeft: { $ref: "#/components/schemas/CameraSetupPoint" }
+        nearRight: { $ref: "#/components/schemas/CameraSetupPoint" }
+        farRight: { $ref: "#/components/schemas/CameraSetupPoint" }
+        farLeft: { $ref: "#/components/schemas/CameraSetupPoint" }
+        halfwayFar:
+          anyOf:
+            - $ref: "#/components/schemas/CameraSetupPoint"
+            - type: "null"
+
+    CameraSetupHalfwayGuide:
+      type: object
+      required: [x1, y1, x2, y2]
+      additionalProperties: false
+      properties:
+        x1: { type: number, minimum: 0 }
+        y1: { type: number, minimum: 0 }
+        x2: { type: number, minimum: 0 }
+        y2: { type: number, minimum: 0 }
+
+    CameraSetupPolylines:
+      type: object
+      required: [farTouchline, nearTouchline, leftGoalLine, rightGoalLine, halfwayLine]
+      additionalProperties: false
+      properties:
+        farTouchline: { $ref: "#/components/schemas/CameraSetupPolylineSegments" }
+        nearTouchline: { $ref: "#/components/schemas/CameraSetupPolylineSegments" }
+        leftGoalLine: { $ref: "#/components/schemas/CameraSetupPolylineSegments" }
+        rightGoalLine: { $ref: "#/components/schemas/CameraSetupPolylineSegments" }
+        halfwayLine: { $ref: "#/components/schemas/CameraSetupPolylineSegments" }
+
+    CameraSetupPolylineSegments:
+      type: array
+      items:
+        type: array
+        items:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { type: number }
+
+    CameraSetupPlacement:
+      type: object
+      required: [yawDeg, tiltDeg, rollDeg, cameraXM, distanceBehindNearTouchlineM, heightM]
+      additionalProperties: false
+      properties:
+        yawDeg: { type: number }
+        tiltDeg: { type: number }
+        rollDeg: { type: number }
+        cameraXM: { type: number }
+        distanceBehindNearTouchlineM: { type: number }
+        heightM: { type: number }
+
+    CameraSetupModelInput:
+      type: object
+      required: [imageWidth, imageHeight, points, lengthM, widthM, cameraHeightM]
+      additionalProperties: false
+      properties:
+        imageWidth: { type: number, exclusiveMinimum: 0 }
+        imageHeight: { type: number, exclusiveMinimum: 0 }
+        points: { $ref: "#/components/schemas/CameraSetupMarkingPoints" }
+        halfwayGuide: { $ref: "#/components/schemas/CameraSetupHalfwayGuide" }
+        lengthM: { type: number, minimum: 15, maximum: 120 }
+        widthM: { type: number, minimum: 10, maximum: 90 }
+        cameraHeightM: { type: number, minimum: 1, maximum: 20 }
+
+    CameraSetupModelResult:
+      type: object
+      required: [ok, errorPx, perPointErrorPx, halfwayLineErrorPx, warnings, pitch, placement, polylines]
+      properties:
+        ok: { type: boolean }
+        errorPx: { type: number, minimum: 0 }
+        perPointErrorPx:
+          type: object
+          additionalProperties: { type: number, minimum: 0 }
+        halfwayLineErrorPx: { type: ["number", "null"], minimum: 0 }
+        warnings:
+          type: array
+          items: { type: string }
+        pitch:
+          type: object
+          required: [lengthM, widthM]
+          properties:
+            lengthM: { type: number }
+            widthM: { type: number }
+          additionalProperties: false
+        placement: { $ref: "#/components/schemas/CameraSetupPlacement" }
+        polylines: { $ref: "#/components/schemas/CameraSetupPolylines" }
+
     CameraSetupField:
       type: object
       required: [id, name, cameraId]
@@ -6414,7 +6560,7 @@ components:
         qualityProfile: { type: ["string", "null"] }
         onboardingStep:
           type: ["string", "null"]
-          enum: [camera, connection, field, dimensions, fit, quality, watch, complete, online-by-uid, null]
+          enum: [camera, connection, field, dimensions, field-v2, dimensions-v2, fit, quality, watch, complete, online-by-uid, null]
         onboardedAt: { type: ["string", "null"], format: date-time }
         pitchModel:
           anyOf:
@@ -6506,7 +6652,7 @@ components:
         fieldId: { type: integer, minimum: 1 }
         onboardingStep:
           type: ["string", "null"]
-          enum: [camera, connection, field, dimensions, fit, quality, watch, complete, online-by-uid, null]
+          enum: [camera, connection, field, dimensions, field-v2, dimensions-v2, fit, quality, watch, complete, online-by-uid, null]
         fieldLengthM: { type: ["number", "null"], minimum: 15, maximum: 120 }
         fieldWidthM: { type: ["number", "null"], minimum: 10, maximum: 90 }
         cameraHeightM: { type: ["number", "null"], minimum: 1, maximum: 20 }
@@ -6585,11 +6731,14 @@ components:
 
     CameraSetupFitInput:
       type: object
-      required: [snapshotId, points, lengthM, widthM, cameraHeightM]
+      required: [snapshotId, imageWidth, imageHeight, points, lengthM, widthM, cameraHeightM]
       additionalProperties: false
       properties:
         snapshotId: { type: string, minLength: 1, maxLength: 160 }
-        points: { $ref: "#/components/schemas/CameraSetupCalibrationPoints" }
+        imageWidth: { type: number, exclusiveMinimum: 0 }
+        imageHeight: { type: number, exclusiveMinimum: 0 }
+        points: { $ref: "#/components/schemas/CameraSetupMarkingPoints" }
+        halfwayGuide: { $ref: "#/components/schemas/CameraSetupHalfwayGuide" }
         lengthM: { type: number, minimum: 15, maximum: 120 }
         widthM: { type: number, minimum: 10, maximum: 90 }
         cameraHeightM: { type: number, minimum: 1, maximum: 20 }
@@ -6597,7 +6746,7 @@ components:
 
     CameraSetupFitResult:
       type: object
-      required: [ok, method, pitchModel, errorPx, perPointErrorPx, warnings, overlayJpegBase64, placement]
+      required: [ok, method, pitchModel, errorPx, perPointErrorPx, warnings, overlayJpegBase64, placement, polylines]
       properties:
         ok: { type: boolean }
         method: { type: string, enum: [duo3-lens, homography] }
@@ -6612,17 +6761,8 @@ components:
           type: array
           items: { type: string }
         overlayJpegBase64: { type: string, contentEncoding: base64 }
-        placement:
-          type: object
-          required: [yawDeg, tiltDeg, rollDeg, cameraXM, distanceBehindNearTouchlineM, heightM]
-          properties:
-            yawDeg: { type: number }
-            tiltDeg: { type: number }
-            rollDeg: { type: number }
-            cameraXM: { type: number }
-            distanceBehindNearTouchlineM: { type: number }
-            heightM: { type: number }
-          additionalProperties: false
+        placement: { $ref: "#/components/schemas/CameraSetupPlacement" }
+        polylines: { $ref: "#/components/schemas/CameraSetupPolylines" }
 
     SaveCameraSetupCalibrationInput:
       type: object

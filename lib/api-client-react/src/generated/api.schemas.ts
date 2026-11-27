@@ -21,6 +21,95 @@ export interface CameraSetupCalibrationPoints {
   halfwayFar?: CameraSetupPoint | null;
 }
 
+export interface CameraSetupMarkingPoints {
+  nearLeft: CameraSetupPoint;
+  nearRight: CameraSetupPoint;
+  farRight: CameraSetupPoint;
+  farLeft: CameraSetupPoint;
+  halfwayFar?: CameraSetupPoint | null;
+}
+
+export interface CameraSetupHalfwayGuide {
+  /** @minimum 0 */
+  x1: number;
+  /** @minimum 0 */
+  y1: number;
+  /** @minimum 0 */
+  x2: number;
+  /** @minimum 0 */
+  y2: number;
+}
+
+/**
+ * @items.items.minItems 2
+ * @items.items.maxItems 2
+ */
+export type CameraSetupPolylineSegments = number[][][];
+
+export interface CameraSetupPolylines {
+  farTouchline: CameraSetupPolylineSegments;
+  nearTouchline: CameraSetupPolylineSegments;
+  leftGoalLine: CameraSetupPolylineSegments;
+  rightGoalLine: CameraSetupPolylineSegments;
+  halfwayLine: CameraSetupPolylineSegments;
+}
+
+export interface CameraSetupPlacement {
+  yawDeg: number;
+  tiltDeg: number;
+  rollDeg: number;
+  cameraXM: number;
+  distanceBehindNearTouchlineM: number;
+  heightM: number;
+}
+
+export interface CameraSetupModelInput {
+  /** @exclusiveMinimum 0 */
+  imageWidth: number;
+  /** @exclusiveMinimum 0 */
+  imageHeight: number;
+  points: CameraSetupMarkingPoints;
+  halfwayGuide?: CameraSetupHalfwayGuide;
+  /**
+     * @minimum 15
+     * @maximum 120
+     */
+  lengthM: number;
+  /**
+     * @minimum 10
+     * @maximum 90
+     */
+  widthM: number;
+  /**
+     * @minimum 1
+     * @maximum 20
+     */
+  cameraHeightM: number;
+}
+
+export type CameraSetupModelResultPerPointErrorPx = {[key: string]: number};
+
+export type CameraSetupModelResultPitch = {
+  lengthM: number;
+  widthM: number;
+};
+
+export interface CameraSetupModelResult {
+  ok: boolean;
+  /** @minimum 0 */
+  errorPx: number;
+  perPointErrorPx: CameraSetupModelResultPerPointErrorPx;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  halfwayLineErrorPx: number | null;
+  warnings: string[];
+  pitch: CameraSetupModelResultPitch;
+  placement: CameraSetupPlacement;
+  polylines: CameraSetupPolylines;
+}
+
 export interface CameraSetupField {
   id: number;
   name: string;
@@ -39,6 +128,8 @@ export const CameraSetupCameraOnboardingStep = {
   connection: 'connection',
   field: 'field',
   dimensions: 'dimensions',
+  'field-v2': 'field-v2',
+  'dimensions-v2': 'dimensions-v2',
   fit: 'fit',
   quality: 'quality',
   watch: 'watch',
@@ -174,6 +265,8 @@ export const UpdateCameraSetupCameraInputOnboardingStep = {
   connection: 'connection',
   field: 'field',
   dimensions: 'dimensions',
+  'field-v2': 'field-v2',
+  'dimensions-v2': 'dimensions-v2',
   fit: 'fit',
   quality: 'quality',
   watch: 'watch',
@@ -293,7 +386,12 @@ export interface CameraSetupFitInput {
      * @maxLength 160
      */
   snapshotId: string;
-  points: CameraSetupCalibrationPoints;
+  /** @exclusiveMinimum 0 */
+  imageWidth: number;
+  /** @exclusiveMinimum 0 */
+  imageHeight: number;
+  points: CameraSetupMarkingPoints;
+  halfwayGuide?: CameraSetupHalfwayGuide;
   /**
      * @minimum 15
      * @maximum 120
@@ -328,15 +426,6 @@ export type CameraSetupFitResultPitchModel = { [key: string]: unknown };
 
 export type CameraSetupFitResultPerPointErrorPx = {[key: string]: number};
 
-export type CameraSetupFitResultPlacement = {
-  yawDeg: number;
-  tiltDeg: number;
-  rollDeg: number;
-  cameraXM: number;
-  distanceBehindNearTouchlineM: number;
-  heightM: number;
-};
-
 export interface CameraSetupFitResult {
   ok: boolean;
   method: CameraSetupFitResultMethod;
@@ -346,7 +435,8 @@ export interface CameraSetupFitResult {
   perPointErrorPx: CameraSetupFitResultPerPointErrorPx;
   warnings: string[];
   overlayJpegBase64: string;
-  placement: CameraSetupFitResultPlacement;
+  placement: CameraSetupPlacement;
+  polylines: CameraSetupPolylines;
 }
 
 export type SaveCameraSetupCalibrationInputPitchModel = { [key: string]: unknown };

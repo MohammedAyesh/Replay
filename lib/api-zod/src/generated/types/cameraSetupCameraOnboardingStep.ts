@@ -17,6 +17,8 @@ export const CameraSetupCameraOnboardingStep = {
   connection: 'connection',
   field: 'field',
   dimensions: 'dimensions',
+  'field-v2': 'field-v2',
+  'dimensions-v2': 'dimensions-v2',
   fit: 'fit',
   quality: 'quality',
   watch: 'watch',
