@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
+import { Link } from "wouter";
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronDown, CircleCheck, CircleX,
   Download, Expand, Focus, LoaderCircle, LockKeyhole, Plus, RefreshCw, RotateCw, Ruler, Signal, WifiOff, Radio,
@@ -27,6 +28,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel } from "@/components/
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n";
 import { fetchLiveSource, type LiveSource } from "@/lib/liveSource";
+import { snapPointToHalfwayGuide, type HalfwayGuide } from "./geometry";
 
 type Role = "admin" | "owner";
 type WizardStep = "camera" | "connection" | "field" | "dimensions" | "fit" | "quality" | "watch";
@@ -47,7 +49,7 @@ const COPY = {
     camera: "Choose a camera", cameraHelp: "Select a fixed camera to continue.", field: "Field", selectField: "Choose a field",
     addCamera: "Add camera", addTitle: "Register a fixed camera", cameraId: "Camera ID", name: "Camera name", model: "Model", host: "Camera IP / host", create: "Add camera", cancel: "Cancel",
     connectionTitle: "Confirm the camera is reachable", connectionHelp: "We will read its connection status and capture a fresh frame.", online: "Camera is online", offline: "Camera is offline", firmware: "Firmware", snapshot: "Refresh snapshot", powered: "Check that the camera is powered on.", wifi: "Confirm it is connected to the ReplayJo WiFi.", serviceError: "Camera service unavailable. Check the connection and try again.", snapshotError: "The snapshot could not be loaded. Check the camera network, then retry.", snapshotLoading: "Capturing a frame…",
-    fieldTitle: "Mark the pitch corners", fieldHelp: "Place the four corners in order. Halfway points are optional and improve the fit.", detect: "Detect lines automatically", hand: "Mark by hand", detecting: "Looking for pitch lines…", nextPoint: "Tap the image to place", currentPoint: "Next point", removePoints: "Clear points", halfway: "Halfway line ends", magnify: "Drag a handle to fine-tune it", confidence: "Detection confidence", cornersMissing: "Automatic detection did not return all four corners. Mark them by hand.", detected: "Suggested corners added. Drag any handle to refine it.", pointsRequired: "Mark all four corners before continuing.", nearLeft: "Near-left corner", nearRight: "Near-right corner", farRight: "Far-right corner", farLeft: "Far-left corner", halfwayNear: "Near halfway line", halfwayFar: "Far halfway line", noWarnings: "No warnings reported.",
+    fieldTitle: "Mark the pitch corners", fieldHelp: "Place the four corners in order. Halfway points are optional and improve the fit.", detect: "Find the halfway line", hand: "Mark by hand", detecting: "Looking for pitch lines…", nextPoint: "Tap the image to place", currentPoint: "Next point", removePoints: "Clear points", halfway: "Halfway line ends", magnify: "Drag a handle to fine-tune it", confidence: "Detection confidence", cornersMissing: "Tap the four pitch corners in order. The dashed line is the halfway line we found - tap where it meets the far touchline, and the near touchline if you can see it.", cornersMissingNoGuide: "Tap the four pitch corners, then both ends of the halfway line.", detected: "Suggested corners added. Drag any handle to refine it.", pointsRequired: "Mark all four corners before continuing.", nearLeft: "Near-left corner", nearRight: "Near-right corner", farRight: "Far-right corner", farLeft: "Far-left corner", halfwayNear: "Near halfway line", halfwayFar: "Far halfway line", noWarnings: "No warnings reported.",
     dimensionsTitle: "Enter field dimensions", dimensionsHelp: "Measurements are in metres. Presets can be edited after selection.", length: "Length · goal line to goal line", width: "Width · touchline to touchline", height: "Camera height above ground", distance: "Camera distance from near touchline", optional: "Optional", preset: "Quick size", validation: "Check the measurements: length 15–120 m, width 10–90 m, height 1–20 m.", meters: "m",
     fitTitle: "Review the calibration", fitHelp: "The overlay shows the fitted pitch lines on the captured frame.", runFit: "Calculate pitch fit", fitting: "Calculating fit…", good: "Good fit", fair: "Acceptable fit", redo: "Redo the corners", pixelError: "Reprojection error", save: "Save calibration", saving: "Saving…", saved: "Calibration saved", warnings: "Notes", download: "Download pitch model JSON", saveError: "Calibration could not be saved. Retry when the camera service is available.", fitMethod: "Fit method", placement: "Estimated camera placement", yaw: "Yaw", tilt: "Tilt", roll: "Roll", cameraOffset: "Camera position", pointError: "Point error", largestError: "Largest error", halfwayAccuracy: "Strongly recommended: mark both halfway-line ends. Median accuracy is about 0.2 m with halfway points, versus 0.9 m with corners only.", duo3Lens: "Duo 3 lens model", homography: "Homography",
     qualityTitle: "Choose a picture profile", qualityHelp: "Profiles are validated against frame delivery. The camera rejects settings that drop frames.", recommended: "Recommended", tested: "Tested", untested: "Not tested", unsupported: "Unsupported", current: "Current", fps: "fps", bitrate: "Mbps", shutter: "Shutter", fpsOut: "Measured fps out", dropped: "Dropped frames", apply: "Apply profile", applying: "Applying profile…", confirm: "Apply this camera profile? The camera will confirm the read-back before we continue.", applied: "Profile applied and verified", applyError: "Profile was not applied", profileUnavailable: "No suitable tested profile is available yet.", adminOnly: "Admins can review untested profiles; owners only see tested settings.", ownerOnly: "Only profiles tested for stable frame delivery are available to owners.", applyingLong: "This takes 40–60 seconds. The camera measures frame delivery before and after, and automatically restores the previous profile if frames drop.",
@@ -63,7 +65,7 @@ const COPY = {
     camera: "اختر كاميرا", cameraHelp: "حدد كاميرا ثابتة للمتابعة.", field: "الملعب", selectField: "اختر ملعباً",
     addCamera: "إضافة كاميرا", addTitle: "تسجيل كاميرا ثابتة", cameraId: "معرّف الكاميرا", name: "اسم الكاميرا", model: "الطراز", host: "عنوان IP / المضيف", create: "إضافة الكاميرا", cancel: "إلغاء",
     connectionTitle: "تحقق من إمكانية الوصول إلى الكاميرا", connectionHelp: "سنقرأ حالة الاتصال ونلتقط إطاراً جديداً.", online: "الكاميرا متصلة", offline: "الكاميرا غير متصلة", firmware: "البرنامج الثابت", snapshot: "تحديث الصورة", powered: "تحقق من تشغيل الكاميرا.", wifi: "تأكد من اتصالها بشبكة ReplayJo WiFi.", serviceError: "خدمة الكاميرا غير متاحة. تحقق من الاتصال وحاول مجدداً.", snapshotError: "تعذر تحميل الصورة. تحقق من شبكة الكاميرا ثم أعد المحاولة.", snapshotLoading: "جارٍ التقاط إطار…",
-    fieldTitle: "حدد زوايا الملعب", fieldHelp: "ضع الزوايا الأربع بالترتيب. نقاط خط المنتصف اختيارية وتحسن المعايرة.", detect: "اكتشاف الخطوط تلقائياً", hand: "تحديد يدوياً", detecting: "جارٍ البحث عن خطوط الملعب…", nextPoint: "المس الصورة لوضع النقطة", currentPoint: "النقطة التالية", removePoints: "مسح النقاط", halfway: "نهايتا خط المنتصف", magnify: "اسحب المقبض لضبطه بدقة", confidence: "دقة الاكتشاف", cornersMissing: "لم يُرجع الاكتشاف التلقائي الزوايا الأربع. حددها يدوياً.", detected: "تمت إضافة الزوايا المقترحة. اسحب المقبض لضبطه.", nearLeft: "الزاوية القريبة اليسرى", nearRight: "الزاوية القريبة اليمنى", farRight: "الزاوية البعيدة اليمنى", farLeft: "الزاوية البعيدة اليسرى", halfwayNear: "نقطة خط المنتصف القريبة", halfwayFar: "نقطة خط المنتصف البعيدة", noWarnings: "لم يتم الإبلاغ عن تحذيرات.",
+    fieldTitle: "حدد زوايا الملعب", fieldHelp: "ضع الزوايا الأربع بالترتيب. نقاط خط المنتصف اختيارية وتحسن المعايرة.", detect: "اعثر على خط المنتصف", hand: "تحديد يدوياً", detecting: "جارٍ البحث عن خطوط الملعب…", nextPoint: "المس الصورة لوضع النقطة", currentPoint: "النقطة التالية", removePoints: "مسح النقاط", halfway: "نهايتا خط المنتصف", magnify: "اسحب المقبض لضبطه بدقة", confidence: "دقة الاكتشاف", cornersMissing: "المس زوايا الملعب الأربع بالترتيب. الخط المتقطع هو خط المنتصف الذي وجدناه - المس نقطة تقاطعه مع خط التماس البعيد، ومع خط التماس القريب إن كان ظاهراً.", cornersMissingNoGuide: "المس زوايا الملعب الأربع، ثم طرفي خط المنتصف.", detected: "تمت إضافة الزوايا المقترحة. اسحب المقبض لضبطه.", nearLeft: "الزاوية القريبة اليسرى", nearRight: "الزاوية القريبة اليمنى", farRight: "الزاوية البعيدة اليمنى", farLeft: "الزاوية البعيدة اليسرى", halfwayNear: "نقطة خط المنتصف القريبة", halfwayFar: "نقطة خط المنتصف البعيدة", noWarnings: "لم يتم الإبلاغ عن تحذيرات.",
     dimensionsTitle: "أدخل أبعاد الملعب", dimensionsHelp: "القياسات بالمتر. يمكن تعديل المقاسات السريعة بعد اختيارها.", length: "الطول · من خط مرمى إلى الآخر", width: "العرض · من خط تماس إلى الآخر", height: "ارتفاع الكاميرا عن الأرض", distance: "بعد الكاميرا عن خط التماس القريب", optional: "اختياري", preset: "مقاس سريع", validation: "تحقق من القياسات: الطول 15–120 م، العرض 10–90 م، الارتفاع 1–20 م.", meters: "م",
     fitTitle: "راجع المعايرة", fitHelp: "تعرض الطبقة خطوط الملعب المطابقة فوق الإطار الملتقط.", runFit: "احسب معايرة الملعب", fitting: "جارٍ حساب المعايرة…", good: "معايرة جيدة", fair: "معايرة مقبولة", redo: "أعد تحديد الزوايا", pixelError: "خطأ الإسقاط", save: "حفظ المعايرة", saving: "جارٍ الحفظ…", saved: "تم حفظ المعايرة", warnings: "ملاحظات", download: "تنزيل ملف نموذج الملعب JSON", saveError: "تعذر حفظ المعايرة. حاول مجدداً عند توفر خدمة الكاميرا.", fitMethod: "طريقة المعايرة", placement: "الموقع التقديري للكاميرا", yaw: "الانحراف", tilt: "الميل", roll: "الدوران", cameraOffset: "موضع الكاميرا", pointError: "خطأ النقطة", largestError: "أكبر خطأ", halfwayAccuracy: "يوصى بشدة بتحديد طرفي خط المنتصف. دقة الخطأ الوسيط نحو 0.2 م مع نقاط المنتصف مقابل 0.9 م باستخدام الزوايا فقط.", duo3Lens: "نموذج عدسة Duo 3", homography: "تحويل إسقاطي",
     qualityTitle: "اختر ملف جودة الصورة", qualityHelp: "تم التحقق من الملفات وفق ثبات الإطارات. ترفض الكاميرا الإعدادات التي تسبب فقد الإطارات.", recommended: "موصى به", tested: "تم اختباره", untested: "لم يُختبر", unsupported: "غير مدعوم", current: "الحالي", fps: "إطار/ث", bitrate: "ميغابت/ث", shutter: "الغالق", fpsOut: "الإطارات المقاسة", dropped: "الإطارات المفقودة", apply: "تطبيق الملف", applying: "جارٍ تطبيق الملف…", confirm: "هل تريد تطبيق هذا الملف؟ ستؤكد الكاميرا الإعدادات قبل المتابعة.", applied: "تم تطبيق الملف والتحقق منه", applyError: "لم يتم تطبيق الملف", profileUnavailable: "لا يتوفر ملف مختبر مناسب حالياً.", adminOnly: "يمكن للمشرفين مراجعة الملفات غير المختبرة؛ يرى المالك الملفات المختبرة فقط.", ownerOnly: "تظهر للمالك الملفات التي تم اختبار ثبات الإطارات فيها فقط.", applyingLong: "تستغرق العملية 40–60 ثانية. تقيس الكاميرا تسليم الإطارات قبل التغيير وبعده، وتعيد الملف السابق تلقائياً إذا انخفض عدد الإطارات.",
@@ -121,6 +123,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const [imageSize, setImageSize] = useState({ width: 1920, height: 960 });
   const [imageZoom, setImageZoom] = useState(1);
   const [lineSegments, setLineSegments] = useState<CameraSetupLineDetectionSegmentsItem[]>([]);
+  const [halfwayGuide, setHalfwayGuide] = useState<HalfwayGuide | null>(null);
   const [detectionWarnings, setDetectionWarnings] = useState<string[]>([]);
   const [detectionComplete, setDetectionComplete] = useState(false);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
@@ -157,8 +160,8 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const ownerDetected = useGetOwnerCameraSetupDetectedSnapshot(cameraId || "", snapshotId || "pending", { fieldId: resolvedFieldId }, { query: { enabled: !admin && !!cameraId && !!snapshotId && !!resolvedFieldId, queryKey: ["camera-setup-detected-frame", "owner", cameraId, snapshotId] } });
   const snapshotBlob = snapshotId ? (admin ? adminDetected.data : ownerDetected.data) : (admin ? adminSnapshot.data : ownerSnapshot.data);
   const snapshotUrl = useBlobUrl(snapshotBlob);
-  const adminHealth = useGetAdminCameraSetupHealth(cameraId || "", { query: { enabled: admin && screenVisible && !!cameraId && step === "watch", queryKey: ["camera-setup-health", "admin", cameraId], refetchInterval: 300_000, refetchIntervalInBackground: false } });
-  const ownerHealth = useGetOwnerCameraSetupHealth(cameraId || "", { fieldId: resolvedFieldId }, { query: { enabled: !admin && screenVisible && !!cameraId && !!resolvedFieldId && step === "watch", queryKey: ["camera-setup-health", "owner", cameraId, resolvedFieldId], refetchInterval: 300_000, refetchIntervalInBackground: false } });
+  const adminHealth = useGetAdminCameraSetupHealth(cameraId || "", { query: { enabled: admin && screenVisible && !!cameraId && (step === "watch" || step === "connection"), queryKey: ["camera-setup-health", "admin", cameraId], refetchInterval: step === "watch" ? 300_000 : false, refetchIntervalInBackground: false } });
+  const ownerHealth = useGetOwnerCameraSetupHealth(cameraId || "", { fieldId: resolvedFieldId }, { query: { enabled: !admin && screenVisible && !!cameraId && !!resolvedFieldId && (step === "watch" || step === "connection"), queryKey: ["camera-setup-health", "owner", cameraId, resolvedFieldId], refetchInterval: step === "watch" ? 300_000 : false, refetchIntervalInBackground: false } });
   const health = admin ? adminHealth.data : ownerHealth.data;
   const healthExtra = health;
   const adminProfiles = useGetAdminCameraSetupProfiles(cameraId || "", { query: { enabled: admin && !!cameraId && step === "quality", queryKey: ["camera-setup-profiles", "admin", cameraId] } });
@@ -348,7 +351,10 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     if (!point) return;
     const pointName = POINT_ORDER[manualIndex];
     if (!pointName) return;
-    updatePoint(pointName, point);
+    const adjusted = pointName === "halfwayNear" || pointName === "halfwayFar"
+      ? snapPointToHalfwayGuide(point, halfwayGuide)
+      : point;
+    updatePoint(pointName, adjusted);
     setManualIndex((index) => Math.min(index + 1, POINT_ORDER.length));
   };
 
@@ -359,6 +365,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setDetectionComplete(false);
     setCalibrationDirty(true);
     setSaveMessage("");
+    setHalfwayGuide(null);
     try {
       const capture = admin
         ? await captureAdmin.mutateAsync({ cameraId })
@@ -371,6 +378,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
       setSnapshotId(capture.snapshotId);
       setImageSize({ width: result.imageWidth, height: result.imageHeight });
       setLineSegments(result.segments);
+      setHalfwayGuide(result.halfwayGuide ?? null);
       setDetectionWarnings(result.warnings || []);
       setDetectionComplete(true);
       if (result.corners?.length === 4) {
@@ -382,11 +390,13 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
         setPoints(next);
         persist({ calibrationPoints: next });
         setManualIndex(4);
-        setNotice(`${c.detected} ${c.confidence}: ${Math.round(result.confidence * 100)}%`);
+        setNotice(result.halfwayGuide
+          ? `${c.detected} ${c.confidence}: ${Math.round(result.confidence * 100)}%`
+          : c.cornersMissingNoGuide);
       } else {
         setPoints({});
         setManualIndex(0);
-        setNotice(c.cornersMissing);
+        setNotice(result.halfwayGuide ? c.cornersMissing : c.cornersMissingNoGuide);
       }
     } catch {
       setNotice(c.serviceError);
@@ -403,6 +413,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setSaveMessage("");
     setManualIndex(0);
     setLineSegments([]);
+    setHalfwayGuide(null);
     setDetectionWarnings([]);
     setDetectionComplete(false);
     setPointErrors({});
@@ -565,6 +576,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setCameraId(id);
     setImageZoom(1);
     setSnapshotId("");
+    setHalfwayGuide(null);
     setFitResult(null);
     setCalibrationDirty(false);
     setSaveMessage("");
@@ -602,6 +614,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setSaveMessage("");
     setManualIndex(0);
     setLineSegments([]);
+    setHalfwayGuide(null);
     setDetectionWarnings([]);
     setDetectionComplete(false);
     setFitResult(null);
@@ -619,7 +632,12 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
             <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">{c.title}</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-text">{c.subtitle}</p>
           </div>
-          {camera && <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-start"><div className="text-[10px] uppercase tracking-wider text-muted-text">{camera.fieldName || c.field}</div><div className="mt-0.5 text-sm font-bold">{camera.name}</div></div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={admin ? "/admin/camera-setup/new" : "/owner/camera-setup/new"} data-testid="link-add-new-camera" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-turf/35 bg-turf/10 px-4 text-sm font-bold text-turf transition-colors hover:bg-turf/15">
+              <Plus className="h-4 w-4" />{locale === "ar" ? "إضافة كاميرا جديدة" : "Add a new camera"}
+            </Link>
+            {camera && <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 text-start"><div className="text-[10px] uppercase tracking-wider text-muted-text">{camera.fieldName || c.field}</div><div className="mt-0.5 text-sm font-bold">{camera.name}</div></div>}
+          </div>
         </header>
 
         <nav aria-label={c.progress} className="mb-5 rounded-2xl border border-line bg-surface p-3 sm:p-4">
@@ -696,7 +714,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                 <aside className="space-y-3">
                   <div className={`rounded-xl border p-4 ${status?.online ? "border-turf/30 bg-turf/5" : "border-live/25 bg-live/5"}`}>
                     <div className="flex items-center gap-2 text-sm font-bold">{status?.online ? <CircleCheck className="h-5 w-5 text-turf" /> : <WifiOff className="h-5 w-5 text-live" />}{status?.online ? c.online : c.offline}</div>
-                    <div className="mt-3 text-xs text-muted-text">{c.firmware}: <span className="font-mono text-text">{status?.firmware || "—"}</span></div>
+                  <div className="mt-3 text-xs text-muted-text">{c.firmware}: <span className="font-mono text-text">{status?.firmware || health?.firmware || "—"}</span></div>
                     {!status?.online && <div className="mt-3 space-y-2 text-xs leading-5 text-muted-text"><p className="flex gap-2"><span className="text-floodlight">01</span>{c.powered}</p><p className="flex gap-2"><span className="text-floodlight">02</span>{c.wifi}</p><p className="mt-2 border-t border-line pt-2 text-live">{c.serviceError}</p></div>}
                   </div>
                   <button type="button" data-testid="button-refresh-camera-snapshot" onClick={refreshSnapshot} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-line bg-raised px-4 text-sm font-bold hover:border-turf/40"><RefreshCw className="h-4 w-4" />{c.snapshot}</button>
@@ -708,14 +726,14 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                   <div className="flex flex-wrap gap-2">
                       <button data-testid="button-detect-pitch-lines" type="button" disabled={captureAdmin.isPending || captureOwner.isPending || detectAdmin.isPending || detectOwner.isPending} onClick={() => void detectLines()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-floodlight px-4 text-sm font-bold text-void disabled:opacity-60"><Focus className="h-4 w-4" />{captureAdmin.isPending || captureOwner.isPending || detectAdmin.isPending || detectOwner.isPending ? c.detecting : c.detect}</button>
                       <button type="button" data-testid="button-mark-field-by-hand" disabled={captureAdmin.isPending || captureOwner.isPending} onClick={() => void captureFreshFrameForMarking()} className="min-h-11 rounded-xl border border-line px-4 text-sm font-bold hover:bg-raised disabled:opacity-60">{c.hand}</button>
-                  <button type="button" data-testid="button-clear-field-points" onClick={() => { setPoints({}); setManualIndex(0); setLineSegments([]); setDetectionWarnings([]); setDetectionComplete(false); setPointErrors({}); setCalibrationDirty(true); setSaveMessage(""); persist({ calibrationPoints: null }); }} className="min-h-11 rounded-xl border border-line px-3 text-xs font-semibold text-muted-text hover:text-text">{c.removePoints}</button>
+                  <button type="button" data-testid="button-clear-field-points" onClick={() => { setPoints({}); setManualIndex(0); setLineSegments([]); setHalfwayGuide(null); setDetectionWarnings([]); setDetectionComplete(false); setPointErrors({}); setCalibrationDirty(true); setSaveMessage(""); persist({ calibrationPoints: null }); }} className="min-h-11 rounded-xl border border-line px-3 text-xs font-semibold text-muted-text hover:text-text">{c.removePoints}</button>
                   </div>
                   <button type="button" data-testid="button-capture-fresh-snapshot" disabled={captureAdmin.isPending || captureOwner.isPending} onClick={() => void captureFreshFrameForMarking()} className="inline-flex min-h-10 items-center gap-2 self-start rounded-lg px-2 text-xs font-semibold text-muted-text hover:text-text disabled:opacity-60"><RotateCw className="h-3.5 w-3.5" />{c.snapshot}</button>
                 </div>
                 {notice && <Notice text={notice} />}
                 <Notice text={c.halfwayAccuracy} positive />
                 {detectionComplete && <div className="rounded-xl border border-floodlight/20 bg-floodlight/5 p-3"><p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-floodlight">{c.warnings}</p>{detectionWarnings.length ? detectionWarnings.map((warning, index) => <p key={index} className="text-xs leading-5 text-muted-text">{warning}</p>) : <p className="text-xs text-muted-text">{c.noWarnings}</p>}</div>}
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_260px]">
+                <div className="grid gap-4">
                   <div className="space-y-2">
                     <div className="flex items-center justify-end gap-2">
                       <button type="button" data-testid="button-camera-setup-zoom-out" aria-label={c.zoomOut} onClick={() => setImageZoom((value) => Math.max(1, value - 0.5))} disabled={imageZoom <= 1} className="grid h-10 w-10 place-items-center rounded-lg border border-line text-sm font-bold disabled:opacity-40">−</button>
@@ -738,6 +756,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                           ? <line key={index} x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke="#d4ff4f" strokeWidth="2" opacity=".28" />
                           : null;
                       })}
+                      {halfwayGuide && <line data-testid="line-halfway-guide" x1={halfwayGuide.x1} y1={halfwayGuide.y1} x2={halfwayGuide.x2} y2={halfwayGuide.y2} stroke="#d4ff4f" strokeWidth="2" strokeDasharray="12 8" strokeLinecap="round" opacity=".98" />}
                       {visiblePoints.length >= 2 && <polyline points={POINT_ORDER.slice(0, 4).map((key) => points[key] ? `${points[key]!.x},${points[key]!.y}` : "").filter(Boolean).join(" ")} fill="none" stroke="#d4ff4f" strokeWidth="3" strokeDasharray="8 8" opacity=".78" />}
                       {POINT_ORDER.slice(0, 4).map((key) => points[key] && <circle key={key} cx={points[key]!.x} cy={points[key]!.y} r="8" fill={largestErrorPoint?.name === key ? "#ff5a3c" : pointColors[key]} opacity=".9" />)}
                     </svg>}

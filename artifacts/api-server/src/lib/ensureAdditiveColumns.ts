@@ -428,6 +428,8 @@ export const COLUMNS: Array<{ table: string; column: string; type: string }> = [
   { table: "cameras", column: "model", type: "text" },
   { table: "cameras", column: "host", type: "text" },
   { table: "cameras", column: "firmware", type: "text" },
+  // 0083_camera_uid.sql
+  { table: "cameras", column: "uid", type: "text" },
   { table: "cameras", column: "field_id", type: `integer CONSTRAINT "cameras_field_id_fields_id_fk" REFERENCES "fields"("id") ON DELETE SET NULL` },
   { table: "cameras", column: "field_length_m", type: "real" },
   { table: "cameras", column: "field_width_m", type: "real" },
@@ -886,6 +888,15 @@ export async function ensureAdditiveColumns(pool: Pool): Promise<number> {
     if (!tables.has(c.table) || have.has(`${c.table}.${c.column}`)) continue;
     await pool.query(`ALTER TABLE "${c.table}" ADD COLUMN IF NOT EXISTS "${c.column}" ${c.type}`);
     added += 1;
+  }
+  if (tables.has("cameras")) {
+    const { rows: indexes } = await pool.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'cameras_uid_unique'`,
+    );
+    if (!indexes.length) {
+      await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "cameras_uid_unique" ON "cameras" ("uid") WHERE "uid" IS NOT NULL`);
+      added += 1;
+    }
   }
   // The People stage trigger (0068): installed once the events table exists, when missing.
   const { rows: trigTables } = await pool.query(`SELECT to_regclass('academy_contacts') AS c, to_regclass('academy_contact_stage_events') AS e`);

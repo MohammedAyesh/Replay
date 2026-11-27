@@ -16,12 +16,30 @@ import { controlFetch } from "./contabo";
 
 const router: IRouter = Router();
 type Scope = "admin" | "owner";
-type SetupStep = "camera" | "connection" | "field" | "dimensions" | "fit" | "quality" | "watch" | "complete";
+type SetupStep = "camera" | "connection" | "field" | "dimensions" | "fit" | "quality" | "watch" | "complete" | "online-by-uid";
 type LocalUser = NonNullable<Awaited<ReturnType<typeof getLocalUserRecord>>>;
 
 const CAMERA_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const VPS_CAMERA_ID = /^(?:camera|cam)([1-9]\d{0,2})$/;
-const setupSteps: SetupStep[] = ["camera", "connection", "field", "dimensions", "fit", "quality", "watch", "complete"];
+const setupSteps: SetupStep[] = ["camera", "connection", "field", "dimensions", "fit", "quality", "watch", "complete", "online-by-uid"];
+const REOLINK_UID = /^9527[0-9A-Z]{12}$/;
+const probeUidBody = z.object({ uid: z.string().regex(REOLINK_UID) }).strict();
+const createByUidBody = z.object({
+  uid: z.string().regex(REOLINK_UID),
+  fieldId: z.number().int().positive(),
+  model: z.string().trim().max(120).nullable(),
+  firmware: z.string().trim().max(120).nullable(),
+}).strict();
+const uidProbeResponse = z.object({
+  online: z.boolean(),
+  loggedIn: z.boolean(),
+  model: z.string().nullable(),
+  firmware: z.string().nullable(),
+  path: z.string().nullable(),
+  error: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+});
+const uidProbeLastRequest = new Map<number, number>();
 const imagePoint = z.object({
   x: z.number().finite().nonnegative(),
   y: z.number().finite().nonnegative(),
@@ -260,7 +278,6 @@ async function ownerCameraList(user: LocalUser) {
       .where(and(
         eq(fieldOwnersTable.userId, user.id),
         eq(fieldsTable.isHidden, false),
-        isNotNull(fieldsTable.cameraId),
       )),
     getKitFieldIds(),
   ]);
@@ -275,7 +292,7 @@ async function ownerCameraList(user: LocalUser) {
       fields: [{ id: field.id, name: field.name }],
     });
   }
-  return { cameras, fields: ownedFields.map(({ id, name, cameraId }) => ({ id, name, cameraId })) };
+  return { cameras, fields: ownedFields.map(({ id, name, cameraId }) => ({ id, name, cameraId: cameraId ?? null })) };
 }
 
 function safeUpstreamMessage(body: unknown): string {
@@ -343,6 +360,180 @@ function addScopeRoutes(scope: Scope) {
       res.json(scope === "admin" ? await adminCameraList() : await ownerCameraList(user));
     } catch {
       res.status(500).json({ error: "Could not load camera setup data." });
+    }
+  });
+
+  scopedRouter.post("/by-uid/probe", async (req, res): Promise<void> => {
+    const user = await authenticatedUser(req, res, scope);
+    if (!user) return;
+    const parsed = probeUidBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Enter a valid Reolink camera ID." });
+      return;
+    }
+    const now = Date.now();
+    const lastRequest = uidProbeLastRequest.get(user.id);
+    if (lastRequest != null && now - lastRequest < 8_000) {
+      res.status(429).json({ error: "Please wait before checking for the camera again." });
+      return;
+    }
+    uidProbeLastRequest.set(user.id, now);
+
+    const upstream = await controlJson(
+      res,
+      "/onboard/by-uid/probe",
+      { method: "POST", body: JSON.stringify({ uid: parsed.data.uid }) },
+      60_000,
+    );
+    if (upstream === undefined) return;
+    const result = uidProbeResponse.safeParse(upstream);
+    if (!result.success) {
+      res.status(502).json({ error: "Camera service returned an invalid discovery response." });
+      return;
+    }
+    res.json({ uid: parsed.data.uid, ...result.data });
+  });
+
+  scopedRouter.post("/by-uid", async (req, res): Promise<void> => {
+    const user = await authenticatedUser(req, res, scope);
+    if (!user) return;
+    const parsed = createByUidBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Camera ID, field, model, and firmware are required." });
+      return;
+    }
+
+    const duplicate = await db.select({ id: camerasTable.id }).from(camerasTable)
+      .where(eq(camerasTable.uid, parsed.data.uid)).limit(1);
+    if (duplicate[0]) {
+      res.status(409).json({
+        error: "This camera is already registered.",
+        ...(scope === "admin" ? { cameraId: duplicate[0].id } : {}),
+      });
+      return;
+    }
+
+    const kitFieldIds = await getKitFieldIds();
+    let fieldQuery = db.select({
+      id: fieldsTable.id,
+      name: fieldsTable.name,
+      cameraId: fieldsTable.cameraId,
+    }).from(fieldsTable)
+      .where(and(
+        eq(fieldsTable.id, parsed.data.fieldId),
+        eq(fieldsTable.isHidden, false),
+        isNull(fieldsTable.cameraId),
+      ));
+    const fieldRows = scope === "owner" && !user.isAdmin
+      ? await db.select({
+          id: fieldsTable.id,
+          name: fieldsTable.name,
+          cameraId: fieldsTable.cameraId,
+        }).from(fieldsTable)
+          .innerJoin(fieldOwnersTable, eq(fieldOwnersTable.fieldId, fieldsTable.id))
+          .where(and(
+            eq(fieldOwnersTable.userId, user.id),
+            eq(fieldsTable.id, parsed.data.fieldId),
+            eq(fieldsTable.isHidden, false),
+            isNull(fieldsTable.cameraId),
+          ))
+      : await fieldQuery;
+    const field = fieldRows[0];
+    if (!field) {
+      res.status(scope === "admin" ? 404 : 403).json({
+        error: scope === "admin" ? "Choose an available field." : "Choose an available field that belongs to you.",
+      });
+      return;
+    }
+    if (kitFieldIds.has(field.id)) {
+      res.status(409).json({ error: "Portable kit fields use their separate setup flow." });
+      return;
+    }
+
+    try {
+      const created = await db.transaction(async (tx) => {
+        const [ownedField] = scope === "owner" && !user.isAdmin
+          ? await tx.select({ id: fieldsTable.id, name: fieldsTable.name })
+              .from(fieldsTable)
+              .innerJoin(fieldOwnersTable, eq(fieldOwnersTable.fieldId, fieldsTable.id))
+              .where(and(
+                eq(fieldOwnersTable.userId, user.id),
+                eq(fieldsTable.id, parsed.data.fieldId),
+                eq(fieldsTable.isHidden, false),
+                isNull(fieldsTable.cameraId),
+              ))
+              .limit(1)
+          : await tx.select({ id: fieldsTable.id, name: fieldsTable.name })
+              .from(fieldsTable)
+              .where(and(
+                eq(fieldsTable.id, parsed.data.fieldId),
+                eq(fieldsTable.isHidden, false),
+                isNull(fieldsTable.cameraId),
+              ))
+              .limit(1);
+        if (!ownedField) throw new Error("FIELD_UNAVAILABLE");
+
+        const [cameraRows, fieldCameraRows] = await Promise.all([
+          tx.select({ id: camerasTable.id }).from(camerasTable),
+          tx.select({ cameraId: fieldsTable.cameraId }).from(fieldsTable).where(isNotNull(fieldsTable.cameraId)),
+        ]);
+        const usedIds = new Set([
+          ...cameraRows.map(({ id }) => id),
+          ...fieldCameraRows.flatMap(({ cameraId }) => cameraId ? [cameraId] : []),
+        ]);
+        let logicalId: string | undefined;
+        for (let candidate = 1; candidate <= 999; candidate += 1) {
+          const id = `camera${candidate}`;
+          if (!usedIds.has(id)) { logicalId = id; break; }
+        }
+        if (!logicalId) throw new Error("NO_CAMERA_IDS");
+
+        const [claimedField] = await tx.update(fieldsTable)
+          .set({ cameraId: logicalId })
+          .where(and(
+            eq(fieldsTable.id, ownedField.id),
+            eq(fieldsTable.isHidden, false),
+            isNull(fieldsTable.cameraId),
+          ))
+          .returning({ id: fieldsTable.id, name: fieldsTable.name });
+        if (!claimedField) throw new Error("FIELD_UNAVAILABLE");
+
+        const [camera] = await tx.insert(camerasTable).values({
+          id: logicalId,
+          name: parsed.data.model ?? "Reolink camera",
+          model: parsed.data.model,
+          firmware: parsed.data.firmware,
+          uid: parsed.data.uid,
+          fieldId: claimedField.id,
+          onboardingStep: "online-by-uid",
+        }).returning();
+        return { camera, field: claimedField };
+      });
+      res.status(201).json({
+        ...cameraDto(created.camera, scope, created.field.name),
+        fields: [{ id: created.field.id, name: created.field.name }],
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "NO_CAMERA_IDS") {
+        res.status(409).json({ error: "No camera number is available. Contact an administrator." });
+        return;
+      }
+      if (error instanceof Error && error.message === "FIELD_UNAVAILABLE") {
+        res.status(scope === "admin" ? 409 : 403).json({
+          error: scope === "admin" ? "That field was just assigned a camera. Refresh and try again." : "Choose an available field that belongs to you.",
+        });
+        return;
+      }
+      const [racedDuplicate] = await db.select({ id: camerasTable.id }).from(camerasTable)
+        .where(eq(camerasTable.uid, parsed.data.uid)).limit(1);
+      if (racedDuplicate) {
+        res.status(409).json({
+          error: "This camera is already registered.",
+          ...(scope === "admin" ? { cameraId: racedDuplicate.id } : {}),
+        });
+        return;
+      }
+      res.status(409).json({ error: "The camera could not be added. Refresh and try again." });
     }
   });
 

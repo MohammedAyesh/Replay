@@ -21,4 +21,5 @@ export const UpdateCameraSetupCameraInputOnboardingStep = {
   quality: 'quality',
   watch: 'watch',
   complete: 'complete',
+  'online-by-uid': 'online-by-uid',
 } as const;

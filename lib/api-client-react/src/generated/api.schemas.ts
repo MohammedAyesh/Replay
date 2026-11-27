@@ -43,6 +43,7 @@ export const CameraSetupCameraOnboardingStep = {
   quality: 'quality',
   watch: 'watch',
   complete: 'complete',
+  'online-by-uid': 'online-by-uid',
 } as const;
 
 export type CameraSetupCameraPitchModel = { [key: string]: unknown } | null;
@@ -122,6 +123,45 @@ export interface CreateCameraSetupCameraInput {
   fieldId: number;
 }
 
+export interface CameraUidProbeInput {
+  /** @pattern ^9527[0-9A-Z]{12}$ */
+  uid: string;
+}
+
+export interface CameraUidProbeResult {
+  /** @pattern ^9527[0-9A-Z]{12}$ */
+  uid: string;
+  online: boolean;
+  loggedIn: boolean;
+  /** @nullable */
+  model: string | null;
+  /** @nullable */
+  firmware: string | null;
+  /** @nullable */
+  path: string | null;
+  /** @nullable */
+  error: string | null;
+  /** @nullable */
+  checkedAt: string | null;
+}
+
+export interface CreateCameraFromUidInput {
+  /** @pattern ^9527[0-9A-Z]{12}$ */
+  uid: string;
+  /** @minimum 1 */
+  fieldId: number;
+  /**
+     * @maxLength 120
+     * @nullable
+     */
+  model: string | null;
+  /**
+     * @maxLength 120
+     * @nullable
+     */
+  firmware: string | null;
+}
+
 /**
  * @nullable
  */
@@ -137,6 +177,7 @@ export const UpdateCameraSetupCameraInputOnboardingStep = {
   quality: 'quality',
   watch: 'watch',
   complete: 'complete',
+  'online-by-uid': 'online-by-uid',
 } as const;
 
 export interface UpdateCameraSetupCameraInput {
@@ -206,6 +247,13 @@ export type CameraSetupLineDetectionHalfway = {
   far?: CameraSetupPoint | null;
 } | null;
 
+export type CameraSetupLineDetectionHalfwayGuide = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+} | null;
+
 export interface CameraSetupLineDetection {
   snapshotId: string;
   imageWidth: number;
@@ -213,6 +261,7 @@ export interface CameraSetupLineDetection {
   segments: CameraSetupLineDetectionSegmentsItem[];
   corners: CameraSetupPoint[] | null;
   halfway: CameraSetupLineDetectionHalfway;
+  halfwayGuide: CameraSetupLineDetectionHalfwayGuide;
   /**
      * @minimum 0
      * @maximum 1

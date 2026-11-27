@@ -74,6 +74,7 @@ const AcademyMatchPage = lazyPage(() => import("@/pages/academy-match"));
 const AcademyInvitePage = lazyPage(() => import("@/pages/academy-invite"));
 const WeeklyHighlightPage = lazyPage(() => import("@/pages/weekly-highlight"));
 const CameraSetupWizard = lazyNamed(() => import("@/components/camera-setup"), "CameraSetupWizard");
+const NewCameraSetupPage = lazyPage(() => import("@/pages/new-camera-setup"));
 
 function CameraSetupPage({ role }: { role: "admin" | "owner" }) {
   const search = new URLSearchParams(window.location.search);
@@ -663,6 +664,7 @@ function AppRouter() {
         <Route path="/awards/:slug" component={VenueAwardsPage} />
         <Route path="/account/blocked" component={BlockedPlayers} />
         <Route path="/owner/camera-setup"><CameraSetupPage role="owner" /></Route>
+        <Route path="/owner/camera-setup/new"><NewCameraSetupPage role="owner" /></Route>
         <Route path="/owner"><Owner /></Route>
         <Route path="/owner/var/:requestId"><OwnerVar /></Route>
         <Route path="/w/:token" component={OwnerShare} />
@@ -698,6 +700,7 @@ function AppRouter() {
         <Route path="/terms"><LegalPage doc="terms" /></Route>
         <Route path="/delete-account" component={DeleteAccountPage} />
         <Route path="/admin/camera-setup"><CameraSetupPage role="admin" /></Route>
+        <Route path="/admin/camera-setup/new"><NewCameraSetupPage role="admin" /></Route>
         <Route path="/admin" component={Admin} />
         <Route path="/admin/debug" component={AdminDebug} />
         <Route path="/admin/setup" component={AdminSetup} />

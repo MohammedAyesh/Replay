@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CameraSetupLineDetectionHalfway } from './cameraSetupLineDetectionHalfway';
+import type { CameraSetupLineDetectionHalfwayGuide } from './cameraSetupLineDetectionHalfwayGuide';
 import type { CameraSetupLineDetectionSegmentsItem } from './cameraSetupLineDetectionSegmentsItem';
 import type { CameraSetupPoint } from './cameraSetupPoint';
 
@@ -16,6 +17,7 @@ export interface CameraSetupLineDetection {
   segments: CameraSetupLineDetectionSegmentsItem[];
   corners: CameraSetupPoint[] | null;
   halfway: CameraSetupLineDetectionHalfway;
+  halfwayGuide: CameraSetupLineDetectionHalfwayGuide;
   /**
      * @minimum 0
      * @maximum 1

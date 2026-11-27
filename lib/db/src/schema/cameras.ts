@@ -1,4 +1,5 @@
-import { pgTable, text, jsonb, timestamp, integer, real } from "drizzle-orm/pg-core";
+import { pgTable, text, jsonb, timestamp, integer, real, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 import type { TrackingPitchModel } from "./claimMatch";
 import { fieldsTable } from "./fields";
@@ -42,6 +43,7 @@ export const camerasTable = pgTable("cameras", {
   model: text("model"),
   host: text("host"),
   firmware: text("firmware"),
+  uid: text("uid"),
   fieldId: integer("field_id").references(() => fieldsTable.id, { onDelete: "set null" }),
   fieldLengthM: real("field_length_m"),
   fieldWidthM: real("field_width_m"),
@@ -55,6 +57,8 @@ export const camerasTable = pgTable("cameras", {
   onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("cameras_uid_unique").on(table.uid).where(sql`${table.uid} is not null`),
+]);
 
 export type CameraRow = typeof camerasTable.$inferSelect;

@@ -160,10 +160,12 @@ describe("ensureAdditiveColumns", () => {
   });
 
   it("adds nullable fixed-camera onboarding fields (0082) without changing portable kits", async () => {
-    const cameraColumns = COLUMNS.filter((column) => column.table === "cameras");
+    const cameraColumns = COLUMNS.filter((column) => column.table === "cameras" && column.column !== "uid");
     const drops = cameraColumns.map((column) => `DROP COLUMN IF EXISTS "${column.column}"`).join(", ");
+    await pool.query(`DROP INDEX IF EXISTS "cameras_uid_unique"`);
+    await pool.query(`ALTER TABLE "cameras" DROP COLUMN IF EXISTS "uid"`);
     await pool.query(`ALTER TABLE "cameras" ${drops}`);
-    expect(await ensureAdditiveColumns(pool)).toBe(cameraColumns.length);
+    expect(await ensureAdditiveColumns(pool)).toBe(cameraColumns.length + 2);
 
     const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0082_camera_setup.sql", import.meta.url), "utf8");
     for (const column of cameraColumns) {
@@ -188,6 +190,21 @@ describe("ensureAdditiveColumns", () => {
     );
     expect(camera.rows[0]?.field_id).toBeNull();
     await pool.query(`DELETE FROM "cameras" WHERE "id" = $1`, [cameraId]);
+    expect(await ensureAdditiveColumns(pool)).toBe(0);
+  });
+
+  it("adds nullable camera UIDs with a unique index (0083)", async () => {
+    await pool.query(`DROP INDEX IF EXISTS "cameras_uid_unique"`);
+    await pool.query(`ALTER TABLE "cameras" DROP COLUMN IF EXISTS "uid"`);
+    expect(await ensureAdditiveColumns(pool)).toBe(2);
+    const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0083_camera_uid.sql", import.meta.url), "utf8");
+    expect(migration).toContain(`ALTER TABLE "cameras" ADD COLUMN IF NOT EXISTS "uid" text;`);
+    expect(migration).toContain(`CREATE UNIQUE INDEX IF NOT EXISTS "cameras_uid_unique" ON "cameras" ("uid") WHERE "uid" IS NOT NULL;`);
+    const cameraId = `camera-uid-${Date.now()}`;
+    const uid = `9527${"A".repeat(12)}`;
+    await pool.query(`INSERT INTO cameras (id, name, uid) VALUES ($1, $1, $2)`, [cameraId, uid]);
+    await expect(pool.query(`INSERT INTO cameras (id, name, uid) VALUES ($1, $1, $2)`, [`${cameraId}-duplicate`, uid])).rejects.toThrow();
+    await pool.query(`DELETE FROM cameras WHERE id = $1`, [cameraId]);
     expect(await ensureAdditiveColumns(pool)).toBe(0);
   });
 

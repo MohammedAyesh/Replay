@@ -6493,7 +6493,7 @@ export const ListAdminCameraSetupCamerasResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -6598,7 +6598,7 @@ export const CreateAdminCameraSetupCameraResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -6680,7 +6680,7 @@ export const ListOwnerCameraSetupCamerasResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -6694,6 +6694,248 @@ export const ListOwnerCameraSetupCamerasResponse = zod.object({
   "name": zod.string(),
   "cameraId": zod.string().nullable()
 }))
+})
+
+
+/**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const probeAdminCameraUidBodyUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+
+export const ProbeAdminCameraUidBody = zod.object({
+  "uid": zod.string().regex(probeAdminCameraUidBodyUidRegExp)
+})
+
+export const probeAdminCameraUidResponseUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+
+export const ProbeAdminCameraUidResponse = zod.object({
+  "uid": zod.string().regex(probeAdminCameraUidResponseUidRegExp),
+  "online": zod.boolean(),
+  "loggedIn": zod.boolean(),
+  "model": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "path": zod.string().nullable(),
+  "error": zod.string().nullable(),
+  "checkedAt": zod.string().nullable()
+})
+
+
+/**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const probeOwnerCameraUidBodyUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+
+export const ProbeOwnerCameraUidBody = zod.object({
+  "uid": zod.string().regex(probeOwnerCameraUidBodyUidRegExp)
+})
+
+export const probeOwnerCameraUidResponseUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+
+export const ProbeOwnerCameraUidResponse = zod.object({
+  "uid": zod.string().regex(probeOwnerCameraUidResponseUidRegExp),
+  "online": zod.boolean(),
+  "loggedIn": zod.boolean(),
+  "model": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "path": zod.string().nullable(),
+  "error": zod.string().nullable(),
+  "checkedAt": zod.string().nullable()
+})
+
+
+/**
+ * @summary Register an online Reolink camera on a field
+ */
+export const createAdminCameraFromUidBodyUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+export const createAdminCameraFromUidBodyModelMax = 120;
+
+export const createAdminCameraFromUidBodyFirmwareMax = 120;
+
+
+
+export const CreateAdminCameraFromUidBody = zod.object({
+  "uid": zod.string().regex(createAdminCameraFromUidBodyUidRegExp),
+  "fieldId": zod.number().min(1),
+  "model": zod.string().max(createAdminCameraFromUidBodyModelMax).nullable(),
+  "firmware": zod.string().max(createAdminCameraFromUidBodyFirmwareMax).nullable()
+})
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const createAdminCameraFromUidResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const CreateAdminCameraFromUidResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(createAdminCameraFromUidResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
+})
+
+
+/**
+ * @summary Register an online Reolink camera on an owned field
+ */
+export const createOwnerCameraFromUidBodyUidRegExp = new RegExp('^9527[0-9A-Z]{12}$');
+
+export const createOwnerCameraFromUidBodyModelMax = 120;
+
+export const createOwnerCameraFromUidBodyFirmwareMax = 120;
+
+
+
+export const CreateOwnerCameraFromUidBody = zod.object({
+  "uid": zod.string().regex(createOwnerCameraFromUidBodyUidRegExp),
+  "fieldId": zod.number().min(1),
+  "model": zod.string().max(createOwnerCameraFromUidBodyModelMax).nullable(),
+  "firmware": zod.string().max(createOwnerCameraFromUidBodyFirmwareMax).nullable()
+})
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneNearLeftXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneNearLeftYMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneNearRightXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneNearRightYMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneFarRightXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneFarRightYMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneFarLeftXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneFarLeftYMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayNearOneXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayNearOneYMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayFarOneXMin = 0;
+
+export const createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayFarOneYMin = 0;
+
+
+
+export const CreateOwnerCameraFromUidResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "model": zod.string().nullable(),
+  "host": zod.string().nullable(),
+  "firmware": zod.string().nullable(),
+  "fieldId": zod.number().nullable(),
+  "fieldName": zod.string().nullable(),
+  "fieldLengthM": zod.number().nullable(),
+  "fieldWidthM": zod.number().nullable(),
+  "cameraHeightM": zod.number().nullable(),
+  "distanceFromTouchlineM": zod.number().nullable(),
+  "calibrationPoints": zod.union([zod.object({
+  "nearLeft": zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneNearLeftXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneNearLeftYMin)
+}),
+  "nearRight": zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneNearRightXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneNearRightYMin)
+}),
+  "farRight": zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneFarRightXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneFarRightYMin)
+}),
+  "farLeft": zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneFarLeftXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneFarLeftYMin)
+}),
+  "halfwayNear": zod.union([zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayNearOneXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayNearOneYMin)
+}),zod.null()]).optional(),
+  "halfwayFar": zod.union([zod.object({
+  "x": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayFarOneXMin),
+  "y": zod.number().min(createOwnerCameraFromUidResponseCalibrationPointsOneHalfwayFarOneYMin)
+}),zod.null()]).optional()
+}),zod.null()]),
+  "calibrationOverlayUrl": zod.string().nullable(),
+  "calibrationErrorPx": zod.number().nullable(),
+  "qualityProfile": zod.string().nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
+  "onboardedAt": zod.coerce.date().nullable(),
+  "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
+  "pitchModelUpdatedAt": zod.coerce.date().nullable(),
+  "fields": zod.array(zod.object({
+  "id": zod.number(),
+  "name": zod.string()
+})).optional()
 })
 
 
@@ -6774,7 +7016,7 @@ export const GetAdminCameraSetupCameraResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -6847,7 +7089,7 @@ export const UpdateAdminCameraSetupCameraBody = zod.object({
   "host": zod.string().max(updateAdminCameraSetupCameraBodyHostMax).nullish(),
   "firmware": zod.string().max(updateAdminCameraSetupCameraBodyFirmwareMax).nullish(),
   "fieldId": zod.number().min(1).optional(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullish(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullish(),
   "fieldLengthM": zod.number().min(updateAdminCameraSetupCameraBodyFieldLengthMMin).max(updateAdminCameraSetupCameraBodyFieldLengthMMax).nullish(),
   "fieldWidthM": zod.number().min(updateAdminCameraSetupCameraBodyFieldWidthMMin).max(updateAdminCameraSetupCameraBodyFieldWidthMMax).nullish(),
   "cameraHeightM": zod.number().min(1).max(updateAdminCameraSetupCameraBodyCameraHeightMMax).nullish(),
@@ -6947,7 +7189,7 @@ export const UpdateAdminCameraSetupCameraResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -7042,7 +7284,7 @@ export const GetOwnerCameraSetupCameraResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -7122,7 +7364,7 @@ export const UpdateOwnerCameraSetupCameraBody = zod.object({
   "host": zod.string().max(updateOwnerCameraSetupCameraBodyHostMax).nullish(),
   "firmware": zod.string().max(updateOwnerCameraSetupCameraBodyFirmwareMax).nullish(),
   "fieldId": zod.number().min(1).optional(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullish(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullish(),
   "fieldLengthM": zod.number().min(updateOwnerCameraSetupCameraBodyFieldLengthMMin).max(updateOwnerCameraSetupCameraBodyFieldLengthMMax).nullish(),
   "fieldWidthM": zod.number().min(updateOwnerCameraSetupCameraBodyFieldWidthMMin).max(updateOwnerCameraSetupCameraBodyFieldWidthMMax).nullish(),
   "cameraHeightM": zod.number().min(1).max(updateOwnerCameraSetupCameraBodyCameraHeightMMax).nullish(),
@@ -7222,7 +7464,7 @@ export const UpdateOwnerCameraSetupCameraResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -7409,6 +7651,12 @@ export const DetectAdminCameraSetupLinesResponse = zod.object({
   "y": zod.number().min(detectAdminCameraSetupLinesResponseHalfwayOneFarOneYMin)
 }),zod.null()]).optional()
 }),zod.null()]),
+  "halfwayGuide": zod.union([zod.object({
+  "x1": zod.number(),
+  "y1": zod.number(),
+  "x2": zod.number(),
+  "y2": zod.number()
+}),zod.null()]),
   "confidence": zod.number().min(detectAdminCameraSetupLinesResponseConfidenceMin).max(detectAdminCameraSetupLinesResponseConfidenceMax),
   "warnings": zod.array(zod.string())
 })
@@ -7477,6 +7725,12 @@ export const DetectOwnerCameraSetupLinesResponse = zod.object({
   "x": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarOneXMin),
   "y": zod.number().min(detectOwnerCameraSetupLinesResponseHalfwayOneFarOneYMin)
 }),zod.null()]).optional()
+}),zod.null()]),
+  "halfwayGuide": zod.union([zod.object({
+  "x1": zod.number(),
+  "y1": zod.number(),
+  "x2": zod.number(),
+  "y2": zod.number()
 }),zod.null()]),
   "confidence": zod.number().min(detectOwnerCameraSetupLinesResponseConfidenceMin).max(detectOwnerCameraSetupLinesResponseConfidenceMax),
   "warnings": zod.array(zod.string())
@@ -8184,7 +8438,7 @@ export const SaveAdminCameraSetupCalibrationResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -8356,7 +8610,7 @@ export const SaveOwnerCameraSetupCalibrationResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -8490,7 +8744,7 @@ export const FinishAdminCameraSetupResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),
@@ -8585,7 +8839,7 @@ export const FinishOwnerCameraSetupResponse = zod.object({
   "calibrationOverlayUrl": zod.string().nullable(),
   "calibrationErrorPx": zod.number().nullable(),
   "qualityProfile": zod.string().nullable(),
-  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal(null)]).nullable(),
+  "onboardingStep": zod.union([zod.literal('camera'),zod.literal('connection'),zod.literal('field'),zod.literal('dimensions'),zod.literal('fit'),zod.literal('quality'),zod.literal('watch'),zod.literal('complete'),zod.literal('online-by-uid'),zod.literal(null)]).nullable(),
   "onboardedAt": zod.coerce.date().nullable(),
   "pitchModel": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]),
   "pitchModelUpdatedAt": zod.coerce.date().nullable(),

@@ -127,6 +127,8 @@ import type {
   CameraSetupProfiles,
   CameraSetupSnapshotCapture,
   CameraSetupStatus,
+  CameraUidProbeInput,
+  CameraUidProbeResult,
   CaptureOwnerCameraSetupSnapshotParams,
   ClaimChain,
   ClaimChainConflict,
@@ -147,6 +149,7 @@ import type {
   Clip,
   CreateAcademyInput,
   CreateAdInput,
+  CreateCameraFromUidInput,
   CreateCameraSetupCameraInput,
   CreateUserClipInput,
   DetectOwnerCameraSetupLinesParams,
@@ -14915,6 +14918,286 @@ export function useListOwnerCameraSetupCameras<TData = Awaited<ReturnType<typeof
 
 
 
+
+export const getProbeAdminCameraUidUrl = () => {
+
+
+
+
+  return `/api/admin/camera-setup/by-uid/probe`
+}
+
+/**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const probeAdminCameraUid = async (cameraUidProbeInput: CameraUidProbeInput, options?: RequestInit): Promise<CameraUidProbeResult> => {
+
+  return customFetch<CameraUidProbeResult>(getProbeAdminCameraUidUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraUidProbeInput)
+  }
+);}
+
+
+
+
+export const getProbeAdminCameraUidMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeAdminCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof probeAdminCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext> => {
+
+const mutationKey = ['probeAdminCameraUid'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof probeAdminCameraUid>>, {data: BodyType<CameraUidProbeInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  probeAdminCameraUid(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProbeAdminCameraUidMutationResult = NonNullable<Awaited<ReturnType<typeof probeAdminCameraUid>>>
+    export type ProbeAdminCameraUidMutationBody = BodyType<CameraUidProbeInput>
+    export type ProbeAdminCameraUidMutationError = ErrorType<void>
+
+    /**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const useProbeAdminCameraUid = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeAdminCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof probeAdminCameraUid>>,
+        TError,
+        {data: BodyType<CameraUidProbeInput>},
+        TContext
+      > => {
+      return useMutation(getProbeAdminCameraUidMutationOptions(options));
+    }
+
+export const getProbeOwnerCameraUidUrl = () => {
+
+
+
+
+  return `/api/owner/camera-setup/by-uid/probe`
+}
+
+/**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const probeOwnerCameraUid = async (cameraUidProbeInput: CameraUidProbeInput, options?: RequestInit): Promise<CameraUidProbeResult> => {
+
+  return customFetch<CameraUidProbeResult>(getProbeOwnerCameraUidUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(cameraUidProbeInput)
+  }
+);}
+
+
+
+
+export const getProbeOwnerCameraUidMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeOwnerCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof probeOwnerCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext> => {
+
+const mutationKey = ['probeOwnerCameraUid'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof probeOwnerCameraUid>>, {data: BodyType<CameraUidProbeInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  probeOwnerCameraUid(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProbeOwnerCameraUidMutationResult = NonNullable<Awaited<ReturnType<typeof probeOwnerCameraUid>>>
+    export type ProbeOwnerCameraUidMutationBody = BodyType<CameraUidProbeInput>
+    export type ProbeOwnerCameraUidMutationError = ErrorType<void>
+
+    /**
+ * @summary Check whether a new Reolink camera is online
+ */
+export const useProbeOwnerCameraUid = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof probeOwnerCameraUid>>, TError,{data: BodyType<CameraUidProbeInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof probeOwnerCameraUid>>,
+        TError,
+        {data: BodyType<CameraUidProbeInput>},
+        TContext
+      > => {
+      return useMutation(getProbeOwnerCameraUidMutationOptions(options));
+    }
+
+export const getCreateAdminCameraFromUidUrl = () => {
+
+
+
+
+  return `/api/admin/camera-setup/by-uid`
+}
+
+/**
+ * @summary Register an online Reolink camera on a field
+ */
+export const createAdminCameraFromUid = async (createCameraFromUidInput: CreateCameraFromUidInput, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getCreateAdminCameraFromUidUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createCameraFromUidInput)
+  }
+);}
+
+
+
+
+export const getCreateAdminCameraFromUidMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext> => {
+
+const mutationKey = ['createAdminCameraFromUid'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAdminCameraFromUid>>, {data: BodyType<CreateCameraFromUidInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAdminCameraFromUid(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAdminCameraFromUidMutationResult = NonNullable<Awaited<ReturnType<typeof createAdminCameraFromUid>>>
+    export type CreateAdminCameraFromUidMutationBody = BodyType<CreateCameraFromUidInput>
+    export type CreateAdminCameraFromUidMutationError = ErrorType<void>
+
+    /**
+ * @summary Register an online Reolink camera on a field
+ */
+export const useCreateAdminCameraFromUid = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createAdminCameraFromUid>>,
+        TError,
+        {data: BodyType<CreateCameraFromUidInput>},
+        TContext
+      > => {
+      return useMutation(getCreateAdminCameraFromUidMutationOptions(options));
+    }
+
+export const getCreateOwnerCameraFromUidUrl = () => {
+
+
+
+
+  return `/api/owner/camera-setup/by-uid`
+}
+
+/**
+ * @summary Register an online Reolink camera on an owned field
+ */
+export const createOwnerCameraFromUid = async (createCameraFromUidInput: CreateCameraFromUidInput, options?: RequestInit): Promise<CameraSetupCamera> => {
+
+  return customFetch<CameraSetupCamera>(getCreateOwnerCameraFromUidUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createCameraFromUidInput)
+  }
+);}
+
+
+
+
+export const getCreateOwnerCameraFromUidMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createOwnerCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createOwnerCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext> => {
+
+const mutationKey = ['createOwnerCameraFromUid'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createOwnerCameraFromUid>>, {data: BodyType<CreateCameraFromUidInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createOwnerCameraFromUid(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateOwnerCameraFromUidMutationResult = NonNullable<Awaited<ReturnType<typeof createOwnerCameraFromUid>>>
+    export type CreateOwnerCameraFromUidMutationBody = BodyType<CreateCameraFromUidInput>
+    export type CreateOwnerCameraFromUidMutationError = ErrorType<void>
+
+    /**
+ * @summary Register an online Reolink camera on an owned field
+ */
+export const useCreateOwnerCameraFromUid = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createOwnerCameraFromUid>>, TError,{data: BodyType<CreateCameraFromUidInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createOwnerCameraFromUid>>,
+        TError,
+        {data: BodyType<CreateCameraFromUidInput>},
+        TContext
+      > => {
+      return useMutation(getCreateOwnerCameraFromUidMutationOptions(options));
+    }
 
 export const getGetAdminCameraSetupCameraUrl = (cameraId: string,) => {
 

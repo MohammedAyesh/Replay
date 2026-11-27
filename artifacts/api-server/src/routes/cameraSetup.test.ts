@@ -39,6 +39,9 @@ const mockedControlFetch = vi.mocked(controlFetchMock);
 const TAG = `camera-setup-${Date.now()}`;
 const OWNED_CAMERA = `camera${Date.now() % 900 + 100}`;
 const OTHER_CAMERA = `camera${(Date.now() + 1) % 900 + 100}`;
+const UID = `9527${"A".repeat(12)}`;
+const OTHER_OWNER_UID = `9527${"B".repeat(12)}`;
+const REGISTERED_CAMERA = `uid-camera-${Date.now()}`;
 
 let app: Express;
 let ownerId: number;
@@ -46,6 +49,7 @@ let otherOwnerId: number;
 let adminId: number;
 let ownedFieldId: number;
 let otherFieldId: number;
+let availableFieldId: number;
 let owner: typeof usersTable.$inferSelect;
 let otherOwner: typeof usersTable.$inferSelect;
 let admin: typeof usersTable.$inferSelect;
@@ -89,15 +93,22 @@ beforeAll(async () => {
     location: "Test",
     cameraId: OTHER_CAMERA,
   }).returning();
+  const [availableField] = await db.insert(fieldsTable).values({
+    name: `Available field ${TAG}`,
+    location: "Test",
+  }).returning();
   ownedFieldId = ownedField.id;
   otherFieldId = otherField.id;
+  availableFieldId = availableField.id;
   await db.insert(fieldOwnersTable).values([
     { userId: ownerId, fieldId: ownedFieldId },
     { userId: otherOwnerId, fieldId: otherFieldId },
+    { userId: ownerId, fieldId: availableFieldId },
   ]);
   await db.insert(camerasTable).values([
     { id: OWNED_CAMERA, name: "Owned camera", fieldId: ownedFieldId },
     { id: OTHER_CAMERA, name: "Other camera", fieldId: otherFieldId },
+    { id: REGISTERED_CAMERA, name: "Registered elsewhere", fieldId: otherFieldId, uid: OTHER_OWNER_UID },
   ]);
 });
 
@@ -111,6 +122,7 @@ beforeEach(() => {
 afterAll(async () => {
   await db.delete(camerasTable).where(eq(camerasTable.id, OWNED_CAMERA));
   await db.delete(camerasTable).where(eq(camerasTable.id, OTHER_CAMERA));
+  await db.delete(camerasTable).where(eq(camerasTable.id, REGISTERED_CAMERA));
   await db.delete(fieldOwnersTable).where(and(
     eq(fieldOwnersTable.userId, ownerId),
     eq(fieldOwnersTable.fieldId, ownedFieldId),
@@ -119,14 +131,125 @@ afterAll(async () => {
     eq(fieldOwnersTable.userId, otherOwnerId),
     eq(fieldOwnersTable.fieldId, otherFieldId),
   ));
+  await db.delete(fieldOwnersTable).where(and(
+    eq(fieldOwnersTable.userId, ownerId),
+    eq(fieldOwnersTable.fieldId, availableFieldId),
+  ));
   await db.delete(fieldsTable).where(eq(fieldsTable.id, ownedFieldId));
   await db.delete(fieldsTable).where(eq(fieldsTable.id, otherFieldId));
+  await db.delete(fieldsTable).where(eq(fieldsTable.id, availableFieldId));
   await db.delete(usersTable).where(eq(usersTable.id, ownerId));
   await db.delete(usersTable).where(eq(usersTable.id, otherOwnerId));
   await db.delete(usersTable).where(eq(usersTable.id, adminId));
 });
 
 describe("fixed camera setup authorization and proxies", () => {
+  it("requires authentication for both UID probe routes", async () => {
+    mockedUser.mockResolvedValue(null);
+    await request(app).post("/api/admin/camera-setup/by-uid/probe").send({ uid: UID }).expect(401);
+    await request(app).post("/api/owner/camera-setup/by-uid/probe").send({ uid: UID }).expect(401);
+    expect(mockedControlFetch).not.toHaveBeenCalled();
+  });
+
+  it("probes by UID only and uses the 60 second control-service timeout", async () => {
+    mockedUser.mockResolvedValue(admin);
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: {
+        uid: UID,
+        online: true,
+        loggedIn: true,
+        model: "Reolink Duo 3 WiFi",
+        firmware: "v3.1",
+        path: "lan",
+        error: null,
+        checkedAt: "2026-11-27T12:00:00Z",
+      },
+    });
+
+    const response = await request(app)
+      .post("/api/admin/camera-setup/by-uid/probe")
+      .send({ uid: UID });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ uid: UID, online: true, loggedIn: true, model: "Reolink Duo 3 WiFi" });
+    expect(mockedControlFetch).toHaveBeenCalledWith(
+      "/onboard/by-uid/probe",
+      { method: "POST", body: JSON.stringify({ uid: UID }) },
+      60_000,
+    );
+    expect(JSON.parse(String(mockedControlFetch.mock.calls[0]?.[1]?.body))).toEqual({ uid: UID });
+  });
+
+  it("rejects invalid UIDs and limits each signed-in user to one probe per eight seconds", async () => {
+    mockedUser.mockResolvedValue(owner);
+    mockedControlFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: { online: false, loggedIn: false, model: null, firmware: null, path: null, error: null, checkedAt: null },
+    });
+    await request(app).post("/api/owner/camera-setup/by-uid/probe").send({ uid: "9527bad" }).expect(400);
+    expect(mockedControlFetch).not.toHaveBeenCalled();
+
+    await request(app).post("/api/owner/camera-setup/by-uid/probe").send({ uid: UID }).expect(200);
+    await request(app).post("/api/owner/camera-setup/by-uid/probe").send({ uid: UID }).expect(429);
+    expect(mockedControlFetch).toHaveBeenCalledTimes(1);
+    expect(mockedControlFetch).toHaveBeenCalledWith(
+      "/onboard/by-uid/probe",
+      { method: "POST", body: JSON.stringify({ uid: UID }) },
+      60_000,
+    );
+  });
+
+  it("does not reveal another owner's camera when its UID is already registered", async () => {
+    mockedUser.mockResolvedValue(owner);
+    const response = await request(app)
+      .post("/api/owner/camera-setup/by-uid")
+      .send({ uid: OTHER_OWNER_UID, fieldId: availableFieldId, model: "Reolink", firmware: "v3.1" });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({ error: "This camera is already registered." });
+    expect(response.body.cameraId).toBeUndefined();
+    expect(mockedControlFetch).not.toHaveBeenCalled();
+  });
+
+  it("shows admins the registered camera for a duplicate UID", async () => {
+    mockedUser.mockResolvedValue(admin);
+    const response = await request(app)
+      .post("/api/admin/camera-setup/by-uid")
+      .send({ uid: OTHER_OWNER_UID, fieldId: availableFieldId, model: "Reolink", firmware: "v3.1" });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: "This camera is already registered.",
+      cameraId: REGISTERED_CAMERA,
+    });
+  });
+
+  it("saves the discovered UID and assigns the chosen field without recording claims", async () => {
+    mockedUser.mockResolvedValue(admin);
+    const response = await request(app)
+      .post("/api/admin/camera-setup/by-uid")
+      .send({ uid: UID, fieldId: availableFieldId, model: "Reolink Duo 3 WiFi", firmware: "v3.1" });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      model: "Reolink Duo 3 WiFi",
+      firmware: "v3.1",
+      fieldId: availableFieldId,
+      onboardingStep: "online-by-uid",
+    });
+    const cameraId = response.body.id as string;
+    const [camera] = await db.select().from(camerasTable).where(eq(camerasTable.id, cameraId)).limit(1);
+    const [field] = await db.select().from(fieldsTable).where(eq(fieldsTable.id, availableFieldId)).limit(1);
+    expect(camera?.uid).toBe(UID);
+    expect(field?.cameraId).toBe(cameraId);
+    expect(camera?.onboardedAt).toBeNull();
+    await db.delete(camerasTable).where(eq(camerasTable.id, cameraId));
+    await db.update(fieldsTable).set({ cameraId: null }).where(eq(fieldsTable.id, availableFieldId));
+  });
+
   it("does not let an owner access another owner's camera", async () => {
     mockedUser.mockResolvedValue(owner);
 
@@ -252,7 +375,8 @@ describe("fixed camera setup authorization and proxies", () => {
         imageHeight: 1152,
         segments: [],
         corners: null,
-        halfway: { near: null, far: { x: 1800, y: 300 } },
+        halfway: { near: null, far: null },
+        halfwayGuide: { x1: 150, y1: 500, x2: 3900, y2: 400 },
         confidence: 0.2,
         warnings: ["The near halfway line is below the image."],
       },
@@ -270,6 +394,7 @@ describe("fixed camera setup authorization and proxies", () => {
     expect(detected.status).toBe(200);
     expect(detected.body.corners).toBeNull();
     expect(detected.body.halfway.near).toBeNull();
+    expect(detected.body.halfwayGuide).toEqual({ x1: 150, y1: 500, x2: 3900, y2: 400 });
     expect(detected.body.warnings).toEqual(["The near halfway line is below the image."]);
     expect(mockedControlFetch).toHaveBeenNthCalledWith(1, `/onboard/cam${OWNED_CAMERA.slice(6)}/snapshot`, {
       method: "POST",
