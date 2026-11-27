@@ -141,7 +141,7 @@ async function cameraFieldAccess(
     ))
     .limit(1);
   if (!owned[0]) {
-    res.status(404).json({ error: "Camera not found for one of your fields" });
+    res.status(403).json({ error: "This camera is not assigned to one of your fields." });
     return undefined;
   }
   return owned[0].id;

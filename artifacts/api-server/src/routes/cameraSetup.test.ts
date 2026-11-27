@@ -133,8 +133,8 @@ describe("fixed camera setup authorization and proxies", () => {
     const response = await request(app)
       .get(`/api/owner/camera-setup/${OTHER_CAMERA}/health?fieldId=${otherFieldId}`);
 
-    expect(response.status).toBe(404);
-    expect(response.body.error).toContain("one of your fields");
+    expect(response.status).toBe(403);
+    expect(response.body.error).toContain("not assigned to one of your fields");
     expect(mockedControlFetch).not.toHaveBeenCalled();
   });
 
