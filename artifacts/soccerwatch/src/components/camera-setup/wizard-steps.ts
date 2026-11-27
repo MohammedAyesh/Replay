@@ -24,6 +24,14 @@ export function getSavedCameraSetupStep(step: WizardStep): string {
   return step;
 }
 
+export function hasUsableQualityProfile(
+  currentProfileId?: string | null,
+  savedProfileId?: string | null,
+  appliedProfileId?: string | null,
+): boolean {
+  return !!(currentProfileId || savedProfileId || appliedProfileId);
+}
+
 function mapLegacyStep(step?: typeof LEGACY_NUMERIC_STEPS[number]): WizardStep {
   if (step === "field") return "dimensions";
   if (step === "dimensions") return "field";

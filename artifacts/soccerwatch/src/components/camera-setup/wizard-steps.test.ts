@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMarkingPoints, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep } from "./wizard-steps";
+import { buildMarkingPoints, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep, hasUsableQualityProfile } from "./wizard-steps";
 
 describe("camera setup marking steps", () => {
   it("asks for dimensions before marking the field", () => {
@@ -18,6 +18,13 @@ describe("camera setup marking steps", () => {
     expect(getSavedCameraSetupStep("field")).toBe("field-v2");
     expect(getSavedCameraSetupStep("dimensions")).toBe("dimensions-v2");
     expect(getCameraSetupStep("complete")).toBe("watch");
+  });
+
+  it("allows continuing with the active or successfully applied profile", () => {
+    expect(hasUsableQualityProfile("recommended", null, null)).toBe(true);
+    expect(hasUsableQualityProfile(null, "saved", null)).toBe(true);
+    expect(hasUsableQualityProfile(null, null, "just-applied")).toBe(true);
+    expect(hasUsableQualityProfile(null, null, null)).toBe(false);
   });
 
   it("drops the legacy near-halfway tap from model points", () => {

@@ -7,7 +7,7 @@ import {
   Download, Expand, Focus, LoaderCircle, LockKeyhole, Plus, RefreshCw, RotateCw, Ruler, Signal, WifiOff, Radio,
 } from "lucide-react";
 import {
-  useApplyAdminCameraSetupProfile, useApplyOwnerCameraSetupProfile, useCreateAdminCameraSetupCamera,
+  applyAdminCameraSetupProfile, applyOwnerCameraSetupProfile, useCreateAdminCameraSetupCamera,
   useCaptureAdminCameraSetupSnapshot, useCaptureOwnerCameraSetupSnapshot,
   useDetectAdminCameraSetupLines, useDetectOwnerCameraSetupLines, useFinishAdminCameraSetup,
   useFinishOwnerCameraSetup, useFitAdminCameraSetupPitch, useFitOwnerCameraSetupPitch,
@@ -32,7 +32,7 @@ import { useTranslation } from "@/i18n";
 import { fetchLiveSource, type LiveSource } from "@/lib/liveSource";
 import { snapPointToHalfwayGuide, type HalfwayGuide } from "./geometry";
 import { HalfwayGuideLine, PitchModelPolylineOverlay, PitchModelSnapshotPreview } from "./FieldOverlay";
-import { buildMarkingPoints, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep, type WizardStep } from "./wizard-steps";
+import { buildMarkingPoints, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep, hasUsableQualityProfile, type WizardStep } from "./wizard-steps";
 
 type Role = "admin" | "owner";
 type PointName = "nearLeft" | "nearRight" | "farRight" | "farLeft" | "halfwayFar";
@@ -55,7 +55,7 @@ const COPY = {
     fieldTitle: "Mark the pitch", fieldHelp: "Place the four pitch corners in order. The far halfway point is optional. The near halfway line is usually below the picture.", detect: "Find the halfway line", hand: "Mark by hand", detecting: "Looking for pitch lines…", nextPoint: "Tap the image to place", currentPoint: "Next point", removePoints: "Clear points", halfway: "Pitch points", magnify: "Drag a handle to fine-tune it", confidence: "Detection confidence", cornersMissing: "Tap the four pitch corners in order. The near halfway line is normally below the picture.", cornersMissingNoGuide: "Tap the four pitch corners in order.", detected: "Suggested corners added. Drag any handle to refine it.", pointsRequired: "Mark all four corners before continuing.", nearLeft: "Near-left corner", nearRight: "Near-right corner", farRight: "Far-right corner", farLeft: "Far-left corner", halfwayFar: "Far halfway line — where it meets the far touchline", farTouchline: "Far touchline", nearTouchlineBelow: "Near touchline (below the image)", cameraPosition: "Camera above halfway line", curvedModel: "Curved pitch model", fitOverlay: "Fit overlay", noWarnings: "No warnings reported.",
     dimensionsTitle: "Enter field dimensions", dimensionsHelp: "Measurements are in metres. Presets can be edited after selection.", length: "Length · goal line to goal line", width: "Width · touchline to touchline", height: "Camera height above ground", distance: "Camera distance from near touchline", optional: "Optional", preset: "Quick size", validation: "Check the measurements: length 15–120 m, width 10–90 m, height 1–20 m.", meters: "m",
     fitTitle: "Review the calibration", fitHelp: "The overlay shows the fitted pitch lines on the captured frame.", runFit: "Calculate pitch fit", fitting: "Calculating fit…", good: "Good fit", fair: "Acceptable fit", redo: "Redo the corners", pixelError: "Reprojection error", save: "Save calibration", saving: "Saving…", saved: "Calibration saved", warnings: "Notes", download: "Download pitch model JSON", saveError: "Calibration could not be saved. Retry when the camera service is available.", fitMethod: "Fit method", placement: "Estimated camera placement", yaw: "Yaw", tilt: "Tilt", roll: "Roll", cameraOffset: "Camera position", pointError: "Point error", largestError: "Largest error", halfwayAccuracy: "Strongly recommended: mark both halfway-line ends. Median accuracy is about 0.2 m with halfway points, versus 0.9 m with corners only.", duo3Lens: "Duo 3 lens model", homography: "Homography",
-    qualityTitle: "Choose a picture profile", qualityHelp: "Profiles are validated against frame delivery. The camera rejects settings that drop frames.", recommended: "Recommended", tested: "Tested", untested: "Not tested", unsupported: "Unsupported", current: "Current", fps: "fps", bitrate: "Mbps", shutter: "Shutter", fpsOut: "Measured fps out", dropped: "Dropped frames", apply: "Apply profile", applying: "Applying profile…", confirm: "Apply this camera profile? The camera will confirm the read-back before we continue.", applied: "Profile applied and verified", applyError: "Profile was not applied", profileUnavailable: "No suitable tested profile is available yet.", adminOnly: "Admins can review untested profiles; owners only see tested settings.", ownerOnly: "Only profiles tested for stable frame delivery are available to owners.", applyingLong: "This takes 40–60 seconds. The camera measures frame delivery before and after, and automatically restores the previous profile if frames drop.",
+    qualityTitle: "Choose a picture profile", qualityHelp: "Profiles are validated against frame delivery. The camera rejects settings that drop frames.", recommended: "Recommended", tested: "Tested", untested: "Not tested", unsupported: "Unsupported", current: "Current", fps: "fps", bitrate: "Mbps", shutter: "Shutter", fpsOut: "Measured fps out", dropped: "Dropped frames", apply: "Apply profile", applying: "Applying profile…", confirm: "Apply this camera profile? The camera will confirm the read-back before we continue.", applied: "Profile applied and verified", applyError: "Profile was not applied", applyTimeout: "Applying the profile took too long. Check the camera status before retrying.", profileUnavailable: "No suitable tested profile is available yet.", adminOnly: "Admins can review untested profiles; owners only see tested settings.", ownerOnly: "Only profiles tested for stable frame delivery are available to owners.", applyingLong: "This takes 40–60 seconds. The camera measures frame delivery before and after, and automatically restores the previous profile if frames drop.",
     watchTitle: "Verify live playback", watchHelp: "Confirm the picture is advancing before finishing setup.", liveReady: "Live source ready", liveUnavailable: "Live playback is not available yet.", health: "Camera health", fpsOutLabel: "fps out", liveAdvancing: "Live advancing", recordingAge: "Last recording", finish: "Finish setup", finishing: "Finishing…", finished: "Camera setup is complete", onlineYes: "Online", onlineNo: "Offline", yes: "Yes", no: "No", seconds: "s", minutes: "m", hours: "h", stopLive: "Stop live preview", liveWarning: "The 4K live preview adds load to the camera.", liveStarting: "Starting the live preview…", fpsIn: "fps in", sdFree: "SD free", schedule: "Recording schedule", livePublished: "Live published", stale: "Health data is stale", problem: "Camera warning", cacheAge: "Health sample age", shutterCap: "Shutter cap", droppedCount: "Dropped frames", sampleWindow: "Measurement window", measuredAt: "Measured at", liveAge: "Live age",
     back: "Back", next: "Continue", stepOf: "Step", progress: "Setup progress", genericError: "Something went wrong. Please try again.", savedStep: "Progress saved",
   },
@@ -71,7 +71,7 @@ const COPY = {
     fieldTitle: "حدد الملعب", fieldHelp: "ضع زوايا الملعب الأربع بالترتيب. نقطة خط المنتصف البعيدة اختيارية. يكون طرف خط المنتصف القريب غالباً أسفل الصورة.", detect: "اعثر على خط المنتصف", hand: "تحديد يدوياً", detecting: "جارٍ البحث عن خطوط الملعب…", nextPoint: "المس الصورة لوضع النقطة", currentPoint: "النقطة التالية", removePoints: "مسح النقاط", halfway: "نقاط الملعب", magnify: "اسحب المقبض لضبطه بدقة", confidence: "دقة الاكتشاف", cornersMissing: "المس زوايا الملعب الأربع بالترتيب. يكون خط المنتصف القريب عادةً أسفل الصورة.", cornersMissingNoGuide: "المس زوايا الملعب الأربع بالترتيب.", detected: "تمت إضافة الزوايا المقترحة. اسحب أي مقبض لضبطه.", pointsRequired: "حدد زوايا الملعب الأربع قبل المتابعة.", nearLeft: "الزاوية القريبة اليسرى", nearRight: "الزاوية القريبة اليمنى", farRight: "الزاوية البعيدة اليمنى", farLeft: "الزاوية البعيدة اليسرى", halfwayFar: "خط المنتصف البعيد — عند تقاطعه مع خط التماس البعيد", farTouchline: "خط التماس البعيد", nearTouchlineBelow: "خط التماس القريب (أسفل الصورة)", cameraPosition: "الكاميرا فوق خط المنتصف", curvedModel: "نموذج الملعب المنحني", fitOverlay: "طبقة المعايرة", noWarnings: "لم يتم الإبلاغ عن تحذيرات.",
     dimensionsTitle: "أدخل أبعاد الملعب", dimensionsHelp: "القياسات بالمتر. يمكن تعديل المقاسات السريعة بعد اختيارها.", length: "الطول · من خط مرمى إلى الآخر", width: "العرض · من خط تماس إلى الآخر", height: "ارتفاع الكاميرا عن الأرض", distance: "بعد الكاميرا عن خط التماس القريب", optional: "اختياري", preset: "مقاس سريع", validation: "تحقق من القياسات: الطول 15–120 م، العرض 10–90 م، الارتفاع 1–20 م.", meters: "م",
     fitTitle: "راجع المعايرة", fitHelp: "تعرض الطبقة خطوط الملعب المطابقة فوق الإطار الملتقط.", runFit: "احسب معايرة الملعب", fitting: "جارٍ حساب المعايرة…", good: "معايرة جيدة", fair: "معايرة مقبولة", redo: "أعد تحديد الزوايا", pixelError: "خطأ الإسقاط", save: "حفظ المعايرة", saving: "جارٍ الحفظ…", saved: "تم حفظ المعايرة", warnings: "ملاحظات", download: "تنزيل ملف نموذج الملعب JSON", saveError: "تعذر حفظ المعايرة. حاول مجدداً عند توفر خدمة الكاميرا.", fitMethod: "طريقة المعايرة", placement: "الموقع التقديري للكاميرا", yaw: "الانحراف", tilt: "الميل", roll: "الدوران", cameraOffset: "موضع الكاميرا", pointError: "خطأ النقطة", largestError: "أكبر خطأ", halfwayAccuracy: "يوصى بشدة بتحديد طرفي خط المنتصف. دقة الخطأ الوسيط نحو 0.2 م مع نقاط المنتصف مقابل 0.9 م باستخدام الزوايا فقط.", duo3Lens: "نموذج عدسة Duo 3", homography: "تحويل إسقاطي",
-    qualityTitle: "اختر ملف جودة الصورة", qualityHelp: "تم التحقق من الملفات وفق ثبات الإطارات. ترفض الكاميرا الإعدادات التي تسبب فقد الإطارات.", recommended: "موصى به", tested: "تم اختباره", untested: "لم يُختبر", unsupported: "غير مدعوم", current: "الحالي", fps: "إطار/ث", bitrate: "ميغابت/ث", shutter: "الغالق", fpsOut: "الإطارات المقاسة", dropped: "الإطارات المفقودة", apply: "تطبيق الملف", applying: "جارٍ تطبيق الملف…", confirm: "هل تريد تطبيق هذا الملف؟ ستؤكد الكاميرا الإعدادات قبل المتابعة.", applied: "تم تطبيق الملف والتحقق منه", applyError: "لم يتم تطبيق الملف", profileUnavailable: "لا يتوفر ملف مختبر مناسب حالياً.", adminOnly: "يمكن للمشرفين مراجعة الملفات غير المختبرة؛ يرى المالك الملفات المختبرة فقط.", ownerOnly: "تظهر للمالك الملفات التي تم اختبار ثبات الإطارات فيها فقط.", applyingLong: "تستغرق العملية 40–60 ثانية. تقيس الكاميرا تسليم الإطارات قبل التغيير وبعده، وتعيد الملف السابق تلقائياً إذا انخفض عدد الإطارات.",
+    qualityTitle: "اختر ملف جودة الصورة", qualityHelp: "تم التحقق من الملفات وفق ثبات الإطارات. ترفض الكاميرا الإعدادات التي تسبب فقد الإطارات.", recommended: "موصى به", tested: "تم اختباره", untested: "لم يُختبر", unsupported: "غير مدعوم", current: "الحالي", fps: "إطار/ث", bitrate: "ميغابت/ث", shutter: "الغالق", fpsOut: "الإطارات المقاسة", dropped: "الإطارات المفقودة", apply: "تطبيق الملف", applying: "جارٍ تطبيق الملف…", confirm: "هل تريد تطبيق هذا الملف؟ ستؤكد الكاميرا الإعدادات قبل المتابعة.", applied: "تم تطبيق الملف والتحقق منه", applyError: "لم يتم تطبيق الملف", applyTimeout: "استغرق تطبيق الملف وقتاً طويلاً. تحقق من حالة الكاميرا قبل إعادة المحاولة.", profileUnavailable: "لا يتوفر ملف مختبر مناسب حالياً.", adminOnly: "يمكن للمشرفين مراجعة الملفات غير المختبرة؛ يرى المالك الملفات المختبرة فقط.", ownerOnly: "تظهر للمالك الملفات التي تم اختبار ثبات الإطارات فيها فقط.", applyingLong: "تستغرق العملية 40–60 ثانية. تقيس الكاميرا تسليم الإطارات قبل التغيير وبعده، وتعيد الملف السابق تلقائياً إذا انخفض عدد الإطارات.",
     watchTitle: "تحقق من البث المباشر", watchHelp: "تأكد من تقدم الصورة قبل إنهاء الإعداد.", liveReady: "مصدر البث جاهز", liveUnavailable: "البث المباشر غير متاح حالياً.", health: "حالة الكاميرا", fpsOutLabel: "إطار/ث", liveAdvancing: "تقدم البث", recordingAge: "آخر تسجيل", finish: "إنهاء الإعداد", finishing: "جارٍ الإنهاء…", finished: "اكتمل إعداد الكاميرا", onlineYes: "متصلة", onlineNo: "غير متصلة", yes: "نعم", no: "لا", seconds: "ث", minutes: "د", hours: "س", stopLive: "إيقاف المعاينة المباشرة", liveWarning: "تضيف المعاينة المباشرة بدقة 4K حملاً إضافياً على الكاميرا.", liveStarting: "جارٍ بدء المعاينة المباشرة…", fpsIn: "الإطارات الواردة", sdFree: "مساحة البطاقة", schedule: "جدول التسجيل", livePublished: "البث منشور", stale: "بيانات الحالة قديمة", problem: "تحذير الكاميرا", cacheAge: "عمر عينة الحالة", shutterCap: "حد سرعة الغالق", droppedCount: "الإطارات المفقودة", sampleWindow: "نافذة القياس", measuredAt: "وقت القياس", liveAge: "عمر البث",
     back: "رجوع", next: "متابعة", stepOf: "الخطوة", progress: "تقدم الإعداد", savedStep: "تم حفظ التقدم",
     genericError: "حدث خطأ. يرجى المحاولة مجدداً.",
@@ -120,6 +120,8 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const [saveMessage, setSaveMessage] = useState("");
   const [applyMessage, setApplyMessage] = useState("");
   const [selectedProfile, setSelectedProfile] = useState("");
+  const [appliedProfileId, setAppliedProfileId] = useState("");
+  const [applyingProfileId, setApplyingProfileId] = useState("");
   const [snapshotId, setSnapshotId] = useState("");
   const [imageSize, setImageSize] = useState({ width: 1920, height: 960 });
   const [imageZoom, setImageZoom] = useState(1);
@@ -140,6 +142,9 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const liveStartedByWizard = useRef(false);
   const liveStartAttempted = useRef(false);
   const activeWatch = useRef(false);
+  const fitSnapshotRequestSequence = useRef(0);
+  const cameraIdRef = useRef(cameraId);
+  cameraIdRef.current = cameraId;
 
   const adminList = useListAdminCameraSetupCameras({ query: { enabled: admin, queryKey: ["camera-setup-admin-list"] } });
   const ownerList = useListOwnerCameraSetupCameras({ query: { enabled: !admin, queryKey: ["camera-setup-owner-list"] } });
@@ -184,8 +189,6 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const fitOwner = useFitOwnerCameraSetupPitch();
   const saveAdmin = useSaveAdminCameraSetupCalibration();
   const saveOwner = useSaveOwnerCameraSetupCalibration();
-  const applyAdmin = useApplyAdminCameraSetupProfile();
-  const applyOwner = useApplyOwnerCameraSetupProfile();
   const finishAdmin = useFinishAdminCameraSetup();
   const finishOwner = useFinishOwnerCameraSetup();
   const startAdminLive = useStartAdminCameraSetupLive();
@@ -299,6 +302,30 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     }
     return () => { cancelled = true; };
   }, [admin, cameraId, resolvedFieldId, health?.live.playing, step, liveStopped, c.liveUnavailable, queryClient]);
+
+  useEffect(() => {
+    if (step !== "fit" || !cameraId || snapshotId || (!admin && !resolvedFieldId)) return;
+    const requestSequence = ++fitSnapshotRequestSequence.current;
+    const requestedCameraId = cameraId;
+    setNotice(c.snapshotLoading);
+    void (async () => {
+      try {
+        const capture = admin
+          ? await captureAdmin.mutateAsync({ cameraId: requestedCameraId })
+          : await captureOwner.mutateAsync({ cameraId: requestedCameraId, params: { fieldId: resolvedFieldId! } });
+        if (requestSequence !== fitSnapshotRequestSequence.current || cameraIdRef.current !== requestedCameraId) return;
+        setSnapshotId(capture.snapshotId);
+        setNotice("");
+      } catch {
+        if (requestSequence === fitSnapshotRequestSequence.current && cameraIdRef.current === requestedCameraId) {
+          setNotice(c.serviceError);
+        }
+      }
+    })();
+    return () => {
+      if (fitSnapshotRequestSequence.current === requestSequence) fitSnapshotRequestSequence.current += 1;
+    };
+  }, [admin, cameraId, c.serviceError, c.snapshotLoading, captureAdmin.mutateAsync, captureOwner.mutateAsync, resolvedFieldId, snapshotId, step]);
 
   const persist = useCallback((data: Record<string, unknown>) => {
     if (!cameraId) return;
@@ -541,20 +568,27 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     if (!cameraId) return;
     if (!window.confirm(c.confirm)) return;
     setSelectedProfile(profile.id);
+    setApplyingProfileId(profile.id);
     setApplyMessage("");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 130_000);
     try {
       const result = admin
-        ? await applyAdmin.mutateAsync({ cameraId, data: { id: profile.id } })
-        : await applyOwner.mutateAsync({ cameraId, data: { id: profile.id }, params: { fieldId: resolvedFieldId! } });
+        ? await applyAdminCameraSetupProfile(cameraId, { id: profile.id }, { signal: controller.signal })
+        : await applyOwnerCameraSetupProfile(cameraId, { id: profile.id }, { fieldId: resolvedFieldId! }, { signal: controller.signal });
       if (result.ok && result.applied) {
-        setApplyMessage(`${result.message || c.applied}${result.readback ? ` · ${JSON.stringify(result.readback)}` : ""}`);
+        setApplyMessage(result.message || c.applied);
+        setAppliedProfileId(profile.id);
         const scope = admin ? "admin" : "owner";
         void queryClient.invalidateQueries({ queryKey: ["camera-setup-profiles", scope, cameraId] });
         void queryClient.invalidateQueries({ queryKey: ["camera-setup-health", scope, cameraId] });
         persist({ qualityProfile: profile.id });
       } else setApplyMessage(result.message || c.applyError);
     } catch (error) {
-      setApplyMessage((error as Error)?.message || c.applyError);
+      setApplyMessage(controller.signal.aborted ? c.applyTimeout : (error as Error)?.message || c.applyError);
+    } finally {
+      window.clearTimeout(timeout);
+      setApplyingProfileId("");
     }
   };
 
@@ -632,7 +666,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
         && (!dimensions.distance || (Number(dimensions.distance) >= 0 && Number(dimensions.distance) <= 100));
     }
     if (step === "fit") return !calibrationDirty && (!!currentCamera?.pitchModel || saveMessage === c.saved);
-    if (step === "quality") return !!currentCamera?.qualityProfile || !!applyMessage;
+    if (step === "quality") return hasUsableQualityProfile(profiles?.current, currentCamera?.qualityProfile, appliedProfileId);
     return true;
   };
   const next = () => {
@@ -648,6 +682,8 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
 
   const chooseCamera = (id: string) => {
     setCameraId(id);
+    setAppliedProfileId("");
+    setApplyingProfileId("");
     setImageZoom(1);
     setSnapshotId("");
     setHalfwayGuide(null);
@@ -940,9 +976,9 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                 {(admin ? adminProfiles.isLoading : ownerProfiles.isLoading) ? <Skeleton rows={3} /> : null}
                 {(admin ? adminProfiles.isError : ownerProfiles.isError) && <ErrorPanel title={c.serviceError} retry={() => void (admin ? adminProfiles.refetch() : ownerProfiles.refetch())} copy={c.retry} />}
                 {!(admin ? adminProfiles.isError : ownerProfiles.isError) && profiles?.profiles.filter((profile) => admin || profile.status === "tested").length ? <div className="grid gap-3 lg:grid-cols-2">
-                  {profiles.profiles.filter((profile) => admin || profile.status === "tested").map((profile) => <ProfileCard key={profile.id} profile={profile} recommended={profiles.recommended === profile.id} current={profiles.current === profile.id} selected={selectedProfile === profile.id} copy={c} allowUntested={admin} onApply={() => void applyProfile(profile)} pending={applyAdmin.isPending || applyOwner.isPending} />)}
+                  {profiles.profiles.filter((profile) => admin || profile.status === "tested").map((profile) => <ProfileCard key={profile.id} profile={profile} recommended={profiles.recommended === profile.id} current={profiles.current === profile.id} selected={selectedProfile === profile.id} copy={c} allowUntested={admin} onApply={() => void applyProfile(profile)} pending={applyingProfileId === profile.id} disabled={!!applyingProfileId} />)}
                 </div> : !(admin ? adminProfiles.isLoading || adminProfiles.isError : ownerProfiles.isLoading || ownerProfiles.isError) ? <EmptyState text={c.profileUnavailable} /> : null}
-                {(applyAdmin.isPending || applyOwner.isPending) && <div role="status" className="rounded-xl border border-turf/25 bg-turf/5 p-4">
+                {!!applyingProfileId && <div role="status" className="rounded-xl border border-turf/25 bg-turf/5 p-4">
                   <div className="flex items-center gap-2 text-sm font-bold text-text"><LoaderCircle className="h-4 w-4 animate-spin text-turf" />{c.applying}</div>
                   <p className="mt-2 text-xs leading-5 text-muted-text">{c.applyingLong}</p>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-raised"><div className="h-full w-1/3 animate-pulse rounded-full bg-turf" /></div>
@@ -1034,14 +1070,14 @@ function CameraPerspectiveDiagram({ c }: { c: typeof COPY.en | typeof COPY.ar })
     <text x="180" y="161" textAnchor="middle" fill="#f3b66b" fontSize="8" fontWeight="700">{c.cameraPosition}</text>
   </svg>;
 }
-function ProfileCard({ profile, recommended, current, selected, copy, allowUntested, onApply, pending }: { profile: CameraSetupProfile; recommended: boolean; current: boolean; selected: boolean; copy: typeof COPY.en | typeof COPY.ar; allowUntested: boolean; onApply: () => void; pending: boolean }) {
+function ProfileCard({ profile, recommended, current, selected, copy, allowUntested, onApply, pending, disabled }: { profile: CameraSetupProfile; recommended: boolean; current: boolean; selected: boolean; copy: typeof COPY.en | typeof COPY.ar; allowUntested: boolean; onApply: () => void; pending: boolean; disabled: boolean }) {
   const statusLabel = profile.status === "tested" ? copy.tested : profile.status === "unsupported" ? copy.unsupported : copy.untested;
   const canApply = profile.status === "tested" || (allowUntested && profile.status === "untested");
   return <article className={`rounded-xl border p-4 transition-colors ${recommended ? "border-turf/40 bg-turf/5" : "border-line bg-raised/45"}`}>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{profile.label}</h3>{recommended && <span className="rounded-full bg-floodlight/15 px-2 py-1 text-[9px] font-extrabold uppercase tracking-wider text-floodlight">{copy.recommended}</span>}{current && <span className="rounded-full bg-turf/10 px-2 py-1 text-[9px] font-bold text-turf">{copy.current}</span>}</div><p className="mt-1 text-[10px] text-muted-text">{statusLabel}</p></div><span className={`rounded-full px-2 py-1 text-[10px] font-bold ${profile.status === "tested" ? "bg-turf/10 text-turf" : "bg-floodlight/10 text-floodlight"}`}>{profile.fps} {copy.fps}</span></div>
     <div className="mt-4 grid grid-cols-3 gap-2"><HealthTiny label={copy.bitrate} value={`${profile.bitrateMbps}`} /><HealthTiny label={copy.shutter} value={`${profile.shutterMs} ms`} /><HealthTiny label={copy.fpsOut} value={profile.result ? `${Number(profile.result.fpsOut ?? 0).toFixed(1)}` : "—"} /></div>
     {profile.result && <p className="mt-2 text-[10px] text-muted-text">{copy.dropped}: {String(profile.result.dropPct ?? "—")}%</p>}
-     <button type="button" data-testid={`button-apply-camera-profile-${profile.id}`} onClick={onApply} disabled={pending || !canApply || current} className="mt-4 min-h-10 w-full rounded-lg bg-surface px-3 text-xs font-bold transition-colors hover:bg-turf hover:text-void disabled:cursor-not-allowed disabled:opacity-45">{pending && selected ? copy.applying : current ? copy.current : copy.apply}</button>
+      <button type="button" data-testid={`button-apply-camera-profile-${profile.id}`} onClick={onApply} disabled={disabled || !canApply || current} className="mt-4 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-surface px-3 text-xs font-bold transition-colors hover:bg-turf hover:text-void disabled:cursor-not-allowed disabled:opacity-45">{pending && selected ? <><LoaderCircle className="h-4 w-4 animate-spin" />{copy.applying}</> : current ? copy.current : copy.apply}</button>
   </article>;
 }
 function HealthTiny({ label, value }: { label: string; value: string }) { return <div className="rounded-lg bg-surface p-2"><p className="truncate text-[9px] text-muted-text">{label}</p><p className="mt-1 font-mono text-xs font-bold tabular-nums">{value}</p></div>; }
