@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/i18n";
 import { fetchLiveSource, type LiveSource } from "@/lib/liveSource";
 import { snapPointToHalfwayGuide, type HalfwayGuide } from "./geometry";
+import { HalfwayGuideLine } from "./FieldOverlay";
 
 type Role = "admin" | "owner";
 type WizardStep = "camera" | "connection" | "field" | "dimensions" | "fit" | "quality" | "watch";
@@ -756,11 +757,11 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                       {lineSegments.map((raw, index) => {
                         const segment = raw as { x1?: number; y1?: number; x2?: number; y2?: number };
                         return Number.isFinite(segment.x1) && Number.isFinite(segment.y1) && Number.isFinite(segment.x2) && Number.isFinite(segment.y2)
-                          ? <line key={index} x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke="#d4ff4f" strokeWidth="2" opacity=".28" />
+                          ? <line key={index} x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke="#d4ff4f" strokeWidth="3" vectorEffect="non-scaling-stroke" opacity=".28" />
                           : null;
                       })}
-                      {halfwayGuide && <line data-testid="line-halfway-guide" x1={halfwayGuide.x1} y1={halfwayGuide.y1} x2={halfwayGuide.x2} y2={halfwayGuide.y2} stroke="#d4ff4f" strokeWidth="2" strokeDasharray="12 8" strokeLinecap="round" opacity=".98" />}
-                      {visiblePoints.length >= 2 && <polyline points={POINT_ORDER.slice(0, 4).map((key) => points[key] ? `${points[key]!.x},${points[key]!.y}` : "").filter(Boolean).join(" ")} fill="none" stroke="#d4ff4f" strokeWidth="3" strokeDasharray="8 8" opacity=".78" />}
+                      {halfwayGuide && <HalfwayGuideLine guide={halfwayGuide} />}
+                      {visiblePoints.length >= 2 && <polyline points={POINT_ORDER.slice(0, 4).map((key) => points[key] ? `${points[key]!.x},${points[key]!.y}` : "").filter(Boolean).join(" ")} fill="none" stroke="#d4ff4f" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeDasharray="8 8" opacity=".78" />}
                       {POINT_ORDER.slice(0, 4).map((key) => points[key] && <circle key={key} cx={points[key]!.x} cy={points[key]!.y} r="8" fill={largestErrorPoint?.name === key ? "#ff5a3c" : pointColors[key]} opacity=".9" />)}
                     </svg>}
                     {snapshotUrl && POINT_ORDER.map((key, index) => {
