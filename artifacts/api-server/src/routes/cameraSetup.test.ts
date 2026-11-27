@@ -32,6 +32,7 @@ import {
   usersTable,
 } from "@workspace/db";
 import { getLocalUserRecord } from "../lib/clerkUserBridge";
+import { parsePitchModel } from "../lib/pitchModel";
 import cameraSetupRouter from "./cameraSetup";
 
 const mockedUser = vi.mocked(getLocalUserRecord);
@@ -42,6 +43,13 @@ const OTHER_CAMERA = `camera${(Date.now() + 1) % 900 + 100}`;
 const UID = `9527${"A".repeat(12)}`;
 const OTHER_OWNER_UID = `9527${"B".repeat(12)}`;
 const REGISTERED_CAMERA = `uid-camera-${Date.now()}`;
+
+function calibrationGrid() {
+  return Array.from({ length: 65 }, (_, row) => Array.from({ length: 193 }, (_, column) => ({
+    x: (column / 192) * 40,
+    y: (row / 64) * 20,
+  })));
+}
 
 let app: Express;
 let ownerId: number;
@@ -57,7 +65,7 @@ let admin: typeof usersTable.$inferSelect;
 beforeAll(async () => {
   liveCameraAliasMock.mockImplementation((cameraId: string) => cameraId === OWNED_CAMERA ? "camera1" : null);
   app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "12mb" }));
   app.use("/api", cameraSetupRouter);
 
   const [ownerRow] = await db.insert(usersTable).values({
@@ -542,11 +550,10 @@ describe("fixed camera setup authorization and proxies", () => {
       calibratedAspectRatio: 4096 / 1152,
       pitchWidthMetres: 40,
       pitchHeightMetres: 20,
-      grid: [
-        [{ x: 0, y: 0 }, { x: 40, y: 0 }],
-        [{ x: 0, y: 20 }, { x: 40, y: 20 }],
-      ],
+      grid: calibrationGrid(),
     };
+    pitchModel.grid[0][0] = { x: -399, y: 399 };
+    pitchModel.grid[0][1] = { x: 399, y: -399 };
     const saved = await request(app)
       .put(`/api/owner/camera-setup/${OWNED_CAMERA}/calibration?fieldId=${ownedFieldId}`)
       .send({
@@ -577,5 +584,59 @@ describe("fixed camera setup authorization and proxies", () => {
     expect(preview.body).toEqual(overlay);
     const [camera] = await db.select().from(camerasTable).where(eq(camerasTable.id, OWNED_CAMERA));
     expect(camera.pitchModel).toMatchObject({ calibrationId: "fit-test" });
+
+    mockedUser.mockResolvedValue(admin);
+    const adminSaved = await request(app)
+      .put(`/api/admin/camera-setup/${OWNED_CAMERA}/calibration`)
+      .send({
+        pitchModel,
+        points: { nearLeft: { x: 10, y: 20 }, nearRight: { x: 30, y: 20 }, farRight: { x: 28, y: 5 }, farLeft: { x: 12, y: 5 } },
+        lengthM: 40,
+        widthM: 20,
+        cameraHeightM: 6,
+        errorPx: 2.5,
+        overlayJpegBase64: overlay.toString("base64"),
+      });
+    expect(adminSaved.status).toBe(200);
+  });
+
+  it("rejects malformed or out-of-range calibration grids", async () => {
+    mockedUser.mockResolvedValue(owner);
+    const overlay = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const pitchModel = {
+      calibrationId: "invalid-grid-test",
+      fittedAt: "2026-11-27T00:00:00.000Z",
+      calibratedAspectRatio: 4096 / 1152,
+      pitchWidthMetres: 40,
+      pitchHeightMetres: 20,
+      grid: calibrationGrid(),
+    };
+    const body = {
+      pitchModel,
+      points: { nearLeft: { x: 10, y: 20 }, nearRight: { x: 30, y: 20 }, farRight: { x: 28, y: 5 }, farLeft: { x: 12, y: 5 } },
+      lengthM: 40,
+      widthM: 20,
+      cameraHeightM: 6,
+      errorPx: 2.5,
+      overlayJpegBase64: overlay.toString("base64"),
+    };
+    pitchModel.grid[0][0] = { x: 400.01, y: 0 };
+    await request(app)
+      .put(`/api/owner/camera-setup/${OWNED_CAMERA}/calibration?fieldId=${ownedFieldId}`)
+      .send(body)
+      .expect(400);
+
+    pitchModel.grid[0][0] = { x: Number.NaN, y: 0 };
+    expect(parsePitchModel(pitchModel).error).toBeDefined();
+    await request(app)
+      .put(`/api/owner/camera-setup/${OWNED_CAMERA}/calibration?fieldId=${ownedFieldId}`)
+      .send(body)
+      .expect(400);
+
+    pitchModel.grid = pitchModel.grid.slice(1);
+    await request(app)
+      .put(`/api/owner/camera-setup/${OWNED_CAMERA}/calibration?fieldId=${ownedFieldId}`)
+      .send(body)
+      .expect(400);
   });
 });

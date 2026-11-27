@@ -81,3 +81,4 @@
 - [Best-effort render snapshots](snapshot-persistence.md) — completed exports must not depend on snapshot persistence; save asynchronously and log failures.
 - [Streamless Storage source rules](streamless-storage-processing.md) — processing uses H.264 then missing-only 4K; room playback uses direct 4K and never 8K.
 - [Camera setup step migration](camera-setup-step-migration.md) — version persisted step keys when reordering steps whose meanings overlap with legacy keys.
+- [Pitch-model grid sentinels](pitch-model-grid-sentinels.md) — preserve the 65×193 grid's finite ±399 off-pitch markers; validate shape and the fixed ±400 domain.

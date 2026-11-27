@@ -11,7 +11,7 @@ import {
 import { getLocalUserRecord, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { readCameraSetupOverlay, writeCameraSetupOverlay } from "../lib/claimMatchStorage";
 import { liveCameraAlias } from "../lib/liveCameras";
-import { parsePitchModel } from "../lib/pitchModel";
+import { parsePitchModel, PITCH_MODEL_COORDINATE_LIMIT } from "../lib/pitchModel";
 import { controlFetch } from "./contabo";
 
 const router: IRouter = Router();
@@ -111,6 +111,34 @@ const saveCalibrationBody = z.object({
   errorPx: z.number().finite().nonnegative(),
   overlayJpegBase64: z.string().min(1).max(8_000_000),
 });
+function calibrationGridError(pitchModel: unknown): string | undefined {
+  if (!pitchModel || typeof pitchModel !== "object" || Array.isArray(pitchModel)) {
+    return "Pitch model grid must be 65 rows by 193 columns";
+  }
+  const grid = (pitchModel as { grid?: unknown }).grid;
+  if (
+    !Array.isArray(grid)
+    || grid.length !== 65
+    || grid.some((row) => !Array.isArray(row) || row.length !== 193)
+  ) {
+    return "Pitch model grid must be 65 rows by 193 columns";
+  }
+  for (const row of grid) {
+    for (const cell of row) {
+      if (!cell || typeof cell !== "object" || Array.isArray(cell)) {
+        return "Pitch model grid cells must contain finite x and y numbers";
+      }
+      const { x, y } = cell as { x?: unknown; y?: unknown };
+      if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {
+        return "Pitch model grid cells must contain finite x and y numbers";
+      }
+      if (Math.abs(x) > PITCH_MODEL_COORDINATE_LIMIT || Math.abs(y) > PITCH_MODEL_COORDINATE_LIMIT) {
+        return "Pitch model grid values must be within [-400, 400]";
+      }
+    }
+  }
+  return undefined;
+}
 const applyProfileBody = z.object({ id: z.string().trim().min(1).max(120) });
 
 function cameraIdFromRequest(req: Request): string | null {
@@ -912,6 +940,11 @@ function addScopeRoutes(scope: Scope) {
     const parsed = saveCalibrationBody.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid calibration." });
+      return;
+    }
+    const gridError = calibrationGridError(parsed.data.pitchModel);
+    if (gridError) {
+      res.status(400).json({ error: gridError });
       return;
     }
     const model = parsePitchModel(parsed.data.pitchModel);
