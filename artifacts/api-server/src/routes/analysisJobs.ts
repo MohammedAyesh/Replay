@@ -1,18 +1,23 @@
 import { Router, type IRouter } from "express";
 import multer from "multer";
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import {
   db,
   analysisJobsTable,
   analysisWorkersTable,
+  cameraKitsTable,
+  footageRequestsTable,
   recordingsTable,
   recordingTrackingBundlesTable,
   fieldsTable,
   usersTable,
   userClipsTable,
+  venueBookingsTable,
+  venuePitchesTable,
   type AnalysisJobRow,
   type AnalysisJobStatus,
+  isTransientConnectionError,
 } from "@workspace/db";
 import {
   BUNNY_API_KEY,
@@ -215,6 +220,124 @@ router.get("/worker/analysis/retention-holds", async (req, res): Promise<void> =
 
   res.setHeader("Cache-Control", "no-store");
   res.json({ holdVideoIds: [...holdVideoIds].sort() });
+});
+
+function ammanLocalString(date: Date): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Amman",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
+/** GET /worker/bookings/upcoming?hours=24 — read-only camera schedule feed. */
+router.get("/worker/bookings/upcoming", async (req, res): Promise<void> => {
+  if (!requireWorkerKey(req, res)) return;
+  const hours = req.query.hours === undefined ? 24 : Number(req.query.hours);
+  if (!Number.isSafeInteger(hours) || hours < 1 || hours > 168) {
+    res.status(400).json({ error: "hours must be an integer from 1 to 168" });
+    return;
+  }
+
+  const now = new Date();
+  const fromLocal = ammanLocalString(new Date(now.getTime() - 60 * 60 * 1000));
+  const throughLocal = ammanLocalString(new Date(now.getTime() + hours * 60 * 60 * 1000));
+  const [requests, kitFields, bookings] = await Promise.all([
+    db.select({
+      id: footageRequestsTable.id,
+      kindAcademyId: footageRequestsTable.academyId,
+      fieldId: footageRequestsTable.fieldId,
+      cameraId: footageRequestsTable.cameraId,
+      startLocal: footageRequestsTable.startLocal,
+      endLocal: footageRequestsTable.endLocal,
+      status: footageRequestsTable.status,
+      vpsJobId: footageRequestsTable.vpsJobId,
+      message: footageRequestsTable.message,
+      createdAt: footageRequestsTable.createdAt,
+      updatedAt: footageRequestsTable.updatedAt,
+    })
+      .from(footageRequestsTable)
+      .leftJoin(fieldsTable, eq(fieldsTable.id, footageRequestsTable.fieldId))
+      .where(and(
+        gte(footageRequestsTable.startLocal, fromLocal),
+        lte(footageRequestsTable.startLocal, throughLocal),
+      )),
+    db.selectDistinct({ fieldId: cameraKitsTable.fieldId })
+      .from(cameraKitsTable)
+      .where(and(eq(cameraKitsTable.archived, false), isNotNull(cameraKitsTable.fieldId))),
+    db.select({
+      id: venueBookingsTable.id,
+      fieldId: venuePitchesTable.fieldId,
+      cameraId: fieldsTable.cameraId,
+      startLocal: venueBookingsTable.startLocal,
+      endLocal: venueBookingsTable.endLocal,
+      status: venueBookingsTable.status,
+      payWith: venueBookingsTable.payWith,
+      paymentStatus: venueBookingsTable.paymentStatus,
+      vpsJobId: footageRequestsTable.vpsJobId,
+      requestMessage: footageRequestsTable.message,
+      footageNote: venueBookingsTable.footageNote,
+      createdAt: venueBookingsTable.createdAt,
+      updatedAt: venueBookingsTable.updatedAt,
+    })
+      .from(venueBookingsTable)
+      .innerJoin(venuePitchesTable, eq(venuePitchesTable.id, venueBookingsTable.pitchId))
+      .innerJoin(fieldsTable, eq(fieldsTable.id, venuePitchesTable.fieldId))
+      .leftJoin(footageRequestsTable, eq(footageRequestsTable.id, venueBookingsTable.footageRequestId))
+      .where(and(
+        eq(venuePitchesTable.recordBookings, true),
+        isNotNull(venuePitchesTable.fieldId),
+        isNotNull(fieldsTable.cameraId),
+        gte(venueBookingsTable.startLocal, fromLocal),
+        lte(venueBookingsTable.startLocal, throughLocal),
+        ne(venueBookingsTable.status, "cancelled"),
+        ne(venueBookingsTable.status, "no_show"),
+      )),
+  ]);
+
+  const kitFieldIds = new Set(kitFields.flatMap(({ fieldId }) => fieldId === null ? [] : [fieldId]));
+  const requestItems = requests.map((row) => ({
+    id: row.id,
+    kind: kitFieldIds.has(row.fieldId) ? "kit" : row.kindAcademyId !== null ? "academy" : "owner request",
+    fieldId: row.fieldId,
+    cameraId: row.cameraId,
+    startLocal: row.startLocal,
+    endLocal: row.endLocal,
+    status: row.status,
+    payment: { method: null, confirmed: row.status !== "awaiting_payment" },
+    vpsJobId: row.vpsJobId,
+    message: row.message,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }));
+  const bookingItems = bookings.map((row) => ({
+    id: row.id,
+    kind: "player booking",
+    fieldId: row.fieldId,
+    cameraId: row.cameraId,
+    startLocal: row.startLocal,
+    endLocal: row.endLocal,
+    status: row.status,
+    payment: {
+      method: row.payWith,
+      confirmed: row.paymentStatus === "paid" || row.paymentStatus === "waived",
+    },
+    vpsJobId: row.vpsJobId,
+    message: row.footageNote ?? row.requestMessage,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }));
+
+  res.json({
+    now: now.toISOString(),
+    bookings: [...requestItems, ...bookingItems]
+      .sort((a, b) => a.startLocal.localeCompare(b.startLocal) || a.kind.localeCompare(b.kind)),
+  });
 });
 
 const SCHEMA_MISSING =
@@ -758,12 +881,14 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
              claimed_at = ${now},
              heartbeat_at = ${now},
              started_at = ${now},
+             not_before = NULL,
              error = NULL,
              attempts = attempts + 1,
              updated_at = ${now}
-       WHERE id = (
+         WHERE id = (
              SELECT id FROM analysis_jobs
               WHERE status = 'queued'
+                AND (not_before IS NULL OR not_before <= ${now})
               ORDER BY created_at ASC, id ASC
               LIMIT 1
               FOR UPDATE SKIP LOCKED
@@ -831,6 +956,11 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
     });
   } catch (error) {
     if (isMissingAnalysisSchema(error)) { res.status(503).json({ error: schemaMissingMessage(error) }); return; }
+    if (isTransientConnectionError(error)) {
+      res.setHeader("Retry-After", "2");
+      res.status(503).json({ error: "Database temporarily unavailable. Retry this request." });
+      return;
+    }
     logger.error({ err: error, workerId }, "Analysis claim failed");
     res.status(500).json({ error: "Could not claim a job." });
   }
@@ -1034,6 +1164,7 @@ router.post("/worker/analysis/:id/heartbeat", async (req, res): Promise<void> =>
       res.status(503).json({ error: schemaMissingMessage(error) });
       return;
     }
+    if (isTransientConnectionError(error)) res.setHeader("Retry-After", "2");
     logger.error({ err: error, jobId: id, workerId }, "Could not record analysis heartbeat");
     res.status(503).json({
       error: "Could not record the worker heartbeat because the database is unavailable. Please retry.",
@@ -1204,6 +1335,18 @@ router.post("/worker/analysis/:id/fail", async (req, res): Promise<void> => {
   if (!id) { res.status(400).json({ error: "Invalid job id" }); return; }
   const job = await jobHeldBy(id, workerId);
   if (!job) { res.status(404).json({ error: "This worker does not hold that job" }); return; }
+  const permanent = req.body?.permanent;
+  if (permanent !== undefined && typeof permanent !== "boolean") {
+    res.status(400).json({ error: "permanent must be a boolean" });
+    return;
+  }
+  const retryAfterSec = req.body?.retryAfterSec;
+  if (retryAfterSec !== undefined && (
+    !Number.isSafeInteger(retryAfterSec) || retryAfterSec < 0 || retryAfterSec > 30 * 24 * 60 * 60
+  )) {
+    res.status(400).json({ error: "retryAfterSec must be an integer from 0 to 2592000" });
+    return;
+  }
   if (!canTransition(job.status, "failed")) {
     res.json({ ok: true, job: { id: job.id, status: job.status } });
     return;
@@ -1212,12 +1355,16 @@ router.post("/worker/analysis/:id/fail", async (req, res): Promise<void> => {
   const now = new Date();
   // Under the attempt limit it goes back to the queue, so a transient failure -
   // a dropped download, a busy GPU - is retried without an operator noticing.
-  const retry = job.attempts < MAX_ATTEMPTS;
+  const retry = permanent !== true && job.attempts < MAX_ATTEMPTS;
+  const notBefore = retryAfterSec === undefined
+    ? undefined
+    : new Date(now.getTime() + retryAfterSec * 1000);
+  const retryFields = notBefore ? { notBefore } : {};
   const [updated] = await db
     .update(analysisJobsTable)
     .set(retry
-      ? { status: "queued", workerId: null, claimedAt: null, heartbeatAt: null, stage: null, error: message, updatedAt: now }
-      : { status: "failed", error: message, finishedAt: now, updatedAt: now })
+      ? { status: "queued", workerId: null, claimedAt: null, heartbeatAt: null, stage: null, error: message, updatedAt: now, ...retryFields }
+      : { status: "failed", error: message, finishedAt: now, updatedAt: now, ...retryFields })
     .where(eq(analysisJobsTable.id, id))
     .returning();
   await db

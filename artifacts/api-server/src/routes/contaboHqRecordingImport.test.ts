@@ -37,6 +37,7 @@ const jobs = new Map<string, Record<string, unknown>>([
     requested: { start: "2026-11-22 20:00:00", end: "2026-11-22 21:00:00" },
   }],
 ]);
+const controlPosts: string[] = [];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -80,9 +81,13 @@ beforeAll(async () => {
   app.use(express.json());
   app.use("/api", contaboRouter);
 
-  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.hostname === "control.test") {
+      if (init?.method === "POST" && url.pathname.startsWith("/record-hq/")) {
+        controlPosts.push(url.toString());
+        return json({ jobId: "new-admin-job", status: "scheduled" });
+      }
       const jobId = url.pathname.split("/").at(-1) ?? "";
       const job = jobs.get(jobId);
       return job ? json(job) : json({ error: "not found" }, 404);
@@ -116,6 +121,24 @@ afterAll(async () => {
 });
 
 describe("completed Admin HQ jobs", () => {
+  it("adds a stable admin ref to camera-server dispatches", async () => {
+    controlPosts.length = 0;
+    const response = await request(app)
+      .post("/api/admin/contabo/hq/camera1")
+      .query({
+        source: "sd",
+        start: "2026-11-30 18:00:00",
+        end: "2026-11-30 19:00:00",
+        title: "Admin test",
+        ref: "request-123",
+      })
+      .expect(200);
+
+    expect(response.body.jobId).toBe("new-admin-job");
+    expect(controlPosts).toHaveLength(1);
+    expect(new URL(controlPosts[0]!).searchParams.get("ref")).toBe("admin-request-123");
+  });
+
   it("registers a streamless job from its Storage metadata and accepts camera aliases", async () => {
     const first = await request(app)
       .get("/api/admin/contabo/hq/cam1/storage-job")

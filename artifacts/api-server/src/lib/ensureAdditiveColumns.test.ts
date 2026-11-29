@@ -5,6 +5,19 @@ import { PACK_STYLES } from "@workspace/api-zod";
 import { CREATIVE_MUSIC_STATEMENTS, CREATIVE_PACK_COLUMN, CREATIVE_TEMPLATE_MUSIC_STATEMENTS, PLAYER_PHOTOS_STATEMENTS, VENUE_IG_STATEMENTS, ensureAdditiveColumns, PLAYER_FEATURES_STATEMENTS, FEATURE_SETTINGS_STATEMENTS, PLAYER_CLIPS_STATEMENTS, PHONE_MEDIA_STATEMENTS, STAGE_EVENTS_STATEMENTS, REPORT_SHARES_STATEMENTS, STAGE_TRIGGER_STATEMENTS, TRIAL_CLIPS_STATEMENTS, COLUMNS, FAVORITES_STATEMENTS, MY_TEMPLATES_STATEMENTS, PUSH_STATEMENTS, PUSH_KEYS_STATEMENTS, ACADEMY_IG_STATEMENTS, LIBRARY_TEMPLATES_STATEMENTS, COACH_NOTES_STATEMENTS, CAMERA_KITS_STATEMENTS, CAMERA_SETUPS_STATEMENTS } from "./ensureAdditiveColumns";
 
 describe("ensureAdditiveColumns", () => {
+  it("adds the nullable analysis retry time from migration 0084", async () => {
+    await pool.query(`ALTER TABLE "analysis_jobs" DROP COLUMN IF EXISTS "not_before"`);
+    expect(await ensureAdditiveColumns(pool)).toBeGreaterThanOrEqual(1);
+    const { rows } = await pool.query<{ data_type: string; is_nullable: string }>(
+      `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'analysis_jobs' AND column_name = 'not_before'`,
+    );
+    expect(rows).toEqual([{ data_type: "timestamp with time zone", is_nullable: "YES" }]);
+    const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0084_analysis_job_retry_not_before.sql", import.meta.url), "utf8");
+    expect(migration).toContain(`ALTER TABLE "analysis_jobs"`);
+    expect(migration).toContain(`ADD COLUMN IF NOT EXISTS "not_before" timestamp with time zone;`);
+    expect(await ensureAdditiveColumns(pool)).toBe(0);
+  });
+
   it("adds columns and tables a database is missing, and is a no-op after", async () => {
     await pool.query(`ALTER TABLE "academies" DROP COLUMN IF EXISTS "website_url", DROP COLUMN IF EXISTS "latitude"`);
     await pool.query(`ALTER TABLE "academy_ad_requests" DROP COLUMN IF EXISTS "cards"`);

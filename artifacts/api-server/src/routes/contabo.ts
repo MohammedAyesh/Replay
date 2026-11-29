@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { getLocalUserId } from "../lib/clerkUserBridge";
 import { gapPullPath, remoteJobPath } from "../lib/gapStore";
 import { logger } from "../lib/logger";
+import { controlPostWithRetry } from "../lib/controlPostRetry";
 import { liveCameraAlias, parseLiveCamera } from "../lib/liveCameras";
 import { registerCompletedAdminCameraJob } from "../lib/adminCameraRecording";
 
@@ -672,18 +674,30 @@ router.post("/admin/contabo/hq/:cam", requireContaboAuth as import("express").Re
   const start = req.query.start as string | undefined;
   const end   = req.query.end   as string | undefined;
   const title = req.query.title as string | undefined;
+  const suppliedRef = typeof req.query.ref === "string" ? req.query.ref.trim() : "";
 
   if (!start || !end || !title) {
     res.status(400).json({ error: "start, end, and title query params are required" });
     return;
   }
+  if (suppliedRef && !/^[A-Za-z0-9._:-]{1,100}$/.test(suppliedRef)) {
+    res.status(400).json({ error: "ref must contain only letters, digits, '.', '_', ':' or '-'" });
+    return;
+  }
 
   try {
-    const qs = `source=${source}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&title=${encodeURIComponent(title)}`;
-    const result = source === "ftp"
-      ? await controlFetch(gapPullPath(cam, start, end, title), { method: "POST" }, 30_000)
-      : await controlFetch(`/record-hq/${cam}?${qs}`, { method: "POST" });
-    logger.info({ cam, source, start, end, title, ok: result.ok }, "Footage request queued");
+    const ref = `admin-${suppliedRef || createHash("sha256").update(`${cam}\n${source}\n${start}\n${end}\n${title}`).digest("hex").slice(0, 32)}`;
+    const query = new URLSearchParams({ source, start, end, title, ref });
+    const dispatch = source === "ftp"
+      ? { ok: true as const, result: await controlFetch(gapPullPath(cam, start, end, title), { method: "POST" }, 30_000), attempts: 1 }
+      : await controlPostWithRetry(() => controlFetch(`/record-hq/${cam}?${query}`, { method: "POST" }));
+    const result = dispatch.result;
+    if (!result) {
+      logger.error({ cam, source, ref, error: "error" in dispatch ? dispatch.error : undefined, attempts: dispatch.attempts }, "Control server did not return a footage response");
+      res.status(502).json({ error: "Control server unreachable", ref });
+      return;
+    }
+    logger.info({ cam, source, ref, ok: result.ok, attempts: dispatch.attempts }, "Footage request queued");
     res.status(result.ok ? 200 : result.status).json(result.body);
   } catch (err) {
     logger.error({ err }, "Failed to reach control server (hq queue)");

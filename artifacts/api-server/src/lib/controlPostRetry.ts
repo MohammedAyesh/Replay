@@ -13,6 +13,24 @@ const RETRY_DELAYS_MS = [2_000, 10_000, 60_000] as const;
 const sleep = (milliseconds: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
+function isRetryableNetworkError(error: unknown, depth = 0): boolean {
+  if (depth > 3 || !error || typeof error !== "object") return false;
+  const candidate = error as {
+    name?: unknown;
+    code?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  if (candidate.name === "AbortError" || candidate.name === "TimeoutError") return true;
+  if (typeof candidate.code === "string" && /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|UND_ERR_)/.test(candidate.code)) {
+    return true;
+  }
+  if (typeof candidate.message === "string" && /\b(timeout|timed out|network|fetch failed|connection (?:reset|refused|terminated)|socket)\b/i.test(candidate.message)) {
+    return true;
+  }
+  return isRetryableNetworkError(candidate.cause, depth + 1);
+}
+
 /**
  * Retry only an idempotent POST to the camera service. A ref in the URL makes
  * each retry the same remote job; client errors are returned without retrying.
@@ -31,6 +49,9 @@ export async function controlPostWithRetry<T extends ControlPostResult>(
       lastError = undefined;
       if (result.ok || result.status < 500) return { ok: result.ok, result, attempts: attempt };
     } catch (error) {
+      if (!isRetryableNetworkError(error)) {
+        return { ok: false, error, attempts: attempt };
+      }
       lastError = error;
       lastResult = undefined;
     }

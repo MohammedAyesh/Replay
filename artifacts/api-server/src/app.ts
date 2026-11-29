@@ -20,6 +20,7 @@ import {
   recordAuthMeError,
 } from "./lib/clerkAuthDiagnostics";
 import { claimBundleChangedErrorHandler } from "./lib/claimBundleChanged";
+import { createJsonErrorHandler } from "./lib/jsonErrorHandler";
 
 const app: Express = express();
 
@@ -151,5 +152,6 @@ app.use((error: unknown, req: Request, _res: Response, next: NextFunction) => {
   if (isAuthMeRequest(req)) recordAuthMeError(req, error);
   next(error);
 });
+app.use(createJsonErrorHandler(logger));
 
 export default app;

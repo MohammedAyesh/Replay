@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 import {
   db,
+  academiesTable,
   usersTable,
   fieldsTable,
   recordingsTable,
@@ -24,6 +25,8 @@ import {
   analysisJobsTable,
   userClipsTable,
   analysisWorkersTable,
+  venueBookingsTable,
+  venuePitchesTable,
   recordingTrackingBundlesTable,
   recordingTrackingSegmentsTable,
 } from "@workspace/db";
@@ -266,6 +269,91 @@ it("returns clip and active-analysis source videos that must stay on retention h
   await request(app).get("/api/worker/analysis/retention-holds")
     .set("x-worker-key", "wrong")
     .expect(401);
+});
+
+describe("worker upcoming bookings feed", () => {
+  it("requires the worker key and includes scheduled footage and unpaid field bookings", async () => {
+    const cameraId = `feed-cam-${TAG}`;
+    const startAt = new Date(Date.now() + 20 * 60 * 1000);
+    const endAt = new Date(startAt.getTime() + 60 * 60 * 1000);
+    const local = (date: Date) => {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Amman", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(date).map(({ type, value }) => [type, value]));
+      return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+    };
+    const [academy] = await db.insert(academiesTable).values({
+      name: `Worker feed ${TAG}`,
+      fieldId,
+    }).returning({ id: academiesTable.id });
+    const [pitch] = await db.insert(venuePitchesTable).values({
+      academyId: academy.id,
+      name: `Worker feed pitch ${TAG}`,
+      fieldId,
+      recordBookings: true,
+    }).returning({ id: venuePitchesTable.id });
+    const [footage] = await db.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId,
+      requestedBy: plainId,
+      startLocal: local(startAt),
+      endLocal: local(endAt),
+      requestedSeconds: 3600,
+      status: "scheduled",
+      vpsJobId: "feed-job",
+    }).returning({ id: footageRequestsTable.id });
+    const [booking] = await db.insert(venueBookingsTable).values({
+      academyId: academy.id,
+      pitchId: pitch.id,
+      startsAt: startAt,
+      endsAt: endAt,
+      startLocal: local(startAt),
+      endLocal: local(endAt),
+      status: "held",
+      paymentStatus: "unpaid",
+      payWith: "cliq",
+      reference: `feed-${TAG}`,
+      footageNote: "Awaiting payment",
+    }).returning({ id: venueBookingsTable.id });
+    await db.update(fieldsTable).set({ cameraId }).where(eq(fieldsTable.id, fieldId));
+
+    try {
+      await request(app).get("/api/worker/bookings/upcoming?hours=24")
+        .set("x-worker-key", "wrong")
+        .expect(401);
+      const response = await request(app).get("/api/worker/bookings/upcoming?hours=24")
+        .set("x-worker-key", KEY)
+        .expect(200);
+      expect(response.body.now).toEqual(expect.any(String));
+      expect(response.body.bookings).toContainEqual(expect.objectContaining({
+        id: footage.id,
+        kind: "owner request",
+        fieldId,
+        cameraId,
+        status: "scheduled",
+        vpsJobId: "feed-job",
+      }));
+      expect(response.body.bookings).toContainEqual(expect.objectContaining({
+        id: booking.id,
+        kind: "player booking",
+        fieldId,
+        cameraId,
+        status: "held",
+        payment: { method: "cliq", confirmed: false },
+        message: "Awaiting payment",
+      }));
+      await request(app).get("/api/worker/bookings/upcoming?hours=0")
+        .set("x-worker-key", KEY)
+        .expect(400);
+    } finally {
+      await db.delete(venueBookingsTable).where(eq(venueBookingsTable.id, booking.id));
+      await db.delete(footageRequestsTable).where(eq(footageRequestsTable.id, footage.id));
+      await db.delete(venuePitchesTable).where(eq(venuePitchesTable.id, pitch.id));
+      await db.delete(academiesTable).where(eq(academiesTable.id, academy.id));
+      await db.update(fieldsTable).set({ cameraId: null }).where(eq(fieldsTable.id, fieldId));
+    }
+  });
 });
 
 function queueJob(body: Record<string, unknown> = {}) {
@@ -633,6 +721,18 @@ describe("claiming", () => {
     expect(res.body.job).toBeNull();
   });
 
+  it("returns a retryable JSON 503 when a transient database error blocks claiming", async () => {
+    const error = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+    const executeSpy = vi.spyOn(db, "execute").mockRejectedValue(error);
+    try {
+      const response = await asWorker("/api/worker/analysis/claim").expect(503);
+      expect(response.body.error).toContain("temporarily unavailable");
+      expect(response.headers["retry-after"]).toBe("2");
+    } finally {
+      executeSpy.mockRestore();
+    }
+  });
+
   it("records the worker as seen even when it takes nothing", async () => {
     await asWorker("/api/worker/analysis/claim", "w2").expect(200);
     const [worker] = await db.select().from(analysisWorkersTable).where(eq(analysisWorkersTable.id, "w2"));
@@ -890,6 +990,34 @@ describe("finishing", () => {
     expect(status).toBe("failed");
     const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
     expect(row.error).toContain("boom");
+  });
+
+  it("permanently fails a worker-reported job regardless of attempts", async () => {
+    await queueJob().expect(201);
+    const claim = await asWorker("/api/worker/analysis/claim").expect(200);
+    const failed = await request(app).post(`/api/worker/analysis/${claim.body.job.id}/fail`)
+      .set("x-worker-key", KEY).send({ workerId: "w1", error: "invalid input", permanent: true, retryAfterSec: 3600 })
+      .expect(200);
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, claim.body.job.id));
+
+    expect(failed.body).toMatchObject({ job: { status: "failed" }, willRetry: false });
+    expect(row.status).toBe("failed");
+    expect(row.notBefore?.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("stores retryAfterSec and keeps the analysis claim query from claiming early", async () => {
+    await queueJob().expect(201);
+    const firstClaim = await asWorker("/api/worker/analysis/claim").expect(200);
+    const failed = await request(app).post(`/api/worker/analysis/${firstClaim.body.job.id}/fail`)
+      .set("x-worker-key", KEY).send({ workerId: "w1", error: "wait for the camera", retryAfterSec: 3600 })
+      .expect(200);
+    expect(failed.body).toMatchObject({ job: { status: "queued" }, willRetry: true });
+    expect((await asWorker("/api/worker/analysis/claim", "w2").expect(200)).body.job).toBeNull();
+
+    await db.update(analysisJobsTable).set({ notBefore: new Date(Date.now() - 1000) })
+      .where(eq(analysisJobsTable.id, firstClaim.body.job.id));
+    const retry = await asWorker("/api/worker/analysis/claim", "w2").expect(200);
+    expect(retry.body.job.id).toBe(firstClaim.body.job.id);
   });
 
   it("lets an operator retry a failed job from the console", async () => {

@@ -10,13 +10,14 @@ describe("controlPostWithRetry", () => {
       .mockResolvedValueOnce({ ok: false, status: 503, body: {} })
       .mockRejectedValueOnce(new Error("connection reset"))
       .mockResolvedValueOnce(success);
-    const wait = vi.fn(async () => {});
+    const waits: number[] = [];
+    const wait = vi.fn(async (milliseconds: number) => { waits.push(milliseconds); });
 
     const result = await controlPostWithRetry(post, wait);
 
     expect(result).toEqual({ ok: true, result: success, attempts: 4 });
     expect(post).toHaveBeenCalledTimes(4);
-    expect(wait.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([2_000, 10_000, 60_000]);
+    expect(waits).toEqual([2_000, 10_000, 60_000]);
   });
 
   it("does not retry 4xx responses", async () => {
@@ -27,6 +28,17 @@ describe("controlPostWithRetry", () => {
     const result = await controlPostWithRetry(post, wait);
 
     expect(result).toEqual({ ok: false, result: response, attempts: 1 });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it("does not retry errors unrelated to networking or timeouts", async () => {
+    const post = vi.fn(async () => { throw new Error("invalid control request configuration"); });
+    const wait = vi.fn(async () => {});
+
+    const result = await controlPostWithRetry(post, wait);
+
+    expect(result).toMatchObject({ ok: false, attempts: 1 });
     expect(post).toHaveBeenCalledTimes(1);
     expect(wait).not.toHaveBeenCalled();
   });

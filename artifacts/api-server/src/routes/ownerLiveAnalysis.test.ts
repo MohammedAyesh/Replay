@@ -331,11 +331,14 @@ describe("analysing bookings during the match", () => {
   it("asks the VPS to analyse past bookings when the setting is on", async () => {
     await setLive(true);
     expect(await shouldAnalyseBooking(fieldId)).toBe(true);
-    await startFootageBookingCameraJob(await booking(`past-analysis-${TAG}`), "cam1");
+    const row = await booking(`past-analysis-${TAG}`);
+    await startFootageBookingCameraJob(row, "cam1");
 
     expect(recordPosts).toHaveLength(1);
     expect(recordPosts[0]).toContain("&analyse=1");
     expect(recordPosts[0]).not.toContain("live=1");
+    expect(new URL(recordPosts[0]!, "https://control.test").searchParams.get("ref"))
+      .toBe(`fr-${row.id}`);
   });
 
   it("does not ask for analysis when the setting is off on a regular field", async () => {
@@ -376,12 +379,68 @@ describe("analysing bookings during the match", () => {
       return row;
     };
     await setLive(true);
-    await startOwnerCameraJob(await make(), "cam1");
+    const liveRow = await make();
+    await startOwnerCameraJob(liveRow, "cam1");
     await setLive(false);
-    await startOwnerCameraJob(await make(), "cam1");
+    const nonLiveRow = await make();
+    await startOwnerCameraJob(nonLiveRow, "cam1");
     expect(recordPosts).toHaveLength(2);
     expect(recordPosts[0]).toContain("&live=1");
+    expect(recordPosts[0]).toContain("&analyse=1");
+    expect(new URL(recordPosts[0]!, "https://control.test").searchParams.get("ref")).toBe(`fr-${liveRow.id}`);
     expect(recordPosts[1]).not.toContain("live=");
+    expect(new URL(recordPosts[1]!, "https://control.test").searchParams.get("ref")).toBe(`fr-${nonLiveRow.id}`);
+  });
+
+  it("re-dispatches old scheduled requests without a VPS job id and keeps stable refs", async () => {
+    const start = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const day = start.toISOString().slice(0, 10);
+    const [row] = await db.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: "cam1",
+      requestedBy: userId,
+      startLocal: `${day} 22:00`,
+      endLocal: `${day} 23:00`,
+      requestedSeconds: 3600,
+      status: "scheduled",
+      vpsJobId: null,
+      rateFils: 0,
+      createdAt: new Date(Date.now() - 3 * 60 * 1000),
+    }).returning();
+    requestIds.push(row.id);
+    recordPosts = [];
+
+    await refreshOwnerRequest(row, "cam1", Date.now());
+
+    const [saved] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, row.id));
+    expect(saved.vpsJobId).toBeTruthy();
+    expect(saved.status).toBe("scheduled");
+    expect(recordPosts).toHaveLength(1);
+    expect(new URL(recordPosts[0]!, "https://control.test").searchParams.get("ref")).toBe(`fr-${row.id}`);
+  });
+
+  it("fails an unassigned request only after the 30-minute recovery window", async () => {
+    const start = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const day = start.toISOString().slice(0, 10);
+    const [row] = await db.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: "cam1",
+      requestedBy: userId,
+      startLocal: `${day} 22:00`,
+      endLocal: `${day} 23:00`,
+      requestedSeconds: 3600,
+      status: "scheduled",
+      vpsJobId: null,
+      rateFils: 0,
+      createdAt: new Date(Date.now() - 31 * 60 * 1000),
+    }).returning();
+    requestIds.push(row.id);
+
+    await refreshOwnerRequest(row, "cam1", Date.now());
+
+    const [saved] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, row.id));
+    expect(saved.status).toBe("failed");
+    expect(saved.message).toBe("The camera pull did not return a job id");
   });
 
   it("sends both live and analyse flags for future footage bookings", async () => {

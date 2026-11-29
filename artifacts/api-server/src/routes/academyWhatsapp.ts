@@ -16,6 +16,7 @@ import {
   academyWhatsappOptOutsTable,
   academyWhatsappSettingsTable,
   db,
+  isTransientConnectionError,
   usersTable,
 } from "@workspace/db";
 import {
@@ -879,6 +880,11 @@ router.post("/whatsapp/tick", async (req, res): Promise<void> => {
   } catch (error) {
     // vps1 logs this body: say what broke (e.g. a table missing after a publish).
     logger.error({ error: (error as Error)?.message }, "WhatsApp tick failed");
+    if (isTransientConnectionError(error)) {
+      res.setHeader("Retry-After", "2");
+      res.status(503).json({ error: "Temporary database connection failure. Retry this tick." });
+      return;
+    }
     res.status(500).json({ error: describeDbError(error) });
   }
 });
