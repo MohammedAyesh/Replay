@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler } from "express";
 import { isTransientConnectionError } from "@workspace/db";
+import { logHttpServerError } from "./serverErrorLog";
 
 type ErrorLogger = {
   error(fields: Record<string, unknown>, message: string): unknown;
@@ -22,7 +23,11 @@ export function createJsonErrorHandler(logger: ErrorLogger): ErrorRequestHandler
       return;
     }
     const status = statusOf(error);
-    logger.error({ err: error, status, method: req.method, path: req.path }, "API request failed");
+    if (status === 500 || status === 503) {
+      logHttpServerError({ logger, req, res, error, status });
+    } else {
+      logger.error({ err: error, status, method: req.method, path: req.path }, "API request failed");
+    }
     const message = status >= 500
       ? status === 503 ? "Service Temporarily Unavailable" : "Internal Server Error"
       : error instanceof Error ? error.message : "Request failed";

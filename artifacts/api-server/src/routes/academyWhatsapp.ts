@@ -25,6 +25,7 @@ import {
   type AcademyConsoleUser,
 } from "../lib/academyAccess";
 import { logger } from "../lib/logger";
+import { logHttpServerError } from "../lib/serverErrorLog";
 import { staffAccessFor } from "../lib/academyPermissions";
 import { runScheduledAutomations } from "../lib/whatsapp/automations";
 import { maybePrepareRecentClips } from "../lib/featured/sweep";
@@ -879,12 +880,13 @@ router.post("/whatsapp/tick", async (req, res): Promise<void> => {
     res.json({ scheduled, venues, dispatched, meta: typeof meta === "string" ? meta : "synced", instagram, academyInstagram, social, webhooks, playerClips, trialFollowUps, ms: Date.now() - started });
   } catch (error) {
     // vps1 logs this body: say what broke (e.g. a table missing after a publish).
-    logger.error({ error: (error as Error)?.message }, "WhatsApp tick failed");
     if (isTransientConnectionError(error)) {
+      logHttpServerError({ logger, req, res, error, status: 503 });
       res.setHeader("Retry-After", "2");
       res.status(503).json({ error: "Temporary database connection failure. Retry this tick." });
       return;
     }
+    logHttpServerError({ logger, req, res, error, status: 500 });
     res.status(500).json({ error: describeDbError(error) });
   }
 });

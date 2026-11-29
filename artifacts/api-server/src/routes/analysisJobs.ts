@@ -29,6 +29,7 @@ import {
 } from "../lib/bunny";
 import { getLocalUserId, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { logger } from "../lib/logger";
+import { logHttpServerError } from "../lib/serverErrorLog";
 import { invalidateMatchStatsCacheForRecording } from "../lib/matchStatsCache";
 import { queueMatchStatsCacheForRecording } from "../lib/matchStatsCacheJobs";
 import { buildRosterHintsForJob, type RosterHintCache, type RosterHints } from "../lib/rosterHints";
@@ -955,13 +956,18 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
       },
     });
   } catch (error) {
-    if (isMissingAnalysisSchema(error)) { res.status(503).json({ error: schemaMissingMessage(error) }); return; }
+    if (isMissingAnalysisSchema(error)) {
+      logHttpServerError({ logger, req, res, error, status: 503 });
+      res.status(503).json({ error: schemaMissingMessage(error) });
+      return;
+    }
     if (isTransientConnectionError(error)) {
+      logHttpServerError({ logger, req, res, error, status: 503 });
       res.setHeader("Retry-After", "2");
       res.status(503).json({ error: "Database temporarily unavailable. Retry this request." });
       return;
     }
-    logger.error({ err: error, workerId }, "Analysis claim failed");
+    logHttpServerError({ logger, req, res, error, status: 500 });
     res.status(500).json({ error: "Could not claim a job." });
   }
 });

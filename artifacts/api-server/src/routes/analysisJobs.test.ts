@@ -30,6 +30,7 @@ import {
   recordingTrackingBundlesTable,
   recordingTrackingSegmentsTable,
 } from "@workspace/db";
+import { logger } from "../lib/logger";
 
 const storedClaimObjects = vi.hoisted(() => new Map<string, string>());
 
@@ -208,6 +209,63 @@ afterEach(() => {
 
 const asWorker = (path: string, worker = "w1") =>
   request(app).post(path).set("x-worker-key", KEY).send({ workerId: worker });
+
+it("logs structured diagnostics for claim 500 and 503 responses without logging the worker key", async () => {
+  const queryFailure = Object.assign(new Error("claim query failed"), { code: "XX000" });
+  const connectionFailure = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
+  const executeSpy = vi.spyOn(db, "execute")
+    .mockRejectedValueOnce(queryFailure)
+    .mockRejectedValueOnce(connectionFailure);
+  const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
+  try {
+    const failed = await request(app).post("/api/worker/analysis/claim")
+      .set("x-worker-key", KEY).send({ workerId: "w1" }).expect(500);
+    expect(failed.body).toEqual({ error: "Could not claim a job." });
+
+    const unavailable = await request(app).post("/api/worker/analysis/claim")
+      .set("x-worker-key", KEY).send({ workerId: "w1" }).expect(503);
+    expect(unavailable.body).toEqual({ error: "Database temporarily unavailable. Retry this request." });
+    expect(unavailable.headers["retry-after"]).toBe("2");
+
+    const entries = logSpy.mock.calls.filter(([, message]) => message === "HTTP server error");
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.[0]).toMatchObject({
+      status: 500,
+      method: "POST",
+      route: "/api/worker/analysis/claim",
+      requestId: expect.stringMatching(/^[0-9a-f]{8}$/),
+      elapsedMs: expect.any(Number),
+      postgresCode: "XX000",
+      pool: {
+        totalCount: expect.any(Number),
+        idleCount: expect.any(Number),
+        waitingCount: expect.any(Number),
+      },
+      error: expect.objectContaining({
+        message: "claim query failed",
+        stack: expect.stringContaining("claim query failed"),
+      }),
+    });
+    expect(entries[1]?.[0]).toMatchObject({
+      status: 503,
+      route: "/api/worker/analysis/claim",
+      postgresCode: null,
+      error: expect.objectContaining({
+        message: "Connection terminated unexpectedly",
+        code: "ECONNRESET",
+      }),
+    });
+    for (const [fields] of entries) {
+      expect(JSON.stringify(fields)).not.toContain(KEY);
+      expect(fields).not.toHaveProperty("headers");
+      expect(fields).not.toHaveProperty("body");
+      expect(fields).not.toHaveProperty("workerId");
+    }
+  } finally {
+    executeSpy.mockRestore();
+    logSpy.mockRestore();
+  }
+});
 
 it("returns clip and active-analysis source videos that must stay on retention hold", async () => {
   const pendingClip = await db.insert(userClipsTable).values({

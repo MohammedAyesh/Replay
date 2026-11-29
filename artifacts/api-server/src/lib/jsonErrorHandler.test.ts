@@ -15,8 +15,24 @@ describe("API JSON error handler", () => {
     expect(response.type).toBe("application/json");
     expect(response.body).toEqual({ error: "Internal Server Error" });
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 500, method: "GET", path: "/api/fail" }),
-      "API request failed",
+      expect.objectContaining({
+        status: 500,
+        method: "GET",
+        route: "/api/fail",
+        requestId: expect.stringMatching(/^[0-9a-f]{8}$/),
+        elapsedMs: expect.any(Number),
+        error: expect.objectContaining({
+          name: "Error",
+          message: "database connection details",
+          stack: expect.stringContaining("database connection details"),
+        }),
+        pool: expect.objectContaining({
+          totalCount: expect.any(Number),
+          idleCount: expect.any(Number),
+          waitingCount: expect.any(Number),
+        }),
+      }),
+      "HTTP server error",
     );
   });
 
@@ -32,15 +48,30 @@ describe("API JSON error handler", () => {
 
   it("returns a retryable JSON 503 for dropped database connections", async () => {
     const app = express();
+    const logger = { error: vi.fn() };
     app.get("/api/fail", (_req, _res, next) => next(Object.assign(
       new Error("Connection terminated unexpectedly"),
       { code: "ECONNRESET" },
     )));
-    app.use(createJsonErrorHandler({ error: vi.fn() }));
+    app.use(createJsonErrorHandler(logger));
 
     const response = await request(app).get("/api/fail").expect(503);
 
     expect(response.body).toEqual({ error: "Service Temporarily Unavailable" });
     expect(response.headers["retry-after"]).toBe("2");
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 503,
+        method: "GET",
+        route: "/api/fail",
+        error: expect.objectContaining({ code: "ECONNRESET" }),
+        pool: expect.objectContaining({
+          totalCount: expect.any(Number),
+          idleCount: expect.any(Number),
+          waitingCount: expect.any(Number),
+        }),
+      }),
+      "HTTP server error",
+    );
   });
 });

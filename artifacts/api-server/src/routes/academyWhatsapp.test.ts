@@ -20,6 +20,7 @@ import {
   fieldsTable,
   usersTable,
 } from "@workspace/db";
+import { logger } from "../lib/logger";
 
 process.env.CONTABO_CONTROL_KEY = "test-control-key";
 process.env.CONTABO_CONTROL_URL = "http://127.0.0.1:9";
@@ -62,6 +63,7 @@ vi.mock("../lib/whatsapp/waha", async (importOriginal) => {
 
 import whatsappRouter from "./academyWhatsapp";
 import * as waha from "../lib/whatsapp/waha";
+import * as whatsappAutomations from "../lib/whatsapp/automations";
 import {
   onAttendanceMarked,
   onSessionCancelled,
@@ -222,6 +224,45 @@ describe("broadcasts", () => {
     expect(vi.mocked(waha.sendText)).not.toHaveBeenCalled();
     expect((await messages()).every((m) => m.status === "queued")).toBe(true);
     vi.mocked(waha.getSession).mockImplementation(async (name: string) => ({ name, status: "WORKING", me: { id: "962700000000@c.us", pushName: "x" } }));
+  });
+
+  it("logs structured diagnostics for a tick 500 without logging its API key", async () => {
+    const error = Object.assign(new Error("tick query failed"), { code: "XX000" });
+    const tickSpy = vi.spyOn(whatsappAutomations, "runScheduledAutomations").mockRejectedValueOnce(error);
+    const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
+    try {
+      const response = await request(app)
+        .post("/api/whatsapp/tick")
+        .set("x-api-key", "test-control-key")
+        .expect(500);
+
+      expect(response.body).toEqual({ error: "tick query failed" });
+      const entry = logSpy.mock.calls.find(([, message]) => message === "HTTP server error")?.[0];
+      expect(entry).toMatchObject({
+        status: 500,
+        method: "POST",
+        route: "/api/whatsapp/tick",
+        requestId: expect.stringMatching(/^[0-9a-f]{8}$/),
+        elapsedMs: expect.any(Number),
+        postgresCode: "XX000",
+        pool: {
+          totalCount: expect.any(Number),
+          idleCount: expect.any(Number),
+          waitingCount: expect.any(Number),
+        },
+        error: {
+          name: "Error",
+          message: "tick query failed",
+          code: "XX000",
+          stack: expect.stringContaining("tick query failed"),
+        },
+      });
+      expect(JSON.stringify(entry)).not.toContain("test-control-key");
+      expect(JSON.stringify(entry)).not.toContain("x-api-key");
+    } finally {
+      tickSpy.mockRestore();
+      logSpy.mockRestore();
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import app from "./app";
 import { pool } from "@workspace/db";
 import { logger } from "./lib/logger";
+import { logMaxListenersWarningOnce } from "./lib/processWarnings";
 import { attachPostgresIdleErrorListener } from "./lib/postgresPoolErrors";
 import { startOwnerStatusSync } from "./routes/owner";
 import { backfillMatchRooms } from "./lib/matchRooms";
@@ -10,6 +11,7 @@ import { ensureAdditiveColumns } from "./lib/ensureAdditiveColumns";
 import { ensureReplayMusic } from "./lib/creative/music";
 
 attachPostgresIdleErrorListener(pool, logger);
+logMaxListenersWarningOnce(process, logger);
 
 // Safety net (2026-11-04): a background promise that rejects without a catch
 // used to end the process (Node's default), and Autoscale restarted it ~30
