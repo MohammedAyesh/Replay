@@ -24,7 +24,7 @@ import { storageThumbnailProxyUrl } from "../lib/uhdPlayback";
 import { controlFetch, controlResponse } from "./contabo";
 import { chooseFootageSource, gapPullPath, remoteJobPath, withGapStore } from "../lib/gapStore";
 import { logger } from "../lib/logger";
-import { buildOwnerFootageTitle } from "@workspace/api-zod";
+import { startCameraJob as dispatchFootageJob } from "../lib/footageBooking";
 import { ensureRoomForRequest, isRosterMemberOfRequest, randomToken } from "../lib/matchRooms";
 import {
   ensureRecordingForVideo,
@@ -592,13 +592,6 @@ async function validateAvailability(camera: string, startMs: number, endMs: numb
   }
 }
 
-function responseJobId(body: unknown): string | null {
-  if (!body || typeof body !== "object") return null;
-  const value = body as Record<string, unknown>;
-  const jobId = value.jobId ?? value.job_id ?? value.id;
-  return typeof jobId === "string" || typeof jobId === "number" ? String(jobId) : null;
-}
-
 function bodyString(body: unknown, ...keys: string[]): string | null {
   if (!body || typeof body !== "object") return null;
   const record = body as Record<string, unknown>;
@@ -748,6 +741,20 @@ export async function refreshOwnerRequest(
 ): Promise<void> {
   if (!row.vpsJobId) {
     if (failedRecovery && row.status === "failed") return;
+    if (row.status === "queued" || row.status === "scheduled") {
+      const ageMs = now - row.createdAt.getTime();
+      const end = parseLocalDateTime(row.endLocal);
+      const tooOld = ageMs >= 30 * 60 * 1000;
+      const windowLongEnded = !end || end.epochMs <= now - 10 * 60 * 1000;
+      if (tooOld || windowLongEnded) {
+        await failRequest(row.id, "The camera pull did not return a job id");
+        return;
+      }
+      if (ageMs > 2 * 60 * 1000) {
+        await startCameraJob(row, camera);
+      }
+      return;
+    }
     await failRequest(row.id, "The camera pull did not return a job id");
     return;
   }
@@ -1376,43 +1383,7 @@ router.get("/owner/fields/:fieldId/availability/:date", async (req, res): Promis
  * (never charged).
  */
 export async function startCameraJob(row: FootageRequest, cameraId: string): Promise<void> {
-  const end = parseLocalDateTime(row.endLocal);
-  const nowMs = ammanLocalEpoch(getAmmanNow().local);
-  const future = end ? end.epochMs > nowMs : false;
-  const title = buildOwnerFootageTitle(cameraId, row.id, row.startLocal);
-  try {
-    // The camera service expects seconds, while the owner-facing and database
-    // contract intentionally stays at minute precision.
-    const remoteStart = `${row.startLocal}:00`;
-    const remoteEnd = `${row.endLocal}:00`;
-    // "Analyse bookings during the match": tells the VPS to watch this booking
-    // for its kick-off and analyse it as it is played (lib/liveAnalysis.ts).
-    const live = future && await liveAnalysisEnabled(row.fieldId);
-    // A past window the SD card doesn't record comes from the off-schedule FTP store.
-    const source = future
-      ? "sd"
-      : await chooseFootageSource(cameraId, remoteStart, remoteEnd, (date) => getAvailability(cameraId, date));
-    const result = await controlFetch(
-      source === "ftp"
-        ? gapPullPath(cameraId, remoteStart, remoteEnd, title)
-        : `/record-hq/${encodeURIComponent(cameraId)}?start=${encodeURIComponent(remoteStart)}&end=${encodeURIComponent(remoteEnd)}&title=${encodeURIComponent(title)}${live ? "&live=1" : ""}`,
-      { method: "POST" },
-      90_000,
-    );
-    const jobId = responseJobId(result.body);
-    if (!result.ok || !jobId) {
-      await failRequest(row.id, errorMessage(result.body, "The camera pull could not be started — not charged"));
-    } else {
-      const remoteStatus = bodyString(result.body, "status", "state");
-      const status = remoteStatus ? mappedStatus(result.body) : (future ? "scheduled" : "queued");
-      await db.update(footageRequestsTable)
-        .set({ vpsJobId: jobId, status, updatedAt: new Date() })
-        .where(eq(footageRequestsTable.id, row.id));
-    }
-  } catch (error) {
-    logger.error({ requestId: row.id, error }, "Failed to queue footage request");
-    await failRequest(row.id, "The camera pull could not be started — not charged");
-  }
+  await dispatchFootageJob(row, cameraId);
 }
 
 router.post("/owner/fields/:fieldId/requests", async (req, res): Promise<void> => {

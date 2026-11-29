@@ -420,6 +420,8 @@ export const VENUE_IG_STATEMENTS = [
  * EXISTS belong here: nothing that drops, renames or rewrites data.
  */
 export const COLUMNS: Array<{ table: string; column: string; type: string }> = [
+  // Worker-requested analysis-job retry schedule.
+  { table: "analysis_jobs", column: "not_before", type: "timestamp with time zone" },
   // 0081_portable_camera_kits.sql
   { table: "venue_pitches", column: "length_m", type: "real" },
   { table: "venue_pitches", column: "width_m", type: "real" },

@@ -96,6 +96,8 @@ export const analysisJobsTable = pgTable(
       .$type<number[]>()
       .default([]),
     attempts: integer("attempts").notNull().default(0),
+    /** A worker-supplied retry delay; queued jobs are not claimed before this. */
+    notBefore: timestamp("not_before", { withTimezone: true }),
     error: text("error"),
     createdBy: integer("created_by").references(() => usersTable.id, {
       onDelete: "set null",

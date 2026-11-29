@@ -3,6 +3,7 @@ import { db, footageRequestsTable } from "@workspace/db";
 import { buildOwnerFootageTitle } from "@workspace/api-zod";
 import { liveAnalysisEnabled, shouldAnalyseBooking } from "./liveAnalysis";
 import { logger } from "./logger";
+import { controlPostWithRetry } from "./controlPostRetry";
 import { controlFetch } from "../routes/contabo";
 import { chooseFootageSource, gapPullPath, remoteJobPath, withGapStore } from "./gapStore";
 
@@ -190,21 +191,45 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
       : await chooseFootageSource(cameraId, remoteStart, remoteEnd, (date) => getAvailability(cameraId, date));
     // The FTP gap store does not support the recording-time analysis marker.
     const analyse = source === "sd" && await shouldAnalyseBooking(row.fieldId);
-    const result = await controlFetch(
-      source === "ftp"
-        ? gapPullPath(cameraId, remoteStart, remoteEnd, title)
-        : `/record-hq/${encodeURIComponent(cameraId)}?start=${encodeURIComponent(remoteStart)}&end=${encodeURIComponent(remoteEnd)}&title=${encodeURIComponent(title)}${live ? "&live=1" : ""}${analyse ? "&analyse=1" : ""}${pan ? "&pan=1" : ""}`,
-      { method: "POST" },
-      90_000,
-    );
+    const path = source === "ftp"
+      ? gapPullPath(cameraId, remoteStart, remoteEnd, title)
+      : (() => {
+          const query = new URLSearchParams({
+            start: remoteStart,
+            end: remoteEnd,
+            title,
+            ref: `fr-${row.id}`,
+          });
+          if (live) query.set("live", "1");
+          if (analyse) query.set("analyse", "1");
+          if (pan) query.set("pan", "1");
+          return `/record-hq/${encodeURIComponent(cameraId)}?${query}`;
+        })();
+    const dispatch = source === "ftp"
+      ? { ok: true as const, result: await controlFetch(path, { method: "POST" }, 90_000) }
+      : await controlPostWithRetry(() => controlFetch(path, { method: "POST" }, 90_000));
+    const result = dispatch.result;
+    if (!dispatch.ok && !result) {
+      logger.warn({ requestId: row.id, error: dispatch.error, attempts: dispatch.attempts }, "Camera server dispatch failed");
+      if (future) {
+        await db.update(footageRequestsTable)
+          .set({ status: "scheduled", message: "Waiting to reach the camera server", updatedAt: new Date() })
+          .where(eq(footageRequestsTable.id, row.id));
+      } else {
+        await db.update(footageRequestsTable)
+          .set({ status: "failed", message: "The camera pull could not be started — not charged", updatedAt: new Date() })
+          .where(eq(footageRequestsTable.id, row.id));
+      }
+      return;
+    }
+    if (!result) throw new Error("Camera dispatch returned no result");
     const jobId = responseJobId(result.body);
     if (!result.ok || !jobId) {
+      const isClientError = result.status >= 400 && result.status < 500;
       await db.update(footageRequestsTable)
-        .set({
-          status: "failed",
-          message: errorMessage(result.body, "The camera pull could not be started — not charged"),
-          updatedAt: new Date(),
-        })
+        .set(future && !isClientError
+          ? { status: "scheduled", message: "Waiting to reach the camera server", updatedAt: new Date() }
+          : { status: "failed", message: errorMessage(result.body, "The camera pull could not be started — not charged"), updatedAt: new Date() })
         .where(and(
           eq(footageRequestsTable.id, row.id),
           inArray(footageRequestsTable.status, ACTIVE_REQUEST_STATUSES),
@@ -219,6 +244,7 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
       .set({
         vpsJobId: jobId,
         status,
+        message: null,
         updatedAt: new Date(),
       })
       .where(eq(footageRequestsTable.id, row.id));
