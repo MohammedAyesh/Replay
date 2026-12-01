@@ -225,13 +225,14 @@ async function ownerShareMeta(share: OwnerShareRow & { fieldName: string }): Pro
   const storageGuid = streamless ? normalizeUhdVideoGuid(share.videoId) : null;
   const directStoragePlayback = storageGuid
     ? {
-      fourKUrl: storageRenditionPlaylistUrl(storageGuid, "4k"),
-      h264Url: storageRenditionPlaylistUrl(storageGuid, "h264"),
+      fourKUrl: `${storagePullZoneBase()}/vod/${storageGuid}/play.m3u8`,
+      h264Url: `${storagePullZoneBase()}/vod/${storageGuid}/play.m3u8`,
     }
     : null;
-  const playbackUrl = streamless
-    ? directStoragePlayback ? await streamlessStoragePlaylistUrl(directStoragePlayback.h264Url) : null
-    : getBunnyPlaybackUrl(share.videoId!);
+  const playbackGuid = normalizeUhdVideoGuid(share.videoId);
+  const playbackUrl = playbackGuid
+    ? `/w/${share.shareToken!}/manifest.m3u8`
+    : null;
   return {
     token: share.shareToken!,
     streamless,
@@ -523,7 +524,7 @@ function ownerShareHtml(
   const arButton = document.getElementById("ar-button");
   const qualityButton = document.getElementById("quality-toggle");
   const qualityToast = document.getElementById("quality-toast");
-  const uhdManifest = ${JSON.stringify(`${pageUrl}/4k.m3u8`)};
+  const uhdManifest = manifest;
   const h264Manifest = ${JSON.stringify(`${pageUrl}/h264.m3u8`)};
   const streamless = ${JSON.stringify(streamless)};
   const preferenceKey = "replay.playback-quality";
@@ -909,10 +910,8 @@ router.get(["/w/:token/room-playback", "/api/w/:token/room-playback"], async (re
   }
   const base = storagePullZoneBase();
   res.setHeader("Cache-Control", "no-store");
-  res.json({
-    fourKUrl: `${base}/vod/${guid}/4k.m3u8`,
-    h264Url: `${base}/vod/${guid}/h264.m3u8`,
-  });
+  const playbackUrl = `${base}/vod/${guid}/play.m3u8`;
+  res.json({ fourKUrl: playbackUrl, h264Url: playbackUrl });
 });
 
 const ownerPosterCache = new Map<string, string>();
@@ -1100,16 +1099,12 @@ router.get(["/w/:token/manifest.m3u8", "/api/w/:token/manifest.m3u8"], async (re
     res.status(404).type("text/plain").send("Not found");
     return;
   }
-  if (isStreamlessShare(share)) {
-    const source = await storageH264Or4kSource(share.videoId!);
-    if (!source) {
-      res.status(404).type("text/plain").send("The recording is still processing");
-      return;
-    }
-    res.redirect(302, source.url);
+  const guid = normalizeUhdVideoGuid(share.videoId);
+  if (!guid) {
+    res.status(404).type("text/plain").send("The recording is still processing");
     return;
   }
-  res.redirect(302, getBunnyPlaybackUrl(share.videoId!));
+  res.redirect(302, `${storagePullZoneBase()}/vod/${guid}/play.m3u8`);
 });
 
 for (const rendition of ["h264"] as const) {

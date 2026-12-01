@@ -347,7 +347,7 @@ export default function OwnerShare() {
           </div>
         ) : (
           <ClipPlayer
-            src={directStoragePlayback?.h264Url ?? meta?.playbackUrl ?? `/w/${token}/manifest.m3u8`}
+            src={directStoragePlayback?.fourKUrl ?? meta?.playbackUrl ?? `/w/${token}/manifest.m3u8`}
             directStoragePlayback={directStoragePlayback ?? undefined}
             title={meta.fieldName}
             source={{ kind: "ownerShare", token }}

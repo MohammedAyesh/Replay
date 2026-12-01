@@ -140,14 +140,14 @@ export function storagePlaybackUrlForGuid(
 /** Replace a Storage playlist rendition while preserving its CDN host and path prefix. */
 export function directStoragePlaylistForSourceUrl(
   sourceUrl: string | null | undefined,
-  rendition: "4k" | "h264",
+  _rendition: "4k" | "h264",
 ): string | null {
   if (!sourceUrl) return null;
   try {
     const parsed = new URL(sourceUrl, typeof window === "undefined" ? "https://replayjo.com" : window.location.origin);
-    const match = parsed.pathname.match(/^(.*\/vod\/(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/)(?:8k|4k|h264)\.m3u8$/i);
+    const match = parsed.pathname.match(/^(.*\/vod\/(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/)(?:play|8k|4k|uhd|720|h264)\.m3u8$/i);
     if (!match) return null;
-    parsed.pathname = `${match[1]}${rendition}.m3u8`;
+    parsed.pathname = `${match[1]}play.m3u8`;
     parsed.search = "";
     parsed.hash = "";
     return parsed.toString();
@@ -161,7 +161,7 @@ export function uhdPlaybackUrlForGuid(videoGuid: string | null | undefined): str
   if (!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(guid)) {
     return null;
   }
-  return `/api/hls-proxy/uhd/${encodeURIComponent(guid)}.m3u8`;
+  return `https://replayjo.b-cdn.net/vod/${encodeURIComponent(guid.toLowerCase())}/play.m3u8`;
 }
 
 /** Resolve a 4K playlist for a Bunny Stream URL, including our proxied form. */
@@ -171,12 +171,12 @@ export function uhdPlaybackUrlForStreamUrl(streamUrl: string | null | undefined)
     let parsed = new URL(streamUrl, typeof window === "undefined" ? "https://replayjo.com" : window.location.origin);
     const ownerShareMatch = parsed.pathname.match(/^\/w\/((?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|s-[a-f0-9]{32}))\/manifest\.m3u8$/i);
     if (ownerShareMatch) {
-      return `/w/${ownerShareMatch[1]}/4k.m3u8`;
+      return `/w/${ownerShareMatch[1]}/manifest.m3u8`;
     }
     const upstream = parsed.searchParams.get("url");
     if (upstream) parsed = new URL(upstream);
     if (!parsed.hostname.endsWith(".b-cdn.net") && parsed.hostname !== "video.bunnycdn.com") return null;
-    const storageMatch = parsed.pathname.match(/\/vod\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:8k|4k|h264)\.m3u8$/i);
+    const storageMatch = parsed.pathname.match(/\/vod\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:play|8k|4k|uhd|720|h264)\.m3u8$/i);
     if (storageMatch?.[1]) return uhdPlaybackUrlForGuid(storageMatch[1]);
     const match = parsed.pathname.match(/\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:playlist|video)\.m3u8$/i);
     return uhdPlaybackUrlForGuid(match?.[1]);

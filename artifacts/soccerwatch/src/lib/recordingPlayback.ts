@@ -57,7 +57,7 @@ function absoluteUrl(value: string, origin: string): URL | null {
   }
 }
 
-/** Resolve every stored recording URL to its Bunny Storage master playlist. */
+/** Resolve every stored recording URL to its Bunny Storage playback master. */
 export function storageMirrorCandidateForUrl(
   sourceUrl: string | null | undefined,
   origin = typeof window === "undefined" ? "https://replayjo.com" : window.location.origin,
@@ -66,7 +66,7 @@ export function storageMirrorCandidateForUrl(
   const parsed = absoluteUrl(sourceUrl, origin);
   if (!parsed) return null;
 
-  const ownerShare = parsed.pathname.match(/^\/(?:api\/)?w\/([^/]+)\/(?:manifest|(?:4k|uhd|720|h264))\.m3u8$/i);
+  const ownerShare = parsed.pathname.match(/^\/(?:api\/)?w\/([^/]+)\/(?:manifest|play|(?:4k|uhd|720|h264))\.m3u8$/i);
   if (ownerShare && !/^s-[a-f0-9]{32}$/i.test(ownerShare[1])) {
     return {
       key: `owner-share:${ownerShare[1]}`,
@@ -80,14 +80,14 @@ export function storageMirrorCandidateForUrl(
   if (!upstream) return null;
 
   const storedPath = upstream.pathname.match(
-    /^\/vod\/([0-9a-f-]{36})\/(?:4k|uhd|720|h264)\.m3u8$/i,
+    /^\/vod\/([0-9a-f-]{36})\/(?:play|4k|uhd|720|h264)\.m3u8$/i,
   );
   if (storedPath && STREAM_RECORDING_ID.test(storedPath[1])) {
     const videoId = storedPath[1].toLowerCase();
     return {
       key: `recording:${videoId}`,
       videoId,
-      url: `${STORAGE_PULL_ZONE}/vod/${videoId}/4k.m3u8`,
+      url: `${STORAGE_PULL_ZONE}/vod/${videoId}/play.m3u8`,
     };
   }
 
@@ -101,7 +101,7 @@ export function storageMirrorCandidateForUrl(
   return {
     key: `recording:${normalizedId}`,
     videoId: normalizedId,
-    url: `${STORAGE_PULL_ZONE}/vod/${normalizedId}/4k.m3u8`,
+      url: `${STORAGE_PULL_ZONE}/vod/${normalizedId}/play.m3u8`,
   };
 }
 
@@ -166,6 +166,14 @@ export function markStorageMirrorPlaybackFailed(_candidate: StorageMirrorCandida
 
 export function isStorageFallbackRemembered(_candidate: StorageMirrorCandidate): boolean {
   return false;
+}
+
+/** Kept for older callers; HLS/native playback selects compatible variants itself. */
+export function supportsHevcPlayback(
+  _video: Pick<HTMLVideoElement, "canPlayType">,
+  _mediaSource?: { isTypeSupported?: (contentType: string) => boolean } | null,
+): boolean {
+  return true;
 }
 
 export type PlaybackSnapshot = {
@@ -280,7 +288,7 @@ export class StorageFallbackRecovery {
 
   private reloadAtCurrentTime(details: unknown): void {
     const snapshot = this.snapshot();
-    console.warn("[storage-recovery]", {
+    console.warn("[storage-playback]", {
       time: snapshot.currentTime,
       action: "reload-storage-source",
       error: details,
@@ -328,7 +336,7 @@ export class StorageFallbackRecovery {
     if (Date.now() - this.stalledSince < 6_000) return;
     const next = current + 2;
     if (!Number.isFinite(this.video.duration) || next < this.video.duration - 0.1) {
-      console.warn("[storage-recovery]", { time: current, action: "skip-forward-2s" });
+      console.warn("[storage-playback]", { time: current, action: "skip-forward-2s" });
       this.video.currentTime = next;
       this.lastObservedTime = next;
     }
