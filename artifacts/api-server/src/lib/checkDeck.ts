@@ -377,17 +377,21 @@ export function ballFocus(
   const [fromFrame, toFrame] = ballFrameBounds(fromSeconds - 1, toSeconds + 1, manifest);
   const near = trustedBall(ball, manifest, fromFrame, toFrame, ballFrameAtSeconds(anchorSeconds, manifest));
   const out: FocusPoint[] = [];
-  let last: FocusPoint | null = null;
   const size = 0.02;
+  const maxSampleDistance = CHECK.focusStep * 1.5;
   for (let t = fromSeconds; t <= toSeconds + 1e-6; t += CHECK.focusStep) {
     let best: readonly number[] | null = null;
-    for (const b of near) if (Math.abs(secondsAtBallFrame(b[0], manifest) - t) <= 0.6
+    for (const b of near) if (Math.abs(secondsAtBallFrame(b[0], manifest) - t) <= maxSampleDistance
       && (!best || Math.abs(secondsAtBallFrame(best[0], manifest) - t)
         > Math.abs(secondsAtBallFrame(b[0], manifest) - t))) best = b;
-    if (best) last = [round3(t + videoStartSeconds), round3(best[1] / manifest.width), round3(best[2] / manifest.height), size, size * manifest.width / manifest.height];
-    if (last) out.push([round3(t + videoStartSeconds), last[1], last[2], last[3], last[4]]);
+    if (best) out.push([
+      round3(t + videoStartSeconds),
+      round3(best[1] / manifest.width),
+      round3(best[2] / manifest.height),
+      size,
+      size * manifest.width / manifest.height,
+    ]);
   }
-  if (out.length && out[0][0] > fromSeconds + videoStartSeconds + 1e-3) out.unshift([round3(fromSeconds + videoStartSeconds), out[0][1], out[0][2], out[0][3], out[0][4]]);
   return out;
 }
 

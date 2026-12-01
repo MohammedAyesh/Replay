@@ -140,14 +140,17 @@ export const ReelVideo = memo(function ReelVideo({
     if (!box || !video) return;
     let raf = 0;
     let pos: { x: number; y: number } | null = null;
+    let lastFocus: FocusPoint | null = null;
     const tick = () => {
       const W = box.clientWidth, H = box.clientHeight;
       if (W > 0 && H > 0) {
         if (active && video.currentTime >= to - 0.05) video.currentTime = from;
         const local = video.currentTime > 0 ? video.currentTime : from;
         const f = focusAt(card.focus, local + offset);
+        if (f) lastFocus = f;
+        const cropFocus = f ?? lastFocus;
         const vh = H, vw = vh * srcAspect;
-        const cx = f ? f[1] : 0.5, cy = f ? f[2] : 0.5;
+        const cx = cropFocus ? cropFocus[1] : 0.5, cy = cropFocus ? cropFocus[2] : 0.5;
         const tx = Math.min(0, Math.max(W - vw, W / 2 - cx * vw));
         const ty = Math.min(0, Math.max(H - vh, H / 2 - cy * vh));
         pos = pos ? { x: pos.x + (tx - pos.x) * EASE, y: pos.y + (ty - pos.y) * EASE } : { x: tx, y: ty };
@@ -164,7 +167,10 @@ export const ReelVideo = memo(function ReelVideo({
           const p = (local - from) / Math.max(0.1, to - from);
           barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, p))})`;
         }
-        if (f && ringRef.current && tagRef.current) {
+        const showFocus = Boolean(f && showRing && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+        if (ringRef.current) ringRef.current.style.opacity = showFocus ? "1" : "0";
+        if (tagRef.current) tagRef.current.style.opacity = showFocus ? "1" : "0";
+        if (f && showFocus && ringRef.current && tagRef.current) {
           const px = pos.x + f[1] * vw, py = pos.y + f[2] * vh;
           const size = Math.max(44, Math.min(120, 1.25 * Math.max(f[3] * vw, f[4] * vh)));
           ringRef.current.style.transform = `translate3d(${px - size / 2}px, ${py - size / 2}px, 0)`;

@@ -100,6 +100,13 @@ describe("unsure moments: where his piece can be someone else", () => {
     const ball = ballFocus([[200, 1920, 540, 1], [220, 1940, 540, 1]], manifest, 10, 11, 2);
     expect(ball[0].slice(0, 3)).toEqual([12, 0.5, 0.5]);
   });
+
+  it("leaves gaps blank instead of holding one ball position for the rest of the card", () => {
+    const sparseBall = ballFocus([[0, 300, 500, 1], [200, 350, 500, 1]], manifest, 0, 10, 0, 5);
+    expect(sparseBall[0][0]).toBe(0);
+    expect(sparseBall[sparseBall.length - 1]?.[0]).toBe(10);
+    expect(sparseBall.some(([t]) => t > 2 && t < 8)).toBe(false);
+  });
 });
 
 describe("goal cards", () => {

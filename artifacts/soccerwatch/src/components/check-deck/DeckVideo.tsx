@@ -36,15 +36,21 @@ const WAITING_AHEAD = 3;
 const MIN_LEVEL_HEIGHT = 600;
 /** how quickly the frame catches up with the player, per animation frame */
 const EASE = 0.18;
+/** don't keep showing a marker when the tracking timeline has a real gap */
+const MAX_FOCUS_GAP_SECONDS = 0.75;
+const MAX_FOCUS_EDGE_HOLD_SECONDS = 0.35;
 
 export function focusAt(focus: FocusPoint[], t: number): FocusPoint | null {
   if (!focus.length) return null;
-  if (t <= focus[0][0]) return focus[0];
+  if (t <= focus[0][0]) return focus[0][0] - t <= MAX_FOCUS_EDGE_HOLD_SECONDS ? focus[0] : null;
   const last = focus[focus.length - 1];
-  if (t >= last[0]) return last;
+  if (t >= last[0]) return t - last[0] <= MAX_FOCUS_EDGE_HOLD_SECONDS ? last : null;
   let lo = 0, hi = focus.length - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (focus[mid][0] <= t) lo = mid; else hi = mid; }
   const a = focus[lo], b = focus[hi], f = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
+  if (t - a[0] <= 1e-4) return a;
+  if (b[0] - t <= 1e-4) return b;
+  if (b[0] - a[0] > MAX_FOCUS_GAP_SECONDS) return null;
   return [t, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f, a[4] + (b[4] - a[4]) * f];
 }
 
@@ -234,14 +240,17 @@ export const DeckVideo = memo(function DeckVideo({
     if (!box || !video) return;
     let raf = 0;
     let pos: { x: number; y: number } | null = null;
+    let lastFocus: FocusPoint | null = null;
     const tick = () => {
       const W = box.clientWidth, H = box.clientHeight;
       if (W > 0 && H > 0) {
         if (active && video.currentTime >= card.end - 0.05) video.currentTime = card.start;
         const t = video.currentTime > 0 ? video.currentTime : card.start;
         const f = focusAt(card.focus, t);
+        if (f) lastFocus = f;
+        const cropFocus = f ?? lastFocus;
         const vh = H / VIEW_HEIGHT[card.kind], vw = vh * srcAspect;
-        const cx = f ? f[1] : 0.5, cy = f ? f[2] : 0.5;
+        const cx = cropFocus ? cropFocus[1] : 0.5, cy = cropFocus ? cropFocus[2] : 0.5;
         const tx = Math.min(0, Math.max(W - vw, W / 2 - cx * vw));
         const ty = Math.min(0, Math.max(H - vh, H / 2 - cy * vh));
         pos = pos ? { x: pos.x + (tx - pos.x) * EASE, y: pos.y + (ty - pos.y) * EASE } : { x: tx, y: ty };
@@ -260,7 +269,10 @@ export const DeckVideo = memo(function DeckVideo({
           const p = (t - card.start) / Math.max(0.1, card.end - card.start);
           barRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, p))})`;
         }
-        if (f && ringRef.current && tagRef.current) {
+        const showFocus = Boolean(f && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+        if (ringRef.current) ringRef.current.style.opacity = showFocus ? "1" : "0";
+        if (tagRef.current) tagRef.current.style.opacity = showFocus ? "1" : "0";
+        if (f && showFocus && ringRef.current && tagRef.current) {
           const px = pos.x + f[1] * vw, py = pos.y + f[2] * vh;
           const size = Math.max(44, Math.min(120, 1.25 * Math.max(f[3] * vw, f[4] * vh)));
           ringRef.current.style.transform = `translate3d(${px - size / 2}px, ${py - size / 2}px, 0)`;
