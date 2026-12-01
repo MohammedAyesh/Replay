@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOwnerEndTimeOptions } from "./owner";
+import { buildOwnerEndTimeOptions, formatOwnerRequestWindow } from "./owner";
 
 describe("owner booking end-time options", () => {
   it("orders end times by elapsed duration across midnight", () => {
@@ -17,5 +17,10 @@ describe("owner booking end-time options", () => {
       value: "00:00",
       label: "00:00 (اليوم التالي)",
     });
+  });
+
+  it("shows the start date and cross-midnight time range without changing the end date", () => {
+    expect(formatOwnerRequestWindow("2026-11-30 23:00", "2026-12-01 01:00", "en"))
+      .toBe("Mon, Nov 30 · 23:00–01:00");
   });
 });

@@ -273,14 +273,15 @@ describe("owner request validation", () => {
     expect(response.body.error).toBe("No footage on the camera for 10:00");
   });
 
-  it("rejects a third unfinished request", async () => {
+  it("accepts another request while two earlier requests are unfinished", async () => {
+    const date = futureLocalWindow(-2).startLocal.slice(0, 10);
     const inserted = await db.insert(footageRequestsTable).values([
       {
         fieldId: fieldAId,
         cameraId: `owner-camera-a-${TAG}`,
         requestedBy: ownerId,
-        startLocal: "2020-01-01 08:00",
-        endLocal: "2020-01-01 08:15",
+        startLocal: `${date} 08:00`,
+        endLocal: `${date} 08:15`,
         requestedSeconds: 900,
         status: "queued",
         vpsJobId: "unfinished-1",
@@ -289,8 +290,8 @@ describe("owner request validation", () => {
         fieldId: fieldAId,
         cameraId: `owner-camera-a-${TAG}`,
         requestedBy: ownerId,
-        startLocal: "2020-01-01 09:00",
-        endLocal: "2020-01-01 09:15",
+        startLocal: `${date} 09:00`,
+        endLocal: `${date} 09:15`,
         requestedSeconds: 900,
         status: "running",
         vpsJobId: "unfinished-2",
@@ -300,9 +301,14 @@ describe("owner request validation", () => {
 
     const response = await request(app)
       .post(`/api/owner/fields/${fieldAId}/requests`)
-      .send({ startLocal: oldStart, endLocal: oldEnd })
-      .expect(400);
-    expect(response.body.error).toBe("You already have 2 unfinished footage requests");
+      .send({ startLocal: `${date} 10:00`, endLocal: `${date} 10:15` })
+      .expect(201);
+    requestIds.push(response.body.id);
+    expect(response.body).toMatchObject({
+      startLocal: `${date} 10:00`,
+      endLocal: `${date} 10:15`,
+      requestedSeconds: 900,
+    });
     await db.delete(footageRequestsTable).where(inArray(footageRequestsTable.id, inserted.map(({ id }) => id)));
     requestIds = requestIds.filter((id) => !inserted.some((row) => row.id === id));
   });
@@ -328,17 +334,21 @@ describe("owner request validation", () => {
   });
 
   it("accepts a cross-midnight window and checks both calendar dates", async () => {
+    availableHours = [];
+    availabilityByDate.set("2020-02-01", [{ hour: 23 }]);
     availabilityByDate.set("2020-02-02", [{ hour: 0 }]);
     const response = await request(app)
       .post(`/api/owner/fields/${fieldAId}/requests`)
-      .send({ startLocal: "2020-02-01 23:00", endLocal: "2020-02-02 00:15" })
+      .send({ startLocal: "2020-02-01 23:00", endLocal: "2020-02-02 01:00" })
       .expect(201);
     requestIds.push(response.body.id);
     expect(response.body).toMatchObject({
       startLocal: "2020-02-01 23:00",
-      endLocal: "2020-02-02 00:15",
+      endLocal: "2020-02-02 01:00",
+      requestedSeconds: 7200,
     });
-    expect(recordPostUrls.at(-1)).toContain("end=2020-02-02%2000%3A15%3A00");
+    expect(new URL(recordPostUrls.at(-1)!).searchParams.get("start")).toBe("2020-02-01 23:00:00");
+    expect(new URL(recordPostUrls.at(-1)!).searchParams.get("end")).toBe("2020-02-02 01:00:00");
     expect(new URL(recordPostUrls.at(-1)!).searchParams.get("title")).toBe(`cam1_owner-${response.body.id}_2020-02-01_23:00`);
   });
 
@@ -398,9 +408,9 @@ describe("owner request status sync", () => {
       fieldId: fieldAId,
       cameraId: `owner-camera-a-${TAG}`,
       requestedBy: ownerId,
-      startLocal: oldStart,
-      endLocal: oldEnd,
-      requestedSeconds: 900,
+      startLocal: "2020-01-01 23:00",
+      endLocal: "2020-01-02 01:00",
+      requestedSeconds: 7200,
       status: "queued",
       vpsJobId: "job-owner-test",
       rateFils: 1000,
@@ -414,8 +424,10 @@ describe("owner request status sync", () => {
     expect(result).toMatchObject({
       id: inserted.id,
       status: "ready",
-      billableHours: 1,
-      amountFils: 1000,
+      startLocal: "2020-01-01 23:00",
+      endLocal: "2020-01-02 01:00",
+      billableHours: 2,
+      amountFils: 2000,
     });
     expect(result.shareUrl).toMatch(/^https:\/\/owner\.example\.test\/w\/[0-9a-f]{32}$/);
     expect(result.playbackManifestUrl).toBe(
@@ -426,6 +438,9 @@ describe("owner request status sync", () => {
     expect(recording).toMatchObject({
       fieldId: fieldAId,
       isVisible: true,
+      date: "2020-01-01",
+      timeSlot: "23:00",
+      duration: "120:00",
     });
     expect(recording.videoUrl).toContain(`/${completedVideoId}/playlist.m3u8`);
   });

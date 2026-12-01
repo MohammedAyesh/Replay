@@ -278,6 +278,10 @@ function friendlyLocalDate(value: string, locale: string): string {
   }).format(parsed);
 }
 
+export function formatOwnerRequestWindow(startLocal: string, endLocal: string, locale: string): string {
+  return `${friendlyLocalDate(startLocal.slice(0, 10), locale)} · ${startLocal.slice(11)}–${endLocal.slice(11)}`;
+}
+
 function isScheduledSoon(request: OwnerRequest): boolean {
   if (statusKey(request.status) !== "scheduled") return false;
   const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(request.startLocal);
@@ -1277,8 +1281,7 @@ function RequestCard({
             )}
           </div>
           <p className="mt-2 font-mono text-xs font-medium text-foreground" data-testid={`text-owner-request-window-${request.id}`}>
-            {friendlyLocalDate(request.startLocal.slice(0, 10), locale)} · {request.startLocal.slice(11)}–{request.endLocal.slice(11)}
-            {request.endLocal.slice(0, 10) !== request.startLocal.slice(0, 10) && " (+1)"}
+            {formatOwnerRequestWindow(request.startLocal, request.endLocal, locale)}
           </p>
         </div>
         <div className="shrink-0 text-end">

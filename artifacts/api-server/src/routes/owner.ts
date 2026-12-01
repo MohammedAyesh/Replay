@@ -45,7 +45,6 @@ const AVAILABILITY_CACHE_MS = 2 * 60 * 1000;
 const REQUEST_REFRESH_MS = 10 * 1000;
 const FAILED_REQUEST_RECOVERY_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const FAILED_REQUEST_RECOVERY_THROTTLE_MS = 10 * 60 * 1000;
-const MAX_UNFINISHED_REQUESTS = 2;
 const MAX_SCHEDULED_REQUESTS = 10;
 const ACTIVE_REQUEST_STATUSES = ["queued", "running", "scheduled", "recording"] as const;
 const CANCELLABLE_REQUEST_STATUSES = ACTIVE_REQUEST_STATUSES;
@@ -1429,19 +1428,6 @@ router.post("/owner/fields/:fieldId/requests", async (req, res): Promise<void> =
   const nowMs = ammanLocalEpoch(now.local);
   if (start.epochMs > nowMs + 14 * 24 * 60 * 60 * 1000) {
     res.status(400).json({ error: "Footage can only be booked up to 14 days ahead" });
-    return;
-  }
-
-  const unfinished = await db
-    .select({ id: footageRequestsTable.id })
-    .from(footageRequestsTable)
-    .where(and(
-      eq(footageRequestsTable.requestedBy, user.id),
-      isNull(footageRequestsTable.academyId),
-      inArray(footageRequestsTable.status, ["queued", "running"]),
-    ));
-  if (unfinished.length >= MAX_UNFINISHED_REQUESTS) {
-    res.status(400).json({ error: "You already have 2 unfinished footage requests" });
     return;
   }
 

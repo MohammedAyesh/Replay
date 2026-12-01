@@ -40,6 +40,7 @@ import {
   ensureRoomForRequest,
   hideCompletedFindRecordingIds,
   matchPhase,
+  matchWindow,
   normalizePhone,
   voteOpen,
 } from "../lib/matchRooms";
@@ -146,6 +147,16 @@ describe("match room helpers", () => {
   it("reads Amman local time as UTC+3", () => {
     expect(new Date(ammanLocalInstant("2026-09-23 20:00")).toISOString()).toBe("2026-09-23T17:00:00.000Z");
     expect(Number.isNaN(ammanLocalInstant("nonsense"))).toBe(true);
+  });
+
+  it("keeps a cross-midnight match window on its start date and ends the next day", () => {
+    expect(matchWindow({
+      startLocal: "2026-11-30 23:00",
+      endLocal: "2026-12-01 01:00",
+    })).toMatchObject({
+      startsAt: "2026-11-30T20:00:00.000Z",
+      endsAt: "2026-11-30T22:00:00.000Z",
+    });
   });
 
   it("hides a find link only for a recording the player completed", () => {
@@ -681,7 +692,7 @@ describe("players book a future recording and pay by CliQ", () => {
     try {
       const minute = 60 * 1000;
       const quarter = 15 * minute;
-      const startMs = Math.ceil((Date.now() + 2 * 24 * 60 * minute) / quarter) * quarter;
+      const startMs = Math.ceil((Date.now() + 7 * 24 * 60 * minute) / quarter) * quarter;
       const startLocal = localString(startMs);
       const endLocal = localString(startMs + 90 * minute);
 
@@ -775,7 +786,7 @@ describe("players book a future recording and pay by CliQ", () => {
     try {
       const minute = 60 * 1000;
       const quarter = 15 * minute;
-      const startMs = Math.ceil((Date.now() + 5 * 24 * 60 * minute) / quarter) * quarter;
+      const startMs = Math.ceil((Date.now() + 8 * 24 * 60 * minute) / quarter) * quarter;
       const fields = await request(app).get("/api/bookings/fields");
       expect(fields.body.payAtField).toBe(true);
 
