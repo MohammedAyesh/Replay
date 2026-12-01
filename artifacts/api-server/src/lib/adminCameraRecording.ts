@@ -139,10 +139,10 @@ export async function registerCompletedAdminCameraJob(
   const fieldId = await fieldIdForCamera(camera);
   const videoUrl = streamless
     ? storageRenditionPlaylistUrl(videoId, "8k")
-    : BUNNY_CDN_HOSTNAME
-      ? getBunnyPlaybackUrl(videoId)
+    : isBunnyStorageConfigured()
+      ? storageRenditionPlaylistUrl(videoId, "play")
       : "";
-  if (!videoUrl) throw new Error("Bunny Stream playback is not configured");
+  if (!videoUrl) throw new Error("Bunny Storage playback is not configured");
 
   const result = await ensureRecordingRowForVideo(videoId, {
     fieldId,

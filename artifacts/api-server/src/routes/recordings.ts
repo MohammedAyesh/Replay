@@ -1005,9 +1005,12 @@ router.get("/demo/media", async (req, res): Promise<void> => {
     }
     if (videoId?.startsWith("live:")) videoId = null;
     if (videoId) {
+      const storagePlaybackUrl = isBunnyStorageConfigured()
+        ? storageRenditionPlaylistUrl(videoId, "play")
+        : "";
       return {
-        src: getBunnyProxiedPlaybackUrl(videoId),
-        rawSrc: getBunnyPlaybackUrl(videoId),
+        src: storagePlaybackUrl,
+        rawSrc: storagePlaybackUrl,
         poster: getBunnyProxiedThumbnailUrl(videoId),
       };
     }

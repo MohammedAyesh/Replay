@@ -8,7 +8,7 @@ const WINDOW_CACHE_TTL_MS = 5 * 60_000;
 const MAX_WINDOW_CACHE_SIZE = 256;
 export const UHD_PLAYBACK_MAX_WINDOW_MS = 180_000;
 export const UHD_PLAYBACK_PADDING_MS = 5_000;
-export const STORAGE_RENDITIONS = ["8k", "4k", "h264"] as const;
+export const STORAGE_RENDITIONS = ["play", "8k", "4k", "h264"] as const;
 export type StorageRendition = typeof STORAGE_RENDITIONS[number];
 
 type CacheEntry = { playlist: string | null; expiresAt: number };

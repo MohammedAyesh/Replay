@@ -184,7 +184,7 @@ export type PlaybackSnapshot = {
 
 type RecoveryVideo = Pick<
   HTMLVideoElement,
-  | "currentTime" | "paused" | "playbackRate" | "duration" | "src" | "currentSrc"
+  | "currentTime" | "paused" | "seeking" | "playbackRate" | "duration" | "src" | "currentSrc"
   | "addEventListener" | "removeEventListener" | "load" | "play" | "pause"
 >;
 
@@ -243,6 +243,7 @@ export class StorageFallbackRecovery {
     _legacyFallbackCallback?: (snapshot: PlaybackSnapshot, reason: string, details: unknown) => void,
   ) {
     this.lastObservedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    this.stalledSince = video.paused ? null : Date.now();
     video.addEventListener("timeupdate", this.onProgress);
     video.addEventListener("playing", this.onProgress);
     video.addEventListener("seeking", this.onProgress);

@@ -244,7 +244,7 @@ describe("recorded UHD playback eligibility and fallback", () => {
     expect(values.get(UHD_PLAYBACK_PREFERENCE_KEY)).toBe("hd");
     expect(readUhdPlaybackPreference(storage)).toBe("hd");
     expect(uhdPlaybackUrlForGuid("123e4567-e89b-12d3-a456-426614174000"))
-      .toBe("/api/hls-proxy/uhd/123e4567-e89b-12d3-a456-426614174000.m3u8");
+      .toBe("https://replayjo.b-cdn.net/vod/123e4567-e89b-12d3-a456-426614174000/play.m3u8");
     expect(uhdPlaybackUrlForGuid("live:camera-1")).toBeNull();
     expect(uhdPlaybackUrlForStreamUrl(
       "/api/hls-proxy/manifest?url=https%3A%2F%2Fvz-123.b-cdn.net%2F123e4567-e89b-12d3-a456-426614174000%2Fplaylist.m3u8",

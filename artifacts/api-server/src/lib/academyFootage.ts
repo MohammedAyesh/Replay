@@ -420,7 +420,7 @@ export async function attachAcademyRecordingsForFootageRequest(
   if (!videoId || requestAcademyId === null) return;
   const playbackUrl = streamless
     ? storageRenditionPlaylistUrl(videoId, "8k")
-    : getBunnyPlaybackUrl(videoId);
+    : storageRenditionPlaylistUrl(videoId, "play");
   const attached: Array<{ academyId: number; sessionId: number; recordingId: number }> = [];
   await db.transaction(async (tx) => {
     // Serialize duplicate completion callbacks across API replicas without a
