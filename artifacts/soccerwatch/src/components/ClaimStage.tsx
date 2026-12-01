@@ -28,6 +28,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
 import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
+import {
   Expand,
   Gauge,
   LocateFixed,
@@ -157,6 +162,7 @@ function useBunnyHls(
     const video = videoRef.current;
     setVideoError("");
     if (!video || !url) return;
+    const activeVideo = video;
     let cancelled = false;
     let hls: Hls | null = null;
     let retryTimer: number | null = null;
@@ -166,6 +172,7 @@ function useBunnyHls(
     let firstFrameTimer: number | null = null;
     let mediaRecoveryAttempted = false;
     let nativeMetadataHandler: (() => void) | null = null;
+    let usingStorageMirror = false;
     const unsubscribeCache = subscribeToVideoCache(onCacheUpdate);
     const clearDecodeTimer = () => {
       if (decodeTimer) window.clearTimeout(decodeTimer);
@@ -212,7 +219,9 @@ function useBunnyHls(
       sourceUrl = url,
       sourceStart = startVideoTimeRef.current,
       resumePlayback = false,
+      useStorageMirror = false,
     ) => {
+      usingStorageMirror = useStorageMirror;
       if (sourceUrl.includes(".m3u8") && Hls.isSupported()) {
         const instance = new Hls({
           enableWorker: false,
@@ -268,6 +277,10 @@ function useBunnyHls(
             const details = String(data.details ?? "");
             if (details === "bufferAddCodecError" || details === "bufferIncompatibleCodecsError") {
               console.error("[ClaimStage] Direct CDN codec failure", { playlistUrl: sourceUrl, details, status: data.response?.code ?? null });
+              if (usingStorageMirror) {
+                fallbackFromStorage(instance);
+                return;
+              }
               clearFirstFrameTimer();
               setVideoError("This browser could not decode the recording's video track.");
             }
@@ -279,6 +292,10 @@ function useBunnyHls(
             status: data.response?.code ?? null,
             details: data.details,
           });
+          if (usingStorageMirror) {
+            fallbackFromStorage(instance);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             networkRetries += 1;
             if (networkRetries > 5) { clearFirstFrameTimer(); setVideoError("The recording could not be loaded. Check your connection and try again."); return; }
@@ -310,16 +327,47 @@ function useBunnyHls(
         video.addEventListener("loadedmetadata", nativeMetadataHandler, { once: true });
         video.onerror = () => {
           console.error("[ClaimStage] Direct CDN native playback failed", { url: sourceUrl, status: video.error?.code ?? null });
+          if (usingStorageMirror) {
+            fallbackFromStorage(hls);
+            return;
+          }
           setVideoError("The recording could not be played.");
         };
       }
     };
+    function fallbackFromStorage(instance: Hls | null) {
+      if (!usingStorageMirror || cancelled) return;
+      const resumeAt = Number.isFinite(activeVideo.currentTime) ? activeVideo.currentTime : startVideoTimeRef.current;
+      usingStorageMirror = false;
+      if (instance) {
+        instance.destroy();
+        if (hls === instance) hls = null;
+        if (hlsRef.current === instance) hlsRef.current = null;
+      }
+      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+      startPlayback(url, resumeAt, true, false);
+      watchForFirstFrame();
+    }
     if (/\/api\/hls-proxy\//.test(url)) {
       console.error("[ClaimStage] Refusing API-relayed playback source", { url });
       setVideoError("Direct CDN playback is unavailable for this recording.");
     } else {
-      startPlayback(url, startVideoTimeRef.current);
-      watchForFirstFrame();
+      const candidate = storageMirrorCandidateForUrl(url);
+      if (candidate && supportsHevcPlayback(video)) {
+        void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
+          if (cancelled) return;
+          console.info("[RecordingPlayback] Source selected", {
+            videoId: candidate.videoId ?? undefined,
+            source: available ? "Storage original (HEVC)" : "Bunny Stream",
+          });
+          startPlayback(available ? candidate.url : url, startVideoTimeRef.current, false, available);
+          watchForFirstFrame();
+        });
+      } else {
+        if (candidate) console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+        startPlayback(url, startVideoTimeRef.current);
+        watchForFirstFrame();
+      }
     }
     return () => {
       cancelled = true;

@@ -24,7 +24,7 @@ import {
 } from "@/lib/creative-framing";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { canDecodeUhd, readPlaylistFrameRate } from "@/lib/uhdPlayback";
+import { supportsHevcPlayback } from "@/lib/recordingPlayback";
 
 /**
  * The clip framer: a 16:9 camera on the panorama, following the ball unless
@@ -326,8 +326,8 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       index === playbackSourceIndex ? { ...item, url } : item));
   }, [isRec, playbackSources, playbackSourceIndex, win.from, win.to]);
 
-  // HEVC must pass MediaCapabilities before it is even requested. A browser
-  // without smooth 4096×1152 support starts on the Stream rendition.
+  // Check codec support before requesting the original HEVC source. A browser
+  // without HEVC support starts on the Bunny Stream rendition.
   useEffect(() => {
     if (!isRec || !playbackSources.length) return;
     let cancelled = false;
@@ -337,9 +337,7 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       let supportsUhd = false;
       if (playbackSources.some((source) => source.kind === "camera-4k")) {
         if (uhdCapabilityRef.current === null) {
-          const source = playbackSources.find((item) => item.kind === "camera-4k");
-          const frameRate = source ? await readPlaylistFrameRate(source.url) : null;
-          uhdCapabilityRef.current = video ? await canDecodeUhd(video, undefined, frameRate ?? 20) : false;
+          uhdCapabilityRef.current = video ? supportsHevcPlayback(video) : false;
         }
         supportsUhd = uhdCapabilityRef.current;
       }
@@ -360,6 +358,11 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
         setFailed(true);
         return;
       }
+      console.info("[RecordingPlayback] Source selected", {
+        source: index >= 0 && playbackSources[index]?.kind === "camera-4k"
+          ? "Storage original (HEVC)"
+          : "Bunny Stream",
+      });
       setPlaybackSourceIndex(index);
       setSourceChoiceReady(true);
     })();

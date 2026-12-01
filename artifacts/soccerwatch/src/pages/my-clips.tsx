@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { CLAIM_YOUR_MATCH_ENABLED } from "@/lib/feature-flags";
 import { applyFrameToVideo, frameToVideoStyle, interpolateFrame } from "@/lib/cropFrame";
 import { LIVE_CLIP_PARTIAL_NOTICE } from "@/lib/liveClipNotice";
+import { useStorageMirrorPlayback } from "@/lib/recordingPlayback";
 import { formatClipTitle } from "@/lib/clip-title";
 import { useSafetyCopy, hiddenClipNoticeText } from "@/i18n/safety-strings";
 import { useMatchCopy } from "@/i18n/match-strings";
@@ -130,6 +131,12 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
    * or a client-exported fallback (a separate, smaller gap not handled here).
    */
   const [phase, setPhase] = useState<"intro" | "main">(clip.introVideoUrl ? "intro" : "main");
+  const recordedPlayback = useStorageMirrorPlayback(
+    clip.playbackUrl ?? "",
+    videoRef,
+    Boolean(clip.playbackUrl && !isLocal && !serverExportPlayback && phase === "main"),
+  );
+  const resumePositionRef = useRef<number | null>(null);
   useEffect(() => {
     setPhase(clip.introVideoUrl ? "intro" : "main");
   }, [clip.id, clip.introVideoUrl]);
@@ -306,6 +313,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !clip.playbackUrl || isLocal || serverExportPlayback || phase !== "main") return;
+    if (recordedPlayback.checking) return;
 
     let didSeek = false;
     function seekToStartAndPlay() {
@@ -313,30 +321,43 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
       const dur = video.duration || 0;
       if (!(dur > 0 && isFinite(dur) && isFinite(clip.startTime))) return;
       didSeek = true;
-      video.currentTime = clip.startTime * dur;
+      video.currentTime = resumePositionRef.current ?? clip.startTime * dur;
+      resumePositionRef.current = null;
       video.play().then(() => setIsPlaying(true)).catch(() => {});
     }
+    const onVideoError = () => {
+      if (!recordedPlayback.usingStorage) return;
+      resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
+      recordedPlayback.fallbackToStream();
+    };
 
     video.addEventListener("loadedmetadata", seekToStartAndPlay);
     video.addEventListener("durationchange", seekToStartAndPlay);
+    video.addEventListener("error", onVideoError);
 
     if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: false });
       capPlaybackQuality(hls);
       hlsRef.current = hls;
-      hls.loadSource(clip.playbackUrl);
+      hls.loadSource(recordedPlayback.url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, seekToStartAndPlay);
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal || !recordedPlayback.usingStorage) return;
+        resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
+        recordedPlayback.fallbackToStream();
+      });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = clip.playbackUrl;
+      video.src = recordedPlayback.url;
     }
 
     return () => {
       video.removeEventListener("loadedmetadata", seekToStartAndPlay);
       video.removeEventListener("durationchange", seekToStartAndPlay);
+      video.removeEventListener("error", onVideoError);
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
     };
-  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback]);
+  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream]);
 
   /**
    * Pan loop. Writes the interpolated crop frame straight to the video element's

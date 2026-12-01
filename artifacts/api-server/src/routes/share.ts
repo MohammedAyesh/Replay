@@ -534,6 +534,7 @@ function ownerShareHtml(
   let availableH264 = false;
   let smooth4k = false;
   let smoothH264 = false;
+  let mirrorPreferred = false;
   let toastTimer = null;
   let waitTimer = null;
   let waiting = false;
@@ -576,17 +577,14 @@ function ownerShareHtml(
   };
   const canDecodeUhd = async () => {
     try {
-      const hlsCodec = 'application/vnd.apple.mpegurl; codecs="hvc1.1.6.L153.B0"';
-      const mp4Codec = 'video/mp4; codecs="hvc1.1.6.L153.B0"';
-      if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        return Boolean(video.canPlayType(hlsCodec) || video.canPlayType(mp4Codec));
-      }
-      if (!navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) return false;
-      const result = await navigator.mediaCapabilities.decodingInfo({
-        type: "media-source",
-        video: { contentType: mp4Codec, width: 4096, height: 1152, bitrate: 10000000, framerate: sourceFrameRate },
-      });
-      return result.supported && result.smooth;
+      const codecs = ["hvc1.1.6.L153.B0", "hev1.1.6.L153.B0"];
+      const mse = window.MediaSource;
+      if (mse?.isTypeSupported && codecs.some((codec) =>
+        mse.isTypeSupported('video/mp4; codecs="' + codec + '"'))) return true;
+      if (!video.canPlayType("application/vnd.apple.mpegurl")) return false;
+      return codecs.some((codec) =>
+        Boolean(video.canPlayType('application/vnd.apple.mpegurl; codecs="' + codec + '"')
+          || video.canPlayType('video/mp4; codecs="' + codec + '"')));
     } catch { return false; }
   };
   const canDecodeH264 = async () => {
@@ -609,7 +607,7 @@ function ownerShareHtml(
   };
   const playlistAvailable = async (url) => {
     try {
-      const response = await fetch(url, { credentials: "include", cache: "no-store" });
+      const response = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store" });
       const available = response.ok;
       if (!available) console.warn("[owner-share] Direct CDN playlist rejected", { url: response.url || url, status: response.status });
       try { await response.body?.cancel(); } catch {}
@@ -632,12 +630,13 @@ function ownerShareHtml(
   };
   const fallbackStage = (stage) => {
     if (streamless && stage === "hd" && availableUhd && smooth4k) return "uhd";
+    if (!streamless && stage === "uhd" && mirrorPreferred) return "cdn";
     if (!streamless && stage === "uhd" && availableH264 && smoothH264) return "hd";
     if (stage === "hd" && !streamless) return "cdn";
     return streamless ? null : "cdn";
   };
   const setQualityButton = () => {
-    if (streamless) {
+    if (streamless || mirrorPreferred) {
       qualityButton.style.display = "none";
       return;
     }
@@ -664,7 +663,7 @@ function ownerShareHtml(
     video.load();
     if (stage === "uhd") {
       longStalls = [];
-      uhdStartupTimer = window.setTimeout(() => {
+      if (!mirrorPreferred) uhdStartupTimer = window.setTimeout(() => {
         if (sourceStage === "uhd" && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
           const next = fallbackStage(stage);
           if (next) startSource(next, Math.max(0, video.currentTime || position || 0), hasPlayed && video.paused, video.playbackRate);
@@ -695,6 +694,9 @@ function ownerShareHtml(
         }
         if (instance !== hls || (sourceStage !== "uhd" && sourceStage !== "hd")
           || (!data.fatal && details !== "bufferAddCodecError" && details !== "bufferIncompatibleCodecsError")) return;
+        if (mirrorPreferred && sourceStage === "uhd") {
+          console.info("[owner-share] Source selected", { source: "Bunny Stream" });
+        }
         const next = fallbackStage(sourceStage);
         if (next) startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
       });
@@ -746,6 +748,7 @@ function ownerShareHtml(
   };
   const onWait = () => {
     if ((sourceStage !== "uhd" && sourceStage !== "hd") || !hasPlayed || waiting) return;
+    if (mirrorPreferred && sourceStage === "uhd") return;
     waiting = true;
     countedWait = false;
     waitTimer = window.setTimeout(() => {
@@ -787,21 +790,14 @@ function ownerShareHtml(
       }
       return;
     }
-    [availableUhd, availableH264] = await Promise.all([
-      playlistAvailable(uhdManifest),
-      playlistAvailable(h264Manifest),
-    ]);
-    smoothH264 = await canDecodeH264();
+    availableUhd = await playlistAvailable(uhdManifest);
     smooth4k = availableUhd && await canDecodeUhd();
+    mirrorPreferred = smooth4k;
+    console.info("[owner-share] Source selected", {
+      source: mirrorPreferred ? "Storage original (HEVC)" : "Bunny Stream",
+    });
     setQualityButton();
-    const saved = savedPreference();
-    const stage = saved === "stream" ? "cdn"
-      : saved === "4k" && smooth4k ? "uhd"
-      : saved === "hd" && availableH264 && smoothH264 ? "hd"
-      : smooth4k ? "uhd"
-      : availableH264 && smoothH264 ? "hd"
-      : "cdn";
-    startSource(stage);
+    startSource(mirrorPreferred ? "uhd" : "cdn");
   })();
 })();
 </script>

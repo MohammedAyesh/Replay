@@ -4,6 +4,11 @@ import { usePinchZoom } from "@/hooks/use-pinch-zoom";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
 import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
+import {
   useGetFeed,
   useToggleUserClipLike,
   useRecordView,
@@ -284,6 +289,9 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
     const primary = isUsableUrl(clip.playbackUrl) ? clip.playbackUrl : null;
 
     let didSeek = false;
+    let disposed = false;
+    let activeUsesStorage = false;
+    let resumePosition: number | null = null;
     function seekToStart() {
       if (!video || didSeek) return;
       const dur = video.duration || 0;
@@ -292,14 +300,16 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
       durationRef.current = dur;
       clipStartSec.current = isFinite(clip.startTime) ? clip.startTime * dur : 0;
       clipEndSec.current = isFinite(clip.endTime) ? clip.endTime * dur : dur;
-      video.currentTime = clipStartSec.current;
+      video.currentTime = resumePosition ?? clipStartSec.current;
+      resumePosition = null;
       if (shouldPlayRef.current) {
         video.play().catch(() => {});
       }
     }
 
-    function loadSrc(src: string) {
+    function loadActualSrc(src: string, usingStorage: boolean) {
       if (!video) return;
+      activeUsesStorage = usingStorage;
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.pause();
       video.removeAttribute("src");
@@ -315,6 +325,13 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
           hls.on(Hls.Events.MANIFEST_PARSED, seekToStart);
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (!data.fatal) return;
+            if (activeUsesStorage && primary) {
+              resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+              didSeek = false;
+              loadActualSrc(primary, false);
+              console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+              return;
+            }
             // Previously swapped in an unrelated demo stream, which played the
             // clip's trim and crop over someone else's footage and still
             // recorded a view against it.
@@ -329,8 +346,31 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
         video.src = src;
       }
     }
+    function loadSrc(src: string) {
+      const candidate = storageMirrorCandidateForUrl(src);
+      const hevcSupported = Boolean(candidate && video && supportsHevcPlayback(video));
+      if (!candidate || !hevcSupported) {
+        console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+        loadActualSrc(src, false);
+        return;
+      }
+      void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
+        if (disposed) return;
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: candidate.videoId ?? undefined,
+          source: available ? "Storage original (HEVC)" : "Bunny Stream",
+        });
+        loadActualSrc(available ? candidate.url : src, available);
+      });
+    }
 
     function handleVideoError() {
+      if (activeUsesStorage && primary) {
+        resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+        didSeek = false;
+        loadActualSrc(primary, false);
+        return;
+      }
       setLoadFailed(true);
     }
 
@@ -381,6 +421,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
     else setLoadFailed(true);
 
     return () => {
+      disposed = true;
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.removeEventListener("error", handleVideoError);
       video.removeEventListener("loadedmetadata", handleLoadedMetadata);

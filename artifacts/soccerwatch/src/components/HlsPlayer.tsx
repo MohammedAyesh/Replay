@@ -28,6 +28,7 @@ import React, {
 } from "react";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
+import { useStorageMirrorPlayback } from "../lib/recordingPlayback";
 import { RotateCcw } from "lucide-react";
 
 /** Non-recoverable: the only error that survives a successful fragment load. */
@@ -153,6 +154,8 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
     onTimelineChange,
   }, forwardedRef) {
     const videoRef = useRef<HTMLVideoElement>(null);
+    const recordedPlayback = useStorageMirrorPlayback(url, videoRef);
+    const resumePositionRef = useRef<number | null>(null);
     const programAnchorRef = useRef<{ mediaTime: number; wallTime: number } | null>(null);
     const levelDetailsRef = useRef<{ fragments: TimelineFragment[]; startSN: number } | null>(null);
     const mediaSequenceRef = useRef<number | null>(null);
@@ -187,8 +190,21 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         hasFirstSegment: false,
         error: null,
       });
+      if (recordedPlayback.checking) return;
 
       let retryTimer: ReturnType<typeof setTimeout> | null = null;
+      const restoreResumePosition = () => {
+        const position = resumePositionRef.current;
+        if (position == null || !Number.isFinite(position)) return;
+        el.currentTime = position;
+        resumePositionRef.current = null;
+      };
+      const fallbackFromStorage = () => {
+        if (!recordedPlayback.usingStorage) return false;
+        resumePositionRef.current = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+        recordedPlayback.fallbackToStream();
+        return true;
+      };
 
       if (Hls.isSupported()) {
         const hls = new Hls({
@@ -203,10 +219,11 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         hlsRef.current = hls;
         // Live is ordinary playback: same ceiling as VOD.
         const cancelQualityCap = capPlaybackQuality(hls);
-        hls.loadSource(url);
+        hls.loadSource(recordedPlayback.url);
         hls.attachMedia(el);
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          restoreResumePosition();
           const rate = hls.levels[hls.currentLevel]?.frameRate
             ?? hls.levels.find((level) => Number.isFinite(level.frameRate) && level.frameRate > 0)?.frameRate
             ?? null;
@@ -277,6 +294,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
+          if (fallbackFromStorage()) return;
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             if (onManifestFailure?.("fatal HLS network error")) {
               hls.destroy();
@@ -339,9 +357,10 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         };
       } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
         // Native HLS (Safari / iOS)
-        el.src = url;
+        el.src = recordedPlayback.url;
 
         const onMetadata = () => {
+          restoreResumePosition();
           setReady(true);
           setWaiting(false);
           onFrameRateChange?.(null);
@@ -354,6 +373,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           el.play().catch(() => {});
         };
         const onError = () => {
+          if (fallbackFromStorage()) return;
           if (onManifestFailure?.("native HLS error")) {
             return;
           }
@@ -367,7 +387,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
               error: null,
             });
             retryTimer = setTimeout(() => {
-              el.src = url;
+              el.src = recordedPlayback.url;
               el.load();
               setRetryAttempt((a) => a + 1);
             }, 5_000);
@@ -398,7 +418,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
       return undefined;
       // retryAttempt in deps causes the effect to re-run after a scheduled retry
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
+    }, [url, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
 
     // ── Timeline polling ───────────────────────────────────────────────────────
     useEffect(() => {
@@ -454,7 +474,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         window.clearInterval(timer);
         el.removeEventListener("timeupdate", updateTimeline);
       };
-    }, [url, ready, useProgramDateTime, windowSeconds, onTimelineChange]);
+    }, [recordedPlayback.url, ready, useProgramDateTime, windowSeconds, onTimelineChange]);
 
     useEffect(() => {
       if (!recoverLiveDiscontinuities) return;
@@ -506,7 +526,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         el.removeEventListener("waiting", recoverBufferedHole);
         el.removeEventListener("stalled", recoverBufferedHole);
       };
-    }, [url, recoverLiveDiscontinuities]);
+    }, [recordedPlayback.url, recoverLiveDiscontinuities]);
 
     const hasDvrWindow = timeline.end - timeline.start > 3;
     const isLive = hasDvrWindow && timeline.end - timeline.position < liveEdgeToleranceSeconds;
@@ -529,6 +549,14 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           {ready && (
             <span className="px-2 py-1 rounded-full bg-black/70 text-[10px] font-semibold text-text">
               {isLive ? "LIVE" : "REPLAY"}
+            </span>
+          )}
+          {recordedPlayback.sourceLabel && (
+            <span
+              className="rounded-full bg-black/70 px-2 py-1 text-[10px] font-semibold text-text"
+              data-testid="recording-source-indicator"
+            >
+              {recordedPlayback.sourceLabel}
             </span>
           )}
         </div>

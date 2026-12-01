@@ -4,6 +4,7 @@ import type { UserClip } from "@workspace/api-client-react";
 import { capPlaybackQuality } from "@/lib/hlsQuality";
 import { applyFrameToVideo, frameToVideoStyle, interpolateFrame, type CropKeyframe } from "@/lib/cropFrame";
 import { momentPlayback } from "@/lib/moment-deck";
+import { useStorageMirrorPlayback } from "@/lib/recordingPlayback";
 
 export type MomentVideoState = "loading" | "ready" | "failed";
 
@@ -30,19 +31,28 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
   report.current = onState;
   // Cards are keyed by clip, so the source is chosen once per mount.
   const [source, setSource] = useState(() => momentPlayback(clip));
+  const recordedPlayback = useStorageMirrorPlayback(
+    source?.kind === "stream" ? source.url : "",
+    videoRef,
+    source?.kind === "stream" && load,
+  );
 
   const set = (s: MomentVideoState) => { setState(s); report.current?.(s); };
 
   // Attach the source once this card may load.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !load || !source) {
+    if (!video || !load || !source || recordedPlayback.checking) {
       if (!source) set("failed");
       return;
     }
     set("loading");
     const onReady = () => set("ready");
     const onError = () => {
+      if (recordedPlayback.usingStorage) {
+        recordedPlayback.fallbackToStream();
+        return;
+      }
       console.error("[MomentVideo] Direct video source failed", { url: source.url, status: video.error?.code ?? null });
       if (source.kind === "file" && clip.playbackUrl && !clip.playbackUrl.startsWith("/api/hls-proxy/")) {
         setSource({ kind: "stream", url: clip.playbackUrl });
@@ -77,17 +87,21 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           console.error("[MomentVideo] Direct CDN playback failed", {
-            playlistUrl: source.url,
+            playlistUrl: recordedPlayback.url,
             requestUrl: data.frag?.url ?? data.url,
             status: data.response?.code ?? null,
             details: data.details,
           });
+          if (recordedPlayback.usingStorage) {
+            recordedPlayback.fallbackToStream();
+            return;
+          }
           set("failed");
         });
-        hls.loadSource(source.url);
+        hls.loadSource(recordedPlayback.url);
         hls.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = source.url;
+        video.src = recordedPlayback.url;
       } else {
         set("failed");
       }
@@ -104,7 +118,7 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, source, clip.id]);
+  }, [load, source, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, clip.id]);
 
   // Play the card on top, hold the others on their first frame.
   useEffect(() => {

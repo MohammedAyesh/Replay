@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import Hls from "hls.js";
 import { directStoragePlaylistForSourceUrl, isStreamlessStorageUrl } from "@/lib/uhdPlayback";
+import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 
 /** Keep browser playback on the supplied CDN URL; API relay URLs are not playable here. */
 export function proxiedStreamUrl(videoUrl: string): string {
@@ -27,6 +32,7 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
     let hls: Hls | null = null;
     let fellBack = false;
     const streamless = isStreamlessStorageUrl(videoUrl);
+    const mirrorCandidate = streamless ? null : storageMirrorCandidateForUrl(videoUrl);
     const stream = streamless
       ? directStoragePlaylistForSourceUrl(videoUrl, "h264")
         ?? directStoragePlaylistForSourceUrl(videoUrl, "4k")
@@ -49,13 +55,13 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
       else video.addEventListener("loadedmetadata", go, { once: true });
     };
 
-    const start = (url: string, isUhd: boolean, at: number) => {
+    const start = (url: string, isUhd: boolean, at: number, fallbackUrl: string | null = null, fallbackIsUhd = false) => {
       if (cancelled) return;
       if (hls) { hls.destroy(); hls = null; }
       const fail = () => {
-        if (!isUhd && fallback && !fellBack) {
+        if (fallbackUrl && !fellBack) {
           fellBack = true;
-          start(fallback, true, video.currentTime || at);
+          start(fallbackUrl, fallbackIsUhd, video.currentTime || at);
           return;
         }
         setError("video");
@@ -74,7 +80,28 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
     };
 
     video.addEventListener("canplay", onReady);
-    if (stream) start(stream, false, startRef.current);
+    if (streamless) {
+      if (stream) start(stream, false, startRef.current, fallback, true);
+      else setError("video");
+    } else if (mirrorCandidate && stream && supportsHevcPlayback(video)) {
+      void isStorageMirrorPlaylistAvailable(mirrorCandidate).then((available) => {
+        if (cancelled) return;
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: mirrorCandidate.videoId ?? undefined,
+          source: available ? "Storage original (HEVC)" : "Bunny Stream",
+        });
+        start(
+          available ? mirrorCandidate.url : stream,
+          available,
+          startRef.current,
+          available ? stream : null,
+          false,
+        );
+      });
+    } else if (stream) {
+      if (mirrorCandidate) console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+      start(stream, false, startRef.current);
+    }
     else setError("video");
     return () => {
       cancelled = true;

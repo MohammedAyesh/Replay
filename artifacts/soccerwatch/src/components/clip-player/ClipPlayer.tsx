@@ -81,6 +81,12 @@ import {
   writeUhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
 import {
+  isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
+import {
   createLiveClipWindow,
   formatAmmanClock,
   liveElapsedSeconds,
@@ -376,6 +382,10 @@ export function ClipPlayer({
     isStreamlessStorageUrl(src)
     || (source.kind === "ownerShare" && source.token.startsWith("s-"))
   );
+  const storageMirrorCandidate = useMemo(
+    () => !isLive && !streamlessStorage ? storageMirrorCandidateForUrl(src) : null,
+    [isLive, src, streamlessStorage],
+  );
   const ownerShareH264Url = source.kind === "ownerShare" && source.token.startsWith("s-")
     ? ownerShareRenditionUrl(src, source.token, "h264")
     : null;
@@ -383,10 +393,12 @@ export function ClipPlayer({
     ? ownerShareRenditionUrl(src, source.token, "4k")
     : null;
   const uhdSrc = isLive ? null
-    : directStoragePlayback?.fourKUrl
+    : storageMirrorCandidate?.url
+      ?? directStoragePlayback?.fourKUrl
       ?? ownerShareFourKUrl
       ?? directStoragePlaylistForSourceUrl(src, "4k")
       ?? (source.kind === "ownerShare" && !streamlessStorage ? suppliedUhdPlaybackUrl : null);
+  const usingStorageMirrorCandidate = Boolean(storageMirrorCandidate && uhdSrc === storageMirrorCandidate.url);
   // Customer-facing Storage playback is H.264 first; the original 8K source is never selected.
   const eightKSrc = null;
   const h264Src = !isLive
@@ -626,6 +638,7 @@ export function ClipPlayer({
   const showSourceQualityButton =
     !isLive
     && sourceStage !== "checking"
+    && !(usingStorageMirrorCandidate && sourceStage === "uhd")
     && shouldShowSourceQualityButton(sourceQualityOptions, streamlessStorage, sourceStage);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [look, setLook] = useState<"original" | "warm" | "cinematic" | "noir">("original");
@@ -710,10 +723,15 @@ export function ClipPlayer({
     }
 
     void (async () => {
-      const capabilityFrameRate = knownSourceFrameRate ?? (await readPlaylistFrameRate(src)) ?? DEFAULT_FRAME_RATE;
+      const capabilityFrameRate = usingStorageMirrorCandidate
+        ? DEFAULT_FRAME_RATE
+        : knownSourceFrameRate ?? (await readPlaylistFrameRate(src)) ?? DEFAULT_FRAME_RATE;
       const [available4k, available8k, availableH264] = await Promise.all([
         uhdSrc
-          ? Promise.all([canDecodeUhd(element, undefined, capabilityFrameRate), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
+          ? usingStorageMirrorCandidate
+            ? Promise.resolve(supportsHevcPlayback(element)).then((hevc) =>
+              hevc ? isStorageMirrorPlaylistAvailable(storageMirrorCandidate!) : false)
+            : Promise.all([canDecodeUhd(element, undefined, capabilityFrameRate), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
           : Promise.resolve(false),
         canUse8kPlayback(element, eightKSrc, undefined, undefined, capabilityFrameRate),
         canUseH264Playback(element, h264Src, undefined, undefined, capabilityFrameRate),
@@ -731,7 +749,15 @@ export function ClipPlayer({
         availableH264,
         streamless: streamlessStorage,
       });
-      const next = selected === "stream" ? streamSourceStage : selected;
+      const next = usingStorageMirrorCandidate
+        ? available4k ? "uhd" : streamSourceStage
+        : selected === "stream" ? streamSourceStage : selected;
+      if (usingStorageMirrorCandidate) {
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: storageMirrorCandidate?.videoId ?? undefined,
+          source: available4k ? "Storage original (HEVC)" : "Bunny Stream",
+        });
+      }
       if (sourceStageRef.current === "checking") {
         setStorageOnlyUnavailable(streamlessStorage && !next);
         if (next) setPlaybackSourceStage(next as PlaybackSourceStage);
@@ -752,7 +778,9 @@ export function ClipPlayer({
     sourceFrameRate,
     src,
     streamSourceStage,
+    storageMirrorCandidate,
     streamlessStorage,
+    usingStorageMirrorCandidate,
     uhdSrc,
   ]);
 
@@ -1051,7 +1079,9 @@ export function ClipPlayer({
       }
     };
     const uhdStallGuard = sourceStage === "uhd" || sourceStage === "8k" || sourceStage === "h264"
-      ? createUhdStallGuard({
+      ? usingStorageMirrorCandidate && sourceStage === "uhd"
+        ? null
+        : createUhdStallGuard({
         onRepeatedStall: () => {
           if (disposed || (sourceStageRef.current !== "uhd" && sourceStageRef.current !== "8k" && sourceStageRef.current !== "h264")) return;
           preservePosition();
@@ -1113,6 +1143,16 @@ export function ClipPlayer({
       if (currentStage === "uhd") setUhdAvailable(false);
       if (currentStage === "8k") setEightKAvailable(false);
       if (currentStage === "h264") setH264Available(false);
+      if (usingStorageMirrorCandidate && currentStage === "uhd") {
+        if (element.error?.code === MediaError.MEDIA_ERR_DECODE) {
+          if (storageMirrorCandidate) markStorageMirrorPlaybackFailed(storageMirrorCandidate);
+          preservePosition();
+          setPlaybackSourceStage(streamSourceStage);
+        } else {
+          showPlaybackError();
+        }
+        return;
+      }
       if (streamlessStorage && (currentStage === "8k" || currentStage === "uhd" || currentStage === "h264")) {
         const nextStorageStage: PlaybackSourceStage | null = currentStage === "8k"
           ? uhdAvailable ? "uhd" : h264Available ? "h264" : null
@@ -1432,6 +1472,17 @@ export function ClipPlayer({
           playlistUrl: activeSrc,
           requestUrl: data.frag?.url ?? data.url,
         });
+        const mirrorCodecFailure = usingStorageMirrorCandidate
+          && sourceStageRef.current === "uhd"
+          && (data.type === Hls.ErrorTypes.MEDIA_ERROR
+            || String(data.details ?? "").includes("Codec")
+            || String(data.details ?? "") === "bufferAddCodecError");
+        if (mirrorCodecFailure) {
+          if (storageMirrorCandidate) markStorageMirrorPlaybackFailed(storageMirrorCandidate);
+          preservePosition();
+          setPlaybackSourceStage(streamSourceStage);
+          return;
+        }
         if (sourceStageRef.current === "uhd" || sourceStageRef.current === "8k" || sourceStageRef.current === "h264") {
           if (sourceStageRef.current === "uhd") setUhdAvailable(false);
           if (sourceStageRef.current === "8k") setEightKAvailable(false);
@@ -1519,6 +1570,8 @@ export function ClipPlayer({
     programTimeAt,
     proxySrc,
     cdnSrc,
+    storageMirrorCandidate,
+    usingStorageMirrorCandidate,
     locale,
     setPlaybackSourceStage,
     sourceStage,

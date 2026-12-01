@@ -1,6 +1,11 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "@/lib/hlsQuality";
+import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 import type { Chunk, Game, Point } from "@/lib/game-claim/model";
 import { chunkAt, G2L, mmss } from "@/lib/game-claim/model";
 import type { GameStrings } from "@/i18n/game-strings";
@@ -259,6 +264,7 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
     const streamUrl = url;
     let hls: Hls | null = null;
     let cancelled = false;
+    let activeStorageSource = false;
     setVideoError(false);
     v.crossOrigin = "anonymous";
     const attach = (source: string, startPosition: number): Promise<void> => {
@@ -296,6 +302,15 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
               status: data.response?.code ?? null,
               details: detail,
             });
+            if (activeStorageSource) {
+              activeStorageSource = false;
+              const resumeAt = Number.isFinite(v.currentTime) ? v.currentTime : startPosition;
+              finish();
+              void attach(streamUrl, resumeAt).catch(() => {
+                if (!cancelled) setVideoError(true);
+              });
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) instance.recoverMediaError();
             else if (settled) setVideoError(true);
             else finish(new Error("Direct CDN playback failed"));
@@ -320,6 +335,15 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
         };
         const onError = () => {
           console.error("[GameMedia] Direct CDN native playback failed", { url: source, status: v.error?.code ?? null });
+          if (activeStorageSource) {
+            activeStorageSource = false;
+            const resumeAt = Number.isFinite(v.currentTime) ? v.currentTime : startPosition;
+            finish();
+            void attach(streamUrl, resumeAt).catch(() => {
+              if (!cancelled) setVideoError(true);
+            });
+            return;
+          }
           finish(new Error("Native direct playback failed"));
         };
         v.addEventListener("loadedmetadata", onMetadata, { once: true });
@@ -327,9 +351,27 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
         v.src = source;
       });
     };
-    void attach(streamUrl, 0).then(() => {
+    const candidate = storageMirrorCandidateForUrl(streamUrl);
+    const hevcSupported = Boolean(candidate && supportsHevcPlayback(v));
+    const sourceSelection = candidate && hevcSupported
+      ? isStorageMirrorPlaylistAvailable(candidate)
+      : Promise.resolve(false);
+    void sourceSelection.then((available) => {
+      if (cancelled) return;
+      activeStorageSource = available;
+      console.info("[RecordingPlayback] Source selected", {
+        videoId: available ? candidate?.videoId ?? undefined : undefined,
+        source: available ? "Storage original (HEVC)" : "Bunny Stream",
+      });
+      return attach(available ? candidate!.url : streamUrl, 0);
+    }).then(() => {
       if (!cancelled) {
         v.onerror = () => {
+          if (activeStorageSource) {
+            activeStorageSource = false;
+            void attach(streamUrl, Number.isFinite(v.currentTime) ? v.currentTime : 0).catch(() => setVideoError(true));
+            return;
+          }
           console.error("[GameMedia] Direct CDN native playback failed", { url: streamUrl, status: v.error?.code ?? null });
           setVideoError(true);
         };

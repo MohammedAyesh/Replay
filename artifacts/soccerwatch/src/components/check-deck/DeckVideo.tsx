@@ -1,6 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import type { DeckCard, FocusPoint } from "@/lib/check-deck";
+import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 
 /**
  * One card's moment, playing in a loop and following the player (or the
@@ -102,6 +107,7 @@ export const DeckVideo = memo(function DeckVideo({
     let hls: Hls | null = null;
     let done = false;
     let cancelled = false;
+    let activeStorageSource = false;
     const start = Math.max(0, card.start);
     let whole = false;
     const ready = () => {
@@ -151,6 +157,13 @@ export const DeckVideo = memo(function DeckVideo({
             status: data.response?.code ?? null,
             details,
           });
+          if (activeStorageSource) {
+            activeStorageSource = false;
+            attaching = false;
+            console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+            attach(url, Number.isFinite(video.currentTime) ? video.currentTime : start);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) instance.recoverMediaError();
           else if (!done) set("failed");
         });
@@ -177,6 +190,13 @@ export const DeckVideo = memo(function DeckVideo({
         video.preload = "auto";
         video.onerror = () => {
           console.error("[DeckVideo] Direct CDN native playback failed", { url: source, status: video.error?.code ?? null });
+          if (activeStorageSource) {
+            activeStorageSource = false;
+            attaching = false;
+            console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+            attach(url, Number.isFinite(video.currentTime) ? video.currentTime : start);
+            return;
+          }
           if (!done) set("failed");
         };
         video.addEventListener("loadedmetadata", () => {
@@ -193,7 +213,19 @@ export const DeckVideo = memo(function DeckVideo({
     failTimer = window.setTimeout(() => {
       if (!done) set("failed");
     }, 20_000);
-    attach(url, start);
+    const candidate = storageMirrorCandidateForUrl(url);
+    const hevcSupported = Boolean(candidate && supportsHevcPlayback(video));
+    void (candidate && hevcSupported
+      ? isStorageMirrorPlaylistAvailable(candidate)
+      : Promise.resolve(false)).then((available) => {
+      if (cancelled) return;
+      activeStorageSource = available;
+      console.info("[RecordingPlayback] Source selected", {
+        videoId: available ? candidate?.videoId ?? undefined : undefined,
+        source: available ? "Storage original (HEVC)" : "Bunny Stream",
+      });
+      attach(available ? candidate!.url : url, start);
+    });
     return () => {
       cancelled = true;
       if (failTimer !== null) window.clearTimeout(failTimer);

@@ -28,6 +28,12 @@ import {
   writeUhdPlaybackPreference,
   type UhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
+import {
+  isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 import { HlsPlayer as SharedHlsPlayer } from "@/components/HlsPlayer";
 import AdminVarTab from "@/components/admin/AdminVarTab";
 import CreativePackPanel from "@/components/admin/CreativePackPanel";
@@ -3947,15 +3953,21 @@ function HlsPlayer({
   const [levels,      setLevels]      = useState<Array<{ height: number; index: number }>>([]);
   const [activeLevel, setActiveLevel] = useState<number>(-1); // -1 = Auto (ABR)
   const storageOnlySource = Boolean(storageOnly || isStreamlessStorageUrl(url));
+  const storageMirrorCandidate = useMemo(
+    () => storageOnlySource ? null : storageMirrorCandidateForUrl(url),
+    [storageOnlySource, url],
+  );
   const h264Url = directStoragePlaylistForSourceUrl(url, "h264");
   const directFourKUrl = directStoragePlaylistForSourceUrl(url, "4k");
-  const directUhdUrl = uhdUrl && !uhdUrl.startsWith("/api/hls-proxy/") ? uhdUrl : directFourKUrl;
+  const directUhdUrl = storageMirrorCandidate?.url
+    ?? (uhdUrl && !uhdUrl.startsWith("/api/hls-proxy/") ? uhdUrl : directFourKUrl);
+  const usingStorageMirrorCandidate = Boolean(storageMirrorCandidate && directUhdUrl === storageMirrorCandidate.url);
   const [uhdAvailable, setUhdAvailable] = useState(false);
   const [h264Available, setH264Available] = useState(false);
   const storageAvailabilityRef = useRef({ uhdAvailable: false, h264Available: false });
   storageAvailabilityRef.current = { uhdAvailable, h264Available };
   const [sourceStage, setSourceStage] = useState<"checking" | "uhd" | "h264" | "cdn" | "unavailable">(
-    () => storageOnlySource || (directUhdUrl && readUhdPlaybackPreference() === "4k") ? "checking" : "cdn",
+    () => storageOnlySource || storageMirrorCandidate || (directUhdUrl && readUhdPlaybackPreference() === "4k") ? "checking" : "cdn",
   );
   const positionRef = useRef<number | null>(null);
   const restorePausedRef = useRef<boolean | null>(null);
@@ -3969,6 +3981,21 @@ function HlsPlayer({
     const element = videoRef.current;
     if (!element) return () => { active = false; };
     setSourceStage("checking");
+    if (usingStorageMirrorCandidate && storageMirrorCandidate) {
+      void (async () => {
+        const supported = supportsHevcPlayback(element);
+        const available = supported && await isStorageMirrorPlaylistAvailable(storageMirrorCandidate);
+        if (!active) return;
+        setUhdAvailable(available);
+        setH264Available(false);
+        setSourceStage(available ? "uhd" : "cdn");
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: storageMirrorCandidate.videoId ?? undefined,
+          source: available ? "Storage original (HEVC)" : "Bunny Stream",
+        });
+      })();
+      return () => { active = false; };
+    }
     if ((!directUhdUrl || !hasUhdPlayback) && !h264Url) {
       setUhdAvailable(false);
       setH264Available(false);
@@ -3999,7 +4026,7 @@ function HlsPlayer({
       setSourceStage(next);
     })();
     return () => { active = false; };
-  }, [defaultQuality, directUhdUrl, h264Url, hasUhdPlayback, storageOnlySource]);
+  }, [defaultQuality, directUhdUrl, h264Url, hasUhdPlayback, storageOnlySource, storageMirrorCandidate, usingStorageMirrorCandidate]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -4008,7 +4035,7 @@ function HlsPlayer({
     setLevels([]);
     setActiveLevel(-1);
     if (sourceStage === "checking" || sourceStage === "unavailable") return undefined;
-    if (url.startsWith("/api/hls-proxy/")) {
+    if (url.startsWith("/api/hls-proxy/") && !storageMirrorCandidate) {
       console.error("[AdminHlsPlayer] Refusing API-relayed playback source", { url });
       setSourceStage(storageOnlySource ? "unavailable" : "cdn");
       return undefined;
@@ -4027,6 +4054,13 @@ function HlsPlayer({
     let hasPlayed = false;
     const fallbackFromStorage = (stalled = false) => {
       if (disposed || !["uhd", "h264"].includes(sourceStage)) return;
+      if (usingStorageMirrorCandidate && storageMirrorCandidate) {
+        markStorageMirrorPlaybackFailed(storageMirrorCandidate);
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: storageMirrorCandidate.videoId ?? undefined,
+          source: "Bunny Stream",
+        });
+      }
       const available = storageAvailabilityRef.current;
       const nextStage = sourceStage === "uhd"
           ? available.h264Available ? "h264" : storageOnlySource ? "unavailable" : "cdn"
@@ -4043,10 +4077,10 @@ function HlsPlayer({
       }
     };
     const storageStage = sourceStage === "uhd" || sourceStage === "h264";
-    const stallGuard = storageStage
+    const stallGuard = storageStage && !usingStorageMirrorCandidate
       ? createUhdStallGuard({ onRepeatedStall: () => fallbackFromStorage(true) })
       : null;
-    let uhdStartupTimer: number | null = storageStage
+    let uhdStartupTimer: number | null = storageStage && !usingStorageMirrorCandidate
       ? window.setTimeout(() => fallbackFromStorage(), 8_000)
       : null;
     const clearUhdStartupTimer = () => {
@@ -4080,9 +4114,14 @@ function HlsPlayer({
           status: data.response?.code ?? null,
           details: data.details,
         });
-        if (storageStage && (data.fatal
+        const mirrorCodecFailure = usingStorageMirrorCandidate
+          && sourceStage === "uhd"
+          && (data.type === Hls.ErrorTypes.MEDIA_ERROR
+            || String(data.details ?? "").includes("Codec")
+            || String(data.details ?? "") === "bufferAddCodecError");
+        if (mirrorCodecFailure || (!usingStorageMirrorCandidate && storageStage && (data.fatal
           || String(data.details ?? "") === "bufferAddCodecError"
-          || String(data.details ?? "") === "bufferIncompatibleCodecsError")) {
+          || String(data.details ?? "") === "bufferIncompatibleCodecsError"))) {
           fallbackFromStorage();
           return;
         }
@@ -4125,7 +4164,9 @@ function HlsPlayer({
         else el.pause();
       };
       const onNativeError = () => {
-        if (storageStage) fallbackFromStorage();
+        if (usingStorageMirrorCandidate) {
+          if (el.error?.code === MediaError.MEDIA_ERR_DECODE) fallbackFromStorage();
+        } else if (storageStage) fallbackFromStorage();
         else console.error("[AdminHlsPlayer] Direct CDN native playback failed", { url: sourceUrl, status: el.error?.code ?? null });
       };
       el.addEventListener("loadedmetadata", onLoadedMetadata, { once: true });
@@ -4154,7 +4195,7 @@ function HlsPlayer({
       el.removeEventListener("playing", onPlaying);
       el.removeEventListener("pause", onRecovered);
     };
-  }, [directUhdUrl, h264Url, locale, sourceStage, storageOnlySource, toast, url]);
+  }, [directUhdUrl, h264Url, locale, sourceStage, storageOnlySource, storageMirrorCandidate, toast, url, usingStorageMirrorCandidate]);
 
   const selectPlaybackSource = (preference: "4k" | "hd" | "stream") => {
     if (preference === "4k" && !uhdAvailable) return;
@@ -4179,6 +4220,11 @@ function HlsPlayer({
 
   return (
     <div className="space-y-1.5">
+      {storageMirrorCandidate && sourceStage !== "checking" && (
+        <p className="text-[10px] font-semibold text-zinc-400" data-testid="recording-source-indicator">
+          {sourceStage === "uhd" ? "Storage original (HEVC)" : "Bunny Stream"}
+        </p>
+      )}
       <video
         ref={videoRef}
         className={cn("w-full rounded-xl bg-black", className)}
@@ -4221,7 +4267,7 @@ function HlsPlayer({
       {sourceStage === "unavailable" && (
         <p className="text-[10px] text-amber-300">No compatible Storage rendition is ready for this recording.</p>
       )}
-      {sourceStage !== "checking" && [
+      {!usingStorageMirrorCandidate && sourceStage !== "checking" && [
         ...(uhdAvailable ? ["4k" as const] : []),
         ...(h264Available ? ["hd" as const] : []),
         ...(!storageOnlySource ? ["stream" as const] : []),

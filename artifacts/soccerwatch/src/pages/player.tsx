@@ -3,6 +3,11 @@ import { usePinchZoom } from "@/hooks/use-pinch-zoom";
 import { useLocation, useRoute } from "wouter";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
+import {
+  isStorageMirrorPlaylistAvailable,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 import { useGetClip, useToggleLike, useSaveClip, useUnsaveClip, getGetClipQueryKey, getListSavedClipsQueryKey, getListClipsQueryKey, getGetFeedQueryKey, getGetAccountStatsQueryKey, Clip, FeedClip } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Heart, Share, Bookmark, ChevronLeft, ChevronRight, Volume2, VolumeX } from "lucide-react";
@@ -162,6 +167,9 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     if (!src) return;
 
     let didSeek = false;
+    let disposed = false;
+    let activeUsesStorage = false;
+    let resumePosition: number | null = null;
     function seekToStartAndPlay() {
       if (!video || didSeek) return;
       const dur = video.duration || 0;
@@ -172,9 +180,61 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       clipStartSec.current = isFinite(clip.startTime) ? clip.startTime * dur : 0;
       clipEndSec.current = isFinite(clip.endTime) ? clip.endTime * dur : dur;
       setClipWindow({ start: clipStartSec.current, end: clipEndSec.current });
-      video.currentTime = clipStartSec.current;
+      video.currentTime = resumePosition ?? clipStartSec.current;
+      resumePosition = null;
       video.play().then(() => setIsPlaying(true)).catch(() => {});
     }
+    function loadActualSource(sourceUrl: string, usingStorage: boolean) {
+      if (disposed) return;
+      activeUsesStorage = usingStorage;
+      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      if (sourceUrl.includes(".m3u8")) {
+        if (Hls.isSupported()) {
+          const hls = new Hls({ enableWorker: false });
+          capPlaybackQuality(hls);
+          hlsRef.current = hls;
+          hls.loadSource(sourceUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, seekToStartAndPlay);
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            if (activeUsesStorage) {
+              resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+              didSeek = false;
+              console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+              loadActualSource(src, false);
+              return;
+            }
+            switch (data.type) {
+              case Hls.ErrorTypes.NETWORK_ERROR:
+                hls.startLoad();
+                break;
+              case Hls.ErrorTypes.MEDIA_ERROR:
+                hls.recoverMediaError();
+                break;
+              default:
+                hls.destroy();
+                if (hlsRef.current === hls) hlsRef.current = null;
+                video.dispatchEvent(new Event("error"));
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = sourceUrl;
+        }
+      } else {
+        video.src = sourceUrl;
+      }
+    }
+    const onVideoError = () => {
+      if (!activeUsesStorage) return;
+      resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+      didSeek = false;
+      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+      loadActualSource(src, false);
+    };
 
     function handleLoadedMetadata() {
       if (!video) return;
@@ -209,46 +269,29 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     video.addEventListener("loadedmetadata", handleLoadedMetadata);
     video.addEventListener("durationchange", seekToStartAndPlay);
     video.addEventListener("timeupdate", handleTimeUpdate);
-
-    if (src.includes(".m3u8")) {
-      if (Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: false });
-        capPlaybackQuality(hls);
-        hlsRef.current = hls;
-        hls.loadSource(src);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, seekToStartAndPlay);
-        // Without this, a fatal error (dropped connection, CDN hiccup, media
-        // decode fault) leaves hls.js detached and the player permanently
-        // frozen with no feedback. Recover from the recoverable classes and
-        // surface the rest so the UI can show an error state.
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return;
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              hls.destroy();
-              if (hlsRef.current === hls) hlsRef.current = null;
-              video.dispatchEvent(new Event("error"));
-          }
+    video.addEventListener("error", onVideoError);
+    const candidate = storageMirrorCandidateForUrl(src);
+    if (candidate && supportsHevcPlayback(video)) {
+      void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
+        if (disposed) return;
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: candidate.videoId ?? undefined,
+          source: available ? "Storage original (HEVC)" : "Bunny Stream",
         });
-      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = src;
-      }
+        loadActualSource(available ? candidate.url : src, available);
+      });
     } else {
-      video.src = src;
+      if (candidate) console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+      loadActualSource(src, false);
     }
 
     return () => {
+      disposed = true;
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.removeEventListener("loadedmetadata", handleLoadedMetadata);
       video.removeEventListener("durationchange", seekToStartAndPlay);
       video.removeEventListener("timeupdate", handleTimeUpdate);
+      video.removeEventListener("error", onVideoError);
       video.style.transform = "";
     };
   }, [phase, clip.id, clip.bunnyPlaybackUrl, clip.videoUrl, clip.startTime, clip.endTime, framePath]);
