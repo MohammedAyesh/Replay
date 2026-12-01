@@ -514,6 +514,7 @@ function ownerShareHtml(
 <script>
 (() => {
   const token = ${JSON.stringify(token)};
+  const videoId = "owner-share";
   const manifest = ${JSON.stringify(manifestUrl)};
   const video = document.getElementById("owner-video");
   const en = document.querySelector(".en");
@@ -535,6 +536,9 @@ function ownerShareHtml(
   let smooth4k = false;
   let smoothH264 = false;
   let mirrorPreferred = false;
+  let mirrorRecoveryAt = null;
+  let mirrorRecoveryStart = 0;
+  let mirrorRecoveryTimer = null;
   let toastTimer = null;
   let waitTimer = null;
   let waiting = false;
@@ -635,6 +639,45 @@ function ownerShareHtml(
     if (stage === "hd" && !streamless) return "cdn";
     return streamless ? null : "cdn";
   };
+  const clearMirrorRecovery = () => {
+    if (mirrorRecoveryTimer) clearTimeout(mirrorRecoveryTimer);
+    mirrorRecoveryTimer = null;
+    mirrorRecoveryAt = null;
+  };
+  const switchFromMirror = (reason, details) => {
+    if (!mirrorPreferred || sourceStage !== "uhd") return;
+    const position = Math.max(0, video.currentTime || 0);
+    const paused = video.paused;
+    const playbackRate = video.playbackRate;
+    console.warn("[storage-fallback]", { videoId, time: position, reason, error: details });
+    try { sessionStorage.setItem("replay.storage-fallback:" + token, "1"); } catch {}
+    clearMirrorRecovery();
+    mirrorPreferred = false;
+    startSource("cdn", position, paused, playbackRate);
+  };
+  const handleMirrorFailure = (reason, details, recover) => {
+    if (!mirrorPreferred || sourceStage !== "uhd") return;
+    const now = Date.now();
+    if (mirrorRecoveryAt !== null && now - mirrorRecoveryAt <= 30000) {
+      switchFromMirror(reason, details);
+      return;
+    }
+    clearMirrorRecovery();
+    mirrorRecoveryAt = now;
+    mirrorRecoveryStart = video.currentTime || 0;
+    try { recover?.(); } catch (error) {
+      switchFromMirror("media-recovery-threw", { error, original: details });
+      return;
+    }
+    mirrorRecoveryTimer = window.setTimeout(() => {
+      if (mirrorRecoveryAt !== now) return;
+      if ((video.currentTime || 0) > mirrorRecoveryStart + 0.25) {
+        clearMirrorRecovery();
+        return;
+      }
+      switchFromMirror("media-recovery-no-progress", details);
+    }, 30000);
+  };
   const setQualityButton = () => {
     if (streamless || mirrorPreferred) {
       qualityButton.style.display = "none";
@@ -695,7 +738,8 @@ function ownerShareHtml(
         if (instance !== hls || (sourceStage !== "uhd" && sourceStage !== "hd")
           || (!data.fatal && details !== "bufferAddCodecError" && details !== "bufferIncompatibleCodecsError")) return;
         if (mirrorPreferred && sourceStage === "uhd") {
-          console.info("[owner-share] Source selected", { source: "Bunny Stream" });
+          handleMirrorFailure("fatal-hls", data, () => instance.recoverMediaError());
+          return;
         }
         const next = fallbackStage(sourceStage);
         if (next) startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
@@ -711,6 +755,10 @@ function ownerShareHtml(
       video.src = source;
       video.addEventListener("loadedmetadata", restorePlayback, { once: true });
       video.onerror = () => {
+        if (mirrorPreferred && sourceStage === "uhd") {
+          switchFromMirror("native-video-error", { code: video.error?.code ?? null, message: video.error?.message ?? null });
+          return;
+        }
         if (sourceStage === "uhd" || sourceStage === "hd") {
           const next = fallbackStage(sourceStage);
           if (next) startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
@@ -747,10 +795,19 @@ function ownerShareHtml(
     recoverUhdStall();
   };
   const onWait = () => {
-    if ((sourceStage !== "uhd" && sourceStage !== "hd") || !hasPlayed || waiting) return;
-    if (mirrorPreferred && sourceStage === "uhd") return;
+    if ((sourceStage !== "uhd" && sourceStage !== "hd") || waiting) return;
     waiting = true;
     countedWait = false;
+    if (mirrorPreferred && sourceStage === "uhd") {
+      waitTimer = window.setTimeout(() => {
+        waitTimer = null;
+        if (waiting && !video.paused && mirrorPreferred) {
+          handleMirrorFailure("stalled-over-8s", { event: "waiting/stalled" }, () => hls?.recoverMediaError());
+        }
+      }, 8000);
+      return;
+    }
+    if (!hasPlayed) return;
     waitTimer = window.setTimeout(() => {
       waitTimer = null;
       if (!waiting || countedWait || (sourceStage !== "uhd" && sourceStage !== "hd")) return;
@@ -792,9 +849,11 @@ function ownerShareHtml(
     }
     availableUhd = await playlistAvailable(uhdManifest);
     smooth4k = availableUhd && await canDecodeUhd();
-    mirrorPreferred = smooth4k;
+    let alreadyFellBack = false;
+    try { alreadyFellBack = sessionStorage.getItem("replay.storage-fallback:" + token) === "1"; } catch {}
+    mirrorPreferred = smooth4k && !alreadyFellBack;
     console.info("[owner-share] Source selected", {
-      source: mirrorPreferred ? "Storage original (HEVC)" : "Bunny Stream",
+      source: mirrorPreferred ? "Storage original (HEVC)" : alreadyFellBack ? "Bunny Stream (fallback)" : "Bunny Stream",
     });
     setQualityButton();
     startSource(mirrorPreferred ? "uhd" : "cdn");

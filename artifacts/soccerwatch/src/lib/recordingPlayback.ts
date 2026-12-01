@@ -23,6 +23,24 @@ const availabilityCache = new Map<string, AvailabilityEntry>();
 const failedPlaybackUntil = new Map<string, number>();
 const sessionFallbacks = new Map<string, number>();
 
+function sessionFallbackStorageKey(key: string): string {
+  return `replay.storage-fallback:${key}`;
+}
+
+function rememberStorageFallback(candidate: StorageMirrorCandidate, at = Date.now()): void {
+  if (sessionFallbacks.size >= MAX_CACHE_ENTRIES && !sessionFallbacks.has(candidate.key)) {
+    const oldest = sessionFallbacks.keys().next().value as string | undefined;
+    if (oldest) {
+      sessionFallbacks.delete(oldest);
+      try { if (typeof window !== "undefined") window.sessionStorage.removeItem(sessionFallbackStorageKey(oldest)); } catch { /* storage unavailable */ }
+    }
+  }
+  remember(sessionFallbacks, candidate.key, at);
+  try {
+    if (typeof window !== "undefined") window.sessionStorage.setItem(sessionFallbackStorageKey(candidate.key), "1");
+  } catch { /* private browsing can disable session storage */ }
+}
+
 function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   cache.delete(key);
   cache.set(key, value);
@@ -170,7 +188,13 @@ export function markStorageMirrorPlaybackFailed(candidate: StorageMirrorCandidat
 }
 
 export function isStorageFallbackRemembered(candidate: StorageMirrorCandidate): boolean {
-  return sessionFallbacks.has(candidate.key);
+  if (sessionFallbacks.has(candidate.key)) return true;
+  try {
+    return typeof window !== "undefined"
+      && window.sessionStorage.getItem(sessionFallbackStorageKey(candidate.key)) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export type PlaybackSnapshot = {
@@ -191,12 +215,15 @@ export class StorageFallbackRecovery {
   private waitingTimer: ReturnType<typeof setTimeout> | null = null;
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private recoverMediaError: (() => void) | undefined;
 
   private readonly onWaiting = () => {
     if (this.disposed || this.waitingTimer || this.video.paused) return;
     this.waitingTimer = setTimeout(() => {
       this.waitingTimer = null;
-      if (!this.disposed && !this.video.paused) this.fail("stalled-over-8s", { event: "waiting/stalled" });
+      if (!this.disposed && !this.video.paused) {
+        this.fail("stalled-over-8s", { event: "waiting/stalled" }, this.recoverMediaError);
+      }
     }, 8_000);
   };
   private readonly onProgress = () => {
@@ -217,7 +244,12 @@ export class StorageFallbackRecovery {
   }
 
   handleFatal(details: unknown, recoverMediaError?: () => void): void {
-    this.fail("fatal-hls", details, recoverMediaError);
+    if (recoverMediaError) this.recoverMediaError = recoverMediaError;
+    this.fail("fatal-hls", details, this.recoverMediaError);
+  }
+
+  setRecoveryCallback(recoverMediaError: (() => void) | undefined): void {
+    this.recoverMediaError = recoverMediaError;
   }
 
   private fail(reason: string, details: unknown, recoverMediaError?: () => void): void {
@@ -244,7 +276,7 @@ export class StorageFallbackRecovery {
       if (this.disposed || this.recoveryAt !== at) return;
       const progressed = Number.isFinite(this.video.currentTime)
         && this.video.currentTime > this.recoveryStartTime + 0.25;
-      if (this.video.paused || progressed) {
+      if (progressed) {
         this.recoveryAt = null;
         this.recoveryTimer = null;
         return;
@@ -262,7 +294,7 @@ export class StorageFallbackRecovery {
       playbackRate: Number.isFinite(this.video.playbackRate) && this.video.playbackRate > 0
         ? this.video.playbackRate : 1,
     };
-    remember(sessionFallbacks, this.candidate.key, this.now());
+    rememberStorageFallback(this.candidate, this.now());
     console.warn("[storage-fallback]", {
       videoId: this.candidate.videoId ?? this.candidate.key,
       time: currentTime,
@@ -294,6 +326,9 @@ export class StorageFallbackRecovery {
 }
 
 export function resetStorageMirrorCachesForTests(): void {
+  for (const key of sessionFallbacks.keys()) {
+    try { if (typeof window !== "undefined") window.sessionStorage.removeItem(sessionFallbackStorageKey(key)); } catch { /* storage unavailable */ }
+  }
   availabilityCache.clear();
   failedPlaybackUntil.clear();
   sessionFallbacks.clear();
@@ -331,6 +366,7 @@ export function useStorageMirrorPlayback(
   sourceLabel: "Storage original (HEVC)" | "Bunny Stream" | "Bunny Stream (fallback)" | null;
   fallbackToStream: (reason?: string, details?: unknown) => void;
   handleHlsFatal: (details: unknown, recoverMediaError?: () => void) => void;
+  setRecoveryCallback: (recoverMediaError: (() => void) | undefined) => void;
 } {
   const candidate = useMemo(
     () => enabled ? storageMirrorCandidateForUrl(originalUrl) : null,
@@ -404,7 +440,7 @@ export function useStorageMirrorPlayback(
     };
     if (candidate) {
       markStorageMirrorPlaybackFailed(candidate);
-      remember(sessionFallbacks, candidate.key, Date.now());
+      rememberStorageFallback(candidate);
       if (video) restoreSnapshotRef.current = { snapshot, oldCurrentSrc: video.currentSrc };
       console.warn("[storage-fallback]", { videoId: candidate.videoId ?? candidate.key, time: snapshot.currentTime, reason, error: details });
       console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
@@ -414,6 +450,9 @@ export function useStorageMirrorPlayback(
 
   const handleHlsFatal = useCallback((details: unknown, recoverMediaError?: () => void) => {
     recoveryRef.current?.handleFatal(details, recoverMediaError);
+  }, []);
+  const setRecoveryCallback = useCallback((recoverMediaError: (() => void) | undefined) => {
+    recoveryRef.current?.setRecoveryCallback(recoverMediaError);
   }, []);
 
   useEffect(() => {
@@ -426,7 +465,7 @@ export function useStorageMirrorPlayback(
     const recovery = new StorageFallbackRecovery(video, candidate, (snapshot, reason, details) => {
       restoreSnapshotRef.current = { snapshot, oldCurrentSrc: video.currentSrc };
       markStorageMirrorPlaybackFailed(candidate);
-      remember(sessionFallbacks, candidate.key, Date.now());
+      rememberStorageFallback(candidate);
       console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
       setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false, fallback: true });
     });
@@ -489,5 +528,6 @@ export function useStorageMirrorPlayback(
       : null,
     fallbackToStream,
     handleHlsFatal,
+    setRecoveryCallback,
   };
 }

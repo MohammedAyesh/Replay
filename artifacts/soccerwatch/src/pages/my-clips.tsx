@@ -328,7 +328,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
     const onVideoError = () => {
       if (!recordedPlayback.usingStorage) return;
       resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
-      recordedPlayback.fallbackToStream();
+      recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
     };
 
     video.addEventListener("loadedmetadata", seekToStartAndPlay);
@@ -337,6 +337,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
 
     if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: false });
+      recordedPlayback.setRecoveryCallback(() => hls.recoverMediaError());
       capPlaybackQuality(hls);
       hlsRef.current = hls;
       hls.loadSource(recordedPlayback.url);
@@ -345,7 +346,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal || !recordedPlayback.usingStorage) return;
         resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
-        recordedPlayback.fallbackToStream();
+        recordedPlayback.handleHlsFatal(data, () => hls.recoverMediaError());
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = recordedPlayback.url;
@@ -356,8 +357,9 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
       video.removeEventListener("durationchange", seekToStartAndPlay);
       video.removeEventListener("error", onVideoError);
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+      recordedPlayback.setRecoveryCallback(undefined);
     };
-  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream]);
+  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback]);
 
   /**
    * Pan loop. Writes the interpolated crop frame straight to the video element's

@@ -81,8 +81,10 @@ import {
   writeUhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
   markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -413,6 +415,7 @@ export function ClipPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const followFrameRef = useRef<Frame | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const storageFallbackRecoveryRef = useRef<StorageFallbackRecovery | null>(null);
   const fallbackRestoreUtcRef = useRef<number | null>(null);
   const sourceStageRef = useRef<PlaybackSourceStage>(initialSourceStage);
   const resumePositionRef = useRef<number | null>(null);
@@ -728,9 +731,10 @@ export function ClipPlayer({
         : knownSourceFrameRate ?? (await readPlaylistFrameRate(src)) ?? DEFAULT_FRAME_RATE;
       const [available4k, available8k, availableH264] = await Promise.all([
         uhdSrc
-          ? usingStorageMirrorCandidate
-            ? Promise.resolve(supportsHevcPlayback(element)).then((hevc) =>
-              hevc ? isStorageMirrorPlaylistAvailable(storageMirrorCandidate!) : false)
+            ? usingStorageMirrorCandidate
+              ? Promise.resolve(supportsHevcPlayback(element)).then((hevc) =>
+                hevc && !isStorageFallbackRemembered(storageMirrorCandidate!)
+                  ? isStorageMirrorPlaylistAvailable(storageMirrorCandidate!) : false)
             : Promise.all([canDecodeUhd(element, undefined, capabilityFrameRate), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
           : Promise.resolve(false),
         canUse8kPlayback(element, eightKSrc, undefined, undefined, capabilityFrameRate),
@@ -755,7 +759,8 @@ export function ClipPlayer({
       if (usingStorageMirrorCandidate) {
         console.info("[RecordingPlayback] Source selected", {
           videoId: storageMirrorCandidate?.videoId ?? undefined,
-          source: available4k ? "Storage original (HEVC)" : "Bunny Stream",
+          source: available4k ? "Storage original (HEVC)" : isStorageFallbackRemembered(storageMirrorCandidate!)
+            ? "Bunny Stream (fallback)" : "Bunny Stream",
         });
       }
       if (sourceStageRef.current === "checking") {
@@ -1040,6 +1045,8 @@ export function ClipPlayer({
     let previousTime = -1;
     let startupTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    storageFallbackRecoveryRef.current?.dispose();
+    storageFallbackRecoveryRef.current = null;
     let hasPlayed = false;
     let recoveryInProgress = false;
     let seekInProgress = false;
@@ -1144,13 +1151,10 @@ export function ClipPlayer({
       if (currentStage === "8k") setEightKAvailable(false);
       if (currentStage === "h264") setH264Available(false);
       if (usingStorageMirrorCandidate && currentStage === "uhd") {
-        if (element.error?.code === MediaError.MEDIA_ERR_DECODE) {
-          if (storageMirrorCandidate) markStorageMirrorPlaybackFailed(storageMirrorCandidate);
-          preservePosition();
-          setPlaybackSourceStage(streamSourceStage);
-        } else {
-          showPlaybackError();
-        }
+        storageFallbackRecoveryRef.current?.handleFatal(
+          element.error ?? { reason: "startup-or-stall-timeout" },
+          () => hlsRef.current?.recoverMediaError(),
+        );
         return;
       }
       if (streamlessStorage && (currentStage === "8k" || currentStage === "uhd" || currentStage === "h264")) {
@@ -1435,6 +1439,19 @@ export function ClipPlayer({
         }
         : { enableWorker: true });
       hlsRef.current = hls;
+      if (usingStorageMirrorCandidate && sourceStage === "uhd" && storageMirrorCandidate) {
+        storageFallbackRecoveryRef.current = new StorageFallbackRecovery(
+          element,
+          storageMirrorCandidate,
+          (snapshot) => {
+            markStorageMirrorPlaybackFailed(storageMirrorCandidate);
+            resumePositionRef.current = snapshot.currentTime;
+            restorePausedRef.current = snapshot.paused;
+            element.playbackRate = snapshot.playbackRate;
+            setPlaybackSourceStage(streamSourceStage);
+          },
+        );
+      }
       capPlaybackQuality(hls);
       hls.loadSource(activeSrc);
       hls.attachMedia(element);
@@ -1472,15 +1489,8 @@ export function ClipPlayer({
           playlistUrl: activeSrc,
           requestUrl: data.frag?.url ?? data.url,
         });
-        const mirrorCodecFailure = usingStorageMirrorCandidate
-          && sourceStageRef.current === "uhd"
-          && (data.type === Hls.ErrorTypes.MEDIA_ERROR
-            || String(data.details ?? "").includes("Codec")
-            || String(data.details ?? "") === "bufferAddCodecError");
-        if (mirrorCodecFailure) {
-          if (storageMirrorCandidate) markStorageMirrorPlaybackFailed(storageMirrorCandidate);
-          preservePosition();
-          setPlaybackSourceStage(streamSourceStage);
+        if (usingStorageMirrorCandidate && sourceStageRef.current === "uhd") {
+          storageFallbackRecoveryRef.current?.handleFatal(data, () => hls.recoverMediaError());
           return;
         }
         if (sourceStageRef.current === "uhd" || sourceStageRef.current === "8k" || sourceStageRef.current === "h264") {
@@ -1530,6 +1540,8 @@ export function ClipPlayer({
 
     return () => {
       disposed = true;
+        storageFallbackRecoveryRef.current?.dispose();
+        storageFallbackRecoveryRef.current = null;
       if (isLiveDvr && liveUtcRef.current != null) {
         fallbackRestoreUtcRef.current = liveUtcRef.current;
       } else if (!isLive && element.currentTime > 0) {

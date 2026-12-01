@@ -50,7 +50,7 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
     const onReady = () => set("ready");
     const onError = () => {
       if (recordedPlayback.usingStorage) {
-        recordedPlayback.fallbackToStream();
+        recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
         return;
       }
       console.error("[MomentVideo] Direct video source failed", { url: source.url, status: video.error?.code ?? null });
@@ -83,6 +83,7 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
       video.addEventListener("durationchange", seek);
       if (Hls.isSupported()) {
         hls = new Hls({ enableWorker: false, maxBufferLength: 20 });
+        recordedPlayback.setRecoveryCallback(() => hls?.recoverMediaError());
         capPlaybackQuality(hls);
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
@@ -93,7 +94,7 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
             details: data.details,
           });
           if (recordedPlayback.usingStorage) {
-            recordedPlayback.fallbackToStream();
+            recordedPlayback.handleHlsFatal(data, () => hls?.recoverMediaError());
             return;
           }
           set("failed");
@@ -114,11 +115,12 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
         video.removeEventListener("durationchange", seek);
       }
       if (hls) hls.destroy();
+      recordedPlayback.setRecoveryCallback(undefined);
       video.removeAttribute("src");
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, source, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, clip.id]);
+  }, [load, source, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, clip.id]);
 
   // Play the card on top, hold the others on their first frame.
   useEffect(() => {

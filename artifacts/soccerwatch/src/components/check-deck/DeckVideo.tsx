@@ -2,7 +2,10 @@ import { memo, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import type { DeckCard, FocusPoint } from "@/lib/check-deck";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -127,6 +130,7 @@ export const DeckVideo = memo(function DeckVideo({
     const length = Math.max(4, card.end - card.start);
     video.crossOrigin = "anonymous";
     let attaching = false;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
     const attach = (source: string, startPosition: number) => {
       if (cancelled || attaching) return;
       attaching = true;
@@ -147,6 +151,7 @@ export const DeckVideo = memo(function DeckVideo({
         });
         hls = instance;
         hlsRef.current = instance;
+        if (activeStorageSource) fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
         instance.on(Hls.Events.ERROR, (_e, data) => {
           if (cancelled || hls !== instance) return;
           const details = String(data.details ?? "");
@@ -158,10 +163,7 @@ export const DeckVideo = memo(function DeckVideo({
             details,
           });
           if (activeStorageSource) {
-            activeStorageSource = false;
-            attaching = false;
-            console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-            attach(url, Number.isFinite(video.currentTime) ? video.currentTime : start);
+            fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
             return;
           }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) instance.recoverMediaError();
@@ -191,10 +193,7 @@ export const DeckVideo = memo(function DeckVideo({
         video.onerror = () => {
           console.error("[DeckVideo] Direct CDN native playback failed", { url: source, status: video.error?.code ?? null });
           if (activeStorageSource) {
-            activeStorageSource = false;
-            attaching = false;
-            console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-            attach(url, Number.isFinite(video.currentTime) ? video.currentTime : start);
+            fallbackRecovery?.handleFatal(video.error);
             return;
           }
           if (!done) set("failed");
@@ -215,11 +214,26 @@ export const DeckVideo = memo(function DeckVideo({
     }, 20_000);
     const candidate = storageMirrorCandidateForUrl(url);
     const hevcSupported = Boolean(candidate && supportsHevcPlayback(video));
-    void (candidate && hevcSupported
+    void (candidate && hevcSupported && !isStorageFallbackRemembered(candidate)
       ? isStorageMirrorPlaylistAvailable(candidate)
       : Promise.resolve(false)).then((available) => {
       if (cancelled) return;
       activeStorageSource = available;
+      if (available && candidate) {
+        fallbackRecovery = new StorageFallbackRecovery(video, candidate, (snapshot) => {
+          activeStorageSource = false;
+          markStorageMirrorPlaybackFailed(candidate);
+          console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+          attaching = false;
+          const restoreAfterLoad = () => {
+            video.playbackRate = snapshot.playbackRate;
+            if (!snapshot.paused && activeRef.current) void video.play().catch(() => undefined);
+            else video.pause();
+          };
+          video.addEventListener("loadedmetadata", restoreAfterLoad, { once: true });
+          attach(url, snapshot.currentTime);
+        });
+      }
       console.info("[RecordingPlayback] Source selected", {
         videoId: available ? candidate?.videoId ?? undefined : undefined,
         source: available ? "Storage original (HEVC)" : "Bunny Stream",
@@ -228,6 +242,7 @@ export const DeckVideo = memo(function DeckVideo({
     });
     return () => {
       cancelled = true;
+      fallbackRecovery?.dispose();
       if (failTimer !== null) window.clearTimeout(failTimer);
       video.removeEventListener("loadeddata", ready);
       video.removeEventListener("seeked", ready);

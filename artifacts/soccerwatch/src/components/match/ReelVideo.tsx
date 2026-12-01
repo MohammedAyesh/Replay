@@ -78,7 +78,7 @@ export const ReelVideo = memo(function ReelVideo({
       if (gone) return;
       if (recordedPlayback.usingStorage) {
         resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : from;
-        recordedPlayback.fallbackToStream();
+        recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
         return;
       }
       report.current?.(card.id, "failed");
@@ -91,7 +91,7 @@ export const ReelVideo = memo(function ReelVideo({
     const fallbackFromStorage = () => {
       if (!recordedPlayback.usingStorage) return false;
       resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : from;
-      recordedPlayback.fallbackToStream();
+       recordedPlayback.fallbackToStream("hls-player-error", { time: video.currentTime });
       return true;
     };
     let hls: Hls | null = null;
@@ -102,6 +102,7 @@ export const ReelVideo = memo(function ReelVideo({
     if (type === "hls") {
       if (Hls.isSupported()) {
         hls = new Hls({ enableWorker: true, maxBufferLength: 20, startPosition: from });
+        recordedPlayback.setRecoveryCallback(() => hls?.recoverMediaError());
         capPlaybackQuality(hls);
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (data.fatal) console.error("[ReelVideo] Direct CDN playback failed", {
@@ -141,13 +142,14 @@ export const ReelVideo = memo(function ReelVideo({
       video.removeEventListener("playing", onFrame);
       video.removeEventListener("error", onError);
       hls?.destroy();
+      recordedPlayback.setRecoveryCallback(undefined);
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
     // a mounted card's file never changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, type]);
+  }, [src, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, type]);
 
   // the card on top plays from its start; the others rest
   useEffect(() => {

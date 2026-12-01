@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
   markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -94,6 +96,7 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
     // Only ever drawImage from this element, never getImageData, so a tainted
     // canvas does not matter here and no CORS header is required.
     let hls: Hls | null = null;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
 
     const waitForPresentedFrame = () => new Promise<boolean>((resolve) => {
       let settled = false;
@@ -151,11 +154,17 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
         const url = claim.recording.videoUrl;
         const mirror = storageMirrorCandidateForUrl(url);
         const useMirror = Boolean(
-          mirror && supportsHevcPlayback(video) && await isStorageMirrorPlaylistAvailable(mirror),
+          mirror && !isStorageFallbackRemembered(mirror)
+            && supportsHevcPlayback(video) && await isStorageMirrorPlaylistAvailable(mirror),
         );
 
         setStatus(`Loading video · tracking starts ${videoStart}s in`);
+        let storageFallbackPromise: Promise<void> | null = null;
         const attachSource = (source: string, resumeAt = 0) => new Promise<void>((resolve, reject) => {
+          if (source !== mirror?.url) {
+            fallbackRecovery?.dispose();
+            fallbackRecovery = null;
+          }
           if (hls) { hls.destroy(); hls = null; }
           video.pause();
           video.removeAttribute("src");
@@ -180,9 +189,25 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
           };
           video.addEventListener("loadeddata", loaded, { once: true });
           video.addEventListener("error", failed);
+          if (useMirror && mirror && source === mirror.url) {
+            fallbackRecovery?.dispose();
+            fallbackRecovery = new StorageFallbackRecovery(video, mirror, (snapshot) => {
+              markStorageMirrorPlaybackFailed(mirror);
+              console.info("[RecordingPlayback] Source selected", { videoId: mirror.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+              finish();
+              storageFallbackPromise = attachSource(url, snapshot.currentTime).then(() => {
+                video.playbackRate = snapshot.playbackRate;
+                if (snapshot.paused) video.pause();
+                else void video.play().catch(() => undefined);
+              }).catch(() => undefined);
+            });
+          }
           if (source.includes(".m3u8") && Hls.isSupported()) {
             const instance = new Hls({ enableWorker: false });
             hls = instance;
+            if (useMirror && mirror && source === mirror.url) {
+              fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
+            }
             instance.loadSource(source);
             instance.attachMedia(video);
             instance.on(Hls.Events.ERROR, (_e, data) => {
@@ -194,7 +219,11 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
                 status: data.response?.code ?? null,
                 details: data.details,
               });
-              if (!settled) finish(new Error("Direct CDN playback failed"));
+              if (useMirror && mirror && source === mirror.url) {
+                fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
+                return;
+              }
+        if (!settled) finish(new Error("Direct CDN playback failed"));
             });
           } else {
             video.src = source;
@@ -208,10 +237,11 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
         });
         try {
           await attachSource(selectedUrl);
+          if (storageFallbackPromise) await storageFallbackPromise;
         } catch (error) {
           if (!useMirror || !mirror) throw error;
           markStorageMirrorPlaybackFailed(mirror);
-          console.info("[RecordingPlayback] Source selected", { videoId: mirror.videoId ?? undefined, source: "Bunny Stream" });
+          console.info("[RecordingPlayback] Source selected", { videoId: mirror.videoId ?? undefined, source: "Bunny Stream (fallback)" });
           await attachSource(url);
         }
         if (cancelled) return;
@@ -294,6 +324,7 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
     void run();
     return () => {
       cancelled = true;
+      fallbackRecovery?.dispose();
       if (hls) hls.destroy();
       video.removeAttribute("src");
       video.load();

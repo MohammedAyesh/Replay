@@ -59,6 +59,7 @@
 - [GitHub REST commit fallback](github-rest-commit-fallback.md) — recreate local history from immutable blobs; use full-block chunks and verify every Git object before moving refs.
 - [Whole-game claim boundary](whole-game-claim-boundary.md) — `/find` persists names and identity through game saves; `/claim` remains a separate, explicit fallback.
 - [HLS player callback lifecycle](hls-player-callback-lifecycle.md) — keep HLS setup callbacks stable and suppress async quality updates after player teardown.
+- [HLS missing-audio recovery](hls-missing-audio-recovery.md) — hls.js cannot be forced to split muxed audio/video buffers via a `splitAudio` option; keep the source fallback for broken fragments.
 - [Roster substitute derivation](roster-hints-substitutes.md) — when a room stores one shared substitute count, derive the unset value from the largest active-team surplus.
 - [Match roster track references](match-roster-track-references.md) — `people/match.json` parts identify segment/local-track pairs; use the referenced bundle track's stored frame bounds.
 - [Cartographer and generic JSX](tsx-generic-cartographer.md) — avoid explicit component type arguments in JSX; Vite metadata injection can break Babel parsing even when TypeScript passes.

@@ -24,7 +24,12 @@ import {
 } from "@/lib/creative-framing";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { supportsHevcPlayback } from "@/lib/recordingPlayback";
+import {
+  isStorageFallbackRemembered,
+  StorageFallbackRecovery,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
 
 /**
  * The clip framer: a 16:9 camera on the panorama, following the ball unless
@@ -165,6 +170,8 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
   mutedRef.current = muted;
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const storageRecoveryRef = useRef<StorageFallbackRecovery | null>(null);
+  const fallbackSnapshotRef = useRef<{ currentTime: number; paused: boolean; playbackRate: number } | null>(null);
   const hlsMediaAttachedRef = useRef(false);
   const loadedSourceKeyRef = useRef<string | null>(null);
   const initialPlaySourceKeyRef = useRef<string | null>(null);
@@ -350,7 +357,13 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
         emitPlaybackTelemetry("capability");
       }
       const preferredKind = supportsUhd ? "camera-4k" : "stream";
+      const streamSourceUrl = playbackSources.find((source) => source.kind === "stream")?.url;
+      const candidate = storageMirrorCandidateForUrl(streamSourceUrl);
+      const alreadyFellBack = Boolean(candidate && isStorageFallbackRemembered(candidate));
       let index = playbackSources.findIndex((source) => source.kind === preferredKind);
+      if (preferredKind === "camera-4k" && alreadyFellBack) {
+        index = playbackSources.findIndex((source) => source.kind === "stream");
+      }
       if (index < 0 && supportsUhd) {
         index = playbackSources.findIndex((source) => source.kind === "stream");
       }
@@ -361,7 +374,7 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       console.info("[RecordingPlayback] Source selected", {
         source: index >= 0 && playbackSources[index]?.kind === "camera-4k"
           ? "Storage original (HEVC)"
-          : "Bunny Stream",
+          : alreadyFellBack ? "Bunny Stream (fallback)" : "Bunny Stream",
       });
       setPlaybackSourceIndex(index);
       setSourceChoiceReady(true);
@@ -437,6 +450,19 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       if (disposed || !seekToWindow() || video.readyState < 2) return;
       setFailed(false);
       setReady(true);
+      const restore = fallbackSnapshotRef.current;
+      if (restore) {
+        video.playbackRate = restore.playbackRate;
+        if (restore.paused) {
+          video.pause();
+          setPlaying(false);
+        } else {
+          void video.play().catch(() => undefined);
+          setPlaying(true);
+        }
+        fallbackSnapshotRef.current = null;
+        return;
+      }
       const sourceKey = activeSourceKeyRef.current;
       if (sourceKey && initialPlaySourceKeyRef.current !== sourceKey) {
         initialPlaySourceKeyRef.current = sourceKey;
@@ -450,6 +476,10 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
         errorDetail: String(video.error?.message ?? "video element error").slice(0, 100),
         ...mediaStateDetail(),
       });
+      if (sourceTypeRef.current === "camera-4k") {
+        storageRecoveryRef.current?.handleFatal(video.error);
+        return;
+      }
       failSource();
     };
     const onLoadStart = () => emitPlaybackTelemetry("loadstart", mediaStateDetail());
@@ -543,6 +573,10 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
           responseCode: Number.isInteger(responseCode) ? responseCode : undefined,
           ...mediaStateDetail(),
         });
+        if (data.fatal && sourceTypeRef.current === "camera-4k") {
+          storageRecoveryRef.current?.handleFatal(data, () => hls.recoverMediaError());
+          return;
+        }
         if (data.fatal) failSource();
       });
       hls.attachMedia(video);
@@ -569,6 +603,8 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       video.removeEventListener("stalled", onStalled);
       hlsRef.current?.destroy();
       hlsRef.current = null;
+      storageRecoveryRef.current?.dispose();
+      storageRecoveryRef.current = null;
       pendingSourceRef.current = null;
       hlsMediaAttachedRef.current = false;
       video.pause();
@@ -599,6 +635,26 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
     const sourceType: FramerPlaybackSourceType = source.kind;
     const sourceKey = framerSourceKey(engine, sourceType, url);
     if (activeSourceKeyRef.current === sourceKey) return;
+    storageRecoveryRef.current?.dispose();
+    storageRecoveryRef.current = null;
+    if (source.kind === "camera-4k") {
+      const streamUrl = playbackSources.find((item) => item.kind === "stream")?.url;
+      const candidate = storageMirrorCandidateForUrl(streamUrl);
+      if (candidate && !isStorageFallbackRemembered(candidate)) {
+        storageRecoveryRef.current = new StorageFallbackRecovery(video, candidate, (snapshot) => {
+          fallbackSnapshotRef.current = snapshot;
+          const streamIndex = playbackSourcesRef.current.findIndex(
+            (item, index) => index > playbackSourceIndexRef.current && item.kind === "stream",
+          );
+          if (streamIndex >= 0) {
+            failureHandledRef.current = false;
+            setPlaybackSourceIndex(streamIndex);
+          } else {
+            setFailed(true);
+          }
+        });
+      }
+    }
     activeSourceKeyRef.current = sourceKey;
     initialSeekSourceKeyRef.current = null;
     initialPlaySourceKeyRef.current = null;

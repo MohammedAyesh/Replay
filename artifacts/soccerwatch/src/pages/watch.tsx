@@ -4,7 +4,9 @@ import { usePinchZoom } from "@/hooks/use-pinch-zoom";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -292,6 +294,8 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
     let disposed = false;
     let activeUsesStorage = false;
     let resumePosition: number | null = null;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
+    let pendingFallbackSnapshot: { currentTime: number; paused: boolean; playbackRate: number } | null = null;
     function seekToStart() {
       if (!video || didSeek) return;
       const dur = video.duration || 0;
@@ -302,7 +306,16 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
       clipEndSec.current = isFinite(clip.endTime) ? clip.endTime * dur : dur;
       video.currentTime = resumePosition ?? clipStartSec.current;
       resumePosition = null;
-      if (shouldPlayRef.current) {
+      if (pendingFallbackSnapshot) {
+        video.playbackRate = pendingFallbackSnapshot.playbackRate;
+        if (pendingFallbackSnapshot.paused) {
+          video.pause();
+          setIsPlaying(false);
+        } else if (shouldPlayRef.current) {
+          video.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+        pendingFallbackSnapshot = null;
+      } else if (shouldPlayRef.current) {
         video.play().catch(() => {});
       }
     }
@@ -310,6 +323,20 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
     function loadActualSrc(src: string, usingStorage: boolean) {
       if (!video) return;
       activeUsesStorage = usingStorage;
+      fallbackRecovery?.dispose();
+      fallbackRecovery = null;
+      if (usingStorage && primary) {
+        const candidate = storageMirrorCandidateForUrl(primary);
+        if (candidate) {
+          fallbackRecovery = new StorageFallbackRecovery(video, candidate, (snapshot) => {
+            pendingFallbackSnapshot = snapshot;
+            resumePosition = snapshot.currentTime;
+            didSeek = false;
+            console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+            loadActualSrc(primary, false);
+          });
+        }
+      }
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.pause();
       video.removeAttribute("src");
@@ -318,6 +345,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
       if (src.includes(".m3u8")) {
         if (Hls.isSupported()) {
           const hls = new Hls({ enableWorker: false });
+          if (usingStorage) fallbackRecovery?.setRecoveryCallback(() => hls.recoverMediaError());
           capPlaybackQuality(hls);
           hlsRef.current = hls;
           hls.loadSource(src);
@@ -326,10 +354,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (!data.fatal) return;
             if (activeUsesStorage && primary) {
-              resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
-              didSeek = false;
-              loadActualSrc(primary, false);
-              console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
+              fallbackRecovery?.handleFatal(data, () => hls.recoverMediaError());
               return;
             }
             // Previously swapped in an unrelated demo stream, which played the
@@ -349,7 +374,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
     function loadSrc(src: string) {
       const candidate = storageMirrorCandidateForUrl(src);
       const hevcSupported = Boolean(candidate && video && supportsHevcPlayback(video));
-      if (!candidate || !hevcSupported) {
+      if (!candidate || !hevcSupported || isStorageFallbackRemembered(candidate)) {
         console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
         loadActualSrc(src, false);
         return;
@@ -366,9 +391,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
 
     function handleVideoError() {
       if (activeUsesStorage && primary) {
-        resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
-        didSeek = false;
-        loadActualSrc(primary, false);
+        fallbackRecovery?.handleFatal(video!.error);
         return;
       }
       setLoadFailed(true);
@@ -422,6 +445,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
 
     return () => {
       disposed = true;
+      fallbackRecovery?.dispose();
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.removeEventListener("error", handleVideoError);
       video.removeEventListener("loadedmetadata", handleLoadedMetadata);

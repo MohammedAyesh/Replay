@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import Hls from "hls.js";
 import { directStoragePlaylistForSourceUrl, isStreamlessStorageUrl } from "@/lib/uhdPlayback";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -31,6 +34,8 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
     let cancelled = false;
     let hls: Hls | null = null;
     let fellBack = false;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
+    let restoreSnapshot: { currentTime: number; paused: boolean; playbackRate: number } | null = null;
     const streamless = isStreamlessStorageUrl(videoUrl);
     const mirrorCandidate = streamless ? null : storageMirrorCandidateForUrl(videoUrl);
     const stream = streamless
@@ -44,6 +49,12 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
 
     const onReady = () => {
       if (cancelled) return;
+      if (restoreSnapshot) {
+        video.playbackRate = restoreSnapshot.playbackRate;
+        if (!restoreSnapshot.paused) void video.play().catch(() => undefined);
+        else video.pause();
+        restoreSnapshot = null;
+      }
       setReady(true);
       setError("");
     };
@@ -57,7 +68,20 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
 
     const start = (url: string, isUhd: boolean, at: number, fallbackUrl: string | null = null, fallbackIsUhd = false) => {
       if (cancelled) return;
+      if (!isUhd) {
+        fallbackRecovery?.dispose();
+        fallbackRecovery = null;
+      }
       if (hls) { hls.destroy(); hls = null; }
+      if (isUhd && mirrorCandidate && !isStorageFallbackRemembered(mirrorCandidate)) {
+        fallbackRecovery = new StorageFallbackRecovery(video, mirrorCandidate, (snapshot) => {
+          fellBack = true;
+          restoreSnapshot = snapshot;
+          markStorageMirrorPlaybackFailed(mirrorCandidate);
+          console.info("[RecordingPlayback] Source selected", { videoId: mirrorCandidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+          start(stream, false, snapshot.currentTime);
+        });
+      }
       const fail = () => {
         if (fallbackUrl && !fellBack) {
           fellBack = true;
@@ -69,12 +93,20 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
       // An HLS playlist through hls.js; a plain file (an MP4) or Safari's native HLS straight into the element.
       if (Hls.isSupported() && /\.m3u8($|\?)|hls-proxy/.test(url)) {
         hls = new Hls({ maxBufferLength: 20, backBufferLength: 30, startPosition: Math.max(0, at) });
-        hls.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal) fail(); });
+        if (isUhd) fallbackRecovery?.setRecoveryCallback(() => hls?.recoverMediaError());
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (!data.fatal) return;
+          if (isUhd) fallbackRecovery?.handleFatal(data, () => hls?.recoverMediaError());
+          else fail();
+        });
         hls.loadSource(url);
         hls.attachMedia(video);
       } else {
         video.src = url;
-        video.onerror = fail;
+        video.onerror = () => {
+          if (isUhd) fallbackRecovery?.handleFatal(video.error);
+          else fail();
+        };
         seekOnce(at);
       }
     };
@@ -83,7 +115,7 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
     if (streamless) {
       if (stream) start(stream, false, startRef.current, fallback, true);
       else setError("video");
-    } else if (mirrorCandidate && stream && supportsHevcPlayback(video)) {
+    } else if (mirrorCandidate && stream && supportsHevcPlayback(video) && !isStorageFallbackRemembered(mirrorCandidate)) {
       void isStorageMirrorPlaylistAvailable(mirrorCandidate).then((available) => {
         if (cancelled) return;
         console.info("[RecordingPlayback] Source selected", {
@@ -108,6 +140,7 @@ export function useCoachVideo(videoRef: RefObject<HTMLVideoElement | null>, vide
       video.removeEventListener("canplay", onReady);
       video.onerror = null;
       if (hls) hls.destroy();
+      fallbackRecovery?.dispose();
       video.removeAttribute("src");
       video.load();
     };

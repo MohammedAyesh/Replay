@@ -4,7 +4,9 @@ import { useLocation, useRoute } from "wouter";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -170,6 +172,8 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     let disposed = false;
     let activeUsesStorage = false;
     let resumePosition: number | null = null;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
+    let pendingFallbackSnapshot: { currentTime: number; paused: boolean; playbackRate: number } | null = null;
     function seekToStartAndPlay() {
       if (!video || didSeek) return;
       const dur = video.duration || 0;
@@ -182,11 +186,36 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       setClipWindow({ start: clipStartSec.current, end: clipEndSec.current });
       video.currentTime = resumePosition ?? clipStartSec.current;
       resumePosition = null;
-      video.play().then(() => setIsPlaying(true)).catch(() => {});
+      if (pendingFallbackSnapshot) {
+        video.playbackRate = pendingFallbackSnapshot.playbackRate;
+        if (pendingFallbackSnapshot.paused) {
+          video.pause();
+          setIsPlaying(false);
+        } else {
+          video.play().then(() => setIsPlaying(true)).catch(() => {});
+        }
+        pendingFallbackSnapshot = null;
+      } else {
+        video.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
     }
     function loadActualSource(sourceUrl: string, usingStorage: boolean) {
       if (disposed) return;
       activeUsesStorage = usingStorage;
+      fallbackRecovery?.dispose();
+      fallbackRecovery = null;
+      if (usingStorage) {
+        const candidate = storageMirrorCandidateForUrl(src);
+        if (candidate) {
+          fallbackRecovery = new StorageFallbackRecovery(video!, candidate, (snapshot) => {
+            pendingFallbackSnapshot = snapshot;
+            resumePosition = snapshot.currentTime;
+            didSeek = false;
+            console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+            loadActualSource(src!, false);
+          });
+        }
+      }
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video!.pause();
       video!.removeAttribute("src");
@@ -194,6 +223,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       if (sourceUrl.includes(".m3u8")) {
         if (Hls.isSupported()) {
           const hls = new Hls({ enableWorker: false });
+          if (usingStorage) fallbackRecovery?.setRecoveryCallback(() => hls.recoverMediaError());
           capPlaybackQuality(hls);
           hlsRef.current = hls;
           hls.loadSource(sourceUrl);
@@ -202,10 +232,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (!data.fatal) return;
             if (activeUsesStorage) {
-              resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
-              didSeek = false;
-              console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-              loadActualSource(src!, false);
+              fallbackRecovery?.handleFatal(data, () => hls.recoverMediaError());
               return;
             }
             switch (data.type) {
@@ -230,10 +257,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     }
     const onVideoError = () => {
       if (!activeUsesStorage) return;
-      resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
-      didSeek = false;
-      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-      loadActualSource(src, false);
+      fallbackRecovery?.handleFatal(video!.error);
     };
 
     function handleLoadedMetadata() {
@@ -271,7 +295,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     video.addEventListener("timeupdate", handleTimeUpdate);
     video.addEventListener("error", onVideoError);
     const candidate = storageMirrorCandidateForUrl(src);
-    if (candidate && supportsHevcPlayback(video)) {
+    if (candidate && !isStorageFallbackRemembered(candidate) && supportsHevcPlayback(video)) {
       void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
         if (disposed) return;
         console.info("[RecordingPlayback] Source selected", {
@@ -287,6 +311,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
 
     return () => {
       disposed = true;
+      fallbackRecovery?.dispose();
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.removeEventListener("loadedmetadata", handleLoadedMetadata);
       video.removeEventListener("durationchange", seekToStartAndPlay);

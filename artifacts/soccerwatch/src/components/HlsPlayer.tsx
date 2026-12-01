@@ -216,6 +216,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           maxMaxBufferLength: 60,
           backBufferLength: 90,
         });
+        recordedPlayback.setRecoveryCallback(() => hls.recoverMediaError());
         hlsRef.current = hls;
         // Live is ordinary playback: same ceiling as VOD.
         const cancelQualityCap = capPlaybackQuality(hls);
@@ -356,6 +357,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           if (retryTimer) clearTimeout(retryTimer);
           cancelQualityCap();
           hls.destroy();
+          recordedPlayback.setRecoveryCallback(undefined);
           hlsRef.current = null;
           onFrameRateChange?.(null);
         };
@@ -422,7 +424,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
       return undefined;
       // retryAttempt in deps causes the effect to re-run after a scheduled retry
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
+    }, [url, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.setRecoveryCallback, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
 
     // ── Timeline polling ───────────────────────────────────────────────────────
     useEffect(() => {

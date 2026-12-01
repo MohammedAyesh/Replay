@@ -2,7 +2,10 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, 
 import Hls from "hls.js";
 import { capPlaybackQuality } from "@/lib/hlsQuality";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -265,6 +268,8 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
     let hls: Hls | null = null;
     let cancelled = false;
     let activeStorageSource = false;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
+    let resolveCurrentAttach: (() => void) | null = null;
     setVideoError(false);
     v.crossOrigin = "anonymous";
     const attach = (source: string, startPosition: number): Promise<void> => {
@@ -276,14 +281,17 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
         return new Promise<void>((resolve, reject) => {
           const instance = new Hls({ enableWorker: true, maxBufferLength: 20, backBufferLength: 30, startPosition });
           hls = instance;
+          if (activeStorageSource) fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
           capPlaybackQuality(instance);
           let settled = false;
           const finish = (error?: Error) => {
             if (settled) return;
             settled = true;
+            resolveCurrentAttach = null;
             window.clearTimeout(timeout);
             error ? reject(error) : resolve();
           };
+          resolveCurrentAttach = () => finish();
           const timeout = window.setTimeout(() => finish(new Error("HLS source timed out")), 15_000);
           instance.on(Hls.Events.MEDIA_ATTACHED, () => instance.loadSource(source));
           instance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -303,12 +311,7 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
               details: detail,
             });
             if (activeStorageSource) {
-              activeStorageSource = false;
-              const resumeAt = Number.isFinite(v.currentTime) ? v.currentTime : startPosition;
-              finish();
-              void attach(streamUrl, resumeAt).catch(() => {
-                if (!cancelled) setVideoError(true);
-              });
+              fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
               return;
             }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR) instance.recoverMediaError();
@@ -353,12 +356,25 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
     };
     const candidate = storageMirrorCandidateForUrl(streamUrl);
     const hevcSupported = Boolean(candidate && supportsHevcPlayback(v));
-    const sourceSelection = candidate && hevcSupported
+    const sourceSelection = candidate && hevcSupported && !isStorageFallbackRemembered(candidate)
       ? isStorageMirrorPlaylistAvailable(candidate)
       : Promise.resolve(false);
     void sourceSelection.then((available) => {
       if (cancelled) return;
       activeStorageSource = available;
+      if (available && candidate) {
+        fallbackRecovery = new StorageFallbackRecovery(v, candidate, (snapshot) => {
+          activeStorageSource = false;
+          markStorageMirrorPlaybackFailed(candidate);
+          console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+          resolveCurrentAttach?.();
+          void attach(streamUrl, snapshot.currentTime).then(() => {
+            v.playbackRate = snapshot.playbackRate;
+            if (snapshot.paused) v.pause();
+            else void v.play().catch(() => undefined);
+          }).catch(() => { if (!cancelled) setVideoError(true); });
+        });
+      }
       console.info("[RecordingPlayback] Source selected", {
         videoId: available ? candidate?.videoId ?? undefined : undefined,
         source: available ? "Storage original (HEVC)" : "Bunny Stream",
@@ -368,8 +384,7 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
       if (!cancelled) {
         v.onerror = () => {
           if (activeStorageSource) {
-            activeStorageSource = false;
-            void attach(streamUrl, Number.isFinite(v.currentTime) ? v.currentTime : 0).catch(() => setVideoError(true));
+            fallbackRecovery?.handleFatal(v.error);
             return;
           }
           console.error("[GameMedia] Direct CDN native playback failed", { url: streamUrl, status: v.error?.code ?? null });
@@ -381,6 +396,7 @@ export const GameMedia = memo(forwardRef<MediaHandle, Props>(function GameMedia(
     });
     return () => {
       cancelled = true;
+      fallbackRecovery?.dispose();
       v.onerror = null;
       (hls as Hls | null)?.destroy();
     };

@@ -29,8 +29,10 @@ import {
   type UhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
   markStorageMirrorPlaybackFailed,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -3981,7 +3983,13 @@ function HlsPlayer({
     const element = videoRef.current;
     if (!element) return () => { active = false; };
     setSourceStage("checking");
-    if (usingStorageMirrorCandidate && storageMirrorCandidate) {
+    if (usingStorageMirrorCandidate && storageMirrorCandidate && isStorageFallbackRemembered(storageMirrorCandidate)) {
+      setUhdAvailable(false);
+      setH264Available(false);
+      setSourceStage("cdn");
+      return () => { active = false; };
+    }
+    if (usingStorageMirrorCandidate && storageMirrorCandidate && !isStorageFallbackRemembered(storageMirrorCandidate)) {
       void (async () => {
         const supported = supportsHevcPlayback(element);
         const available = supported && await isStorageMirrorPlaylistAvailable(storageMirrorCandidate);
@@ -4052,13 +4060,14 @@ function HlsPlayer({
     const initialPauseState = restorePausedRef.current;
     let disposed = false;
     let hasPlayed = false;
+    let storageRecovery: StorageFallbackRecovery | null = null;
     const fallbackFromStorage = (stalled = false) => {
       if (disposed || !["uhd", "h264"].includes(sourceStage)) return;
       if (usingStorageMirrorCandidate && storageMirrorCandidate) {
         markStorageMirrorPlaybackFailed(storageMirrorCandidate);
         console.info("[RecordingPlayback] Source selected", {
           videoId: storageMirrorCandidate.videoId ?? undefined,
-          source: "Bunny Stream",
+          source: "Bunny Stream (fallback)",
         });
       }
       const available = storageAvailabilityRef.current;
@@ -4077,6 +4086,14 @@ function HlsPlayer({
       }
     };
     const storageStage = sourceStage === "uhd" || sourceStage === "h264";
+    if (usingStorageMirrorCandidate && storageMirrorCandidate && sourceStage === "uhd") {
+      storageRecovery = new StorageFallbackRecovery(el, storageMirrorCandidate, (snapshot) => {
+        positionRef.current = snapshot.currentTime;
+        restorePausedRef.current = snapshot.paused;
+        el.playbackRate = snapshot.playbackRate;
+        fallbackFromStorage();
+      });
+    }
     const stallGuard = storageStage && !usingStorageMirrorCandidate
       ? createUhdStallGuard({ onRepeatedStall: () => fallbackFromStorage(true) })
       : null;
@@ -4119,9 +4136,13 @@ function HlsPlayer({
           && (data.type === Hls.ErrorTypes.MEDIA_ERROR
             || String(data.details ?? "").includes("Codec")
             || String(data.details ?? "") === "bufferAddCodecError");
-        if (mirrorCodecFailure || (!usingStorageMirrorCandidate && storageStage && (data.fatal
+        if (usingStorageMirrorCandidate && (data.fatal || mirrorCodecFailure)) {
+          storageRecovery?.handleFatal(data, () => hls.recoverMediaError());
+          return;
+        }
+        if (!usingStorageMirrorCandidate && storageStage && (data.fatal
           || String(data.details ?? "") === "bufferAddCodecError"
-          || String(data.details ?? "") === "bufferIncompatibleCodecsError"))) {
+          || String(data.details ?? "") === "bufferIncompatibleCodecsError")) {
           fallbackFromStorage();
           return;
         }
@@ -4145,6 +4166,7 @@ function HlsPlayer({
       el.muted = true;
       return () => {
         disposed = true;
+        storageRecovery?.dispose();
         clearUhdStartupTimer();
         stallGuard?.dispose();
         el.removeEventListener("loadeddata", onLoadedData);
@@ -4165,7 +4187,7 @@ function HlsPlayer({
       };
       const onNativeError = () => {
         if (usingStorageMirrorCandidate) {
-          if (el.error?.code === MediaError.MEDIA_ERR_DECODE) fallbackFromStorage();
+          storageRecovery?.handleFatal(el.error);
         } else if (storageStage) fallbackFromStorage();
         else console.error("[AdminHlsPlayer] Direct CDN native playback failed", { url: sourceUrl, status: el.error?.code ?? null });
       };
@@ -4174,6 +4196,7 @@ function HlsPlayer({
       el.load();
       return () => {
         disposed = true;
+        storageRecovery?.dispose();
         clearUhdStartupTimer();
         stallGuard?.dispose();
         el.removeEventListener("loadeddata", onLoadedData);
@@ -4187,6 +4210,7 @@ function HlsPlayer({
     }
     return () => {
       disposed = true;
+      storageRecovery?.dispose();
       clearUhdStartupTimer();
       stallGuard?.dispose();
       el.removeEventListener("loadeddata", onLoadedData);
@@ -4222,7 +4246,11 @@ function HlsPlayer({
     <div className="space-y-1.5">
       {storageMirrorCandidate && sourceStage !== "checking" && (
         <p className="text-[10px] font-semibold text-zinc-400" data-testid="recording-source-indicator">
-          {sourceStage === "uhd" ? "Storage original (HEVC)" : "Bunny Stream"}
+          {sourceStage === "uhd"
+            ? "Storage original (HEVC)"
+            : storageMirrorCandidate && isStorageFallbackRemembered(storageMirrorCandidate)
+              ? "Bunny Stream (fallback)"
+              : "Bunny Stream"}
         </p>
       )}
       <video

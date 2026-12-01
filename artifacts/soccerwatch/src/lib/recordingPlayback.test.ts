@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   chooseRecordingPlaybackSource,
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
   markStorageMirrorPlaybackFailed,
   resetStorageMirrorCachesForTests,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "./recordingPlayback";
@@ -11,11 +13,76 @@ import {
 const VIDEO_ID = "40b7b9ce-5c18-49b3-97d5-c6583c419a74";
 
 afterEach(() => {
+  vi.useRealTimers();
   resetStorageMirrorCachesForTests();
   vi.restoreAllMocks();
 });
 
 describe("recording Storage mirror playback", () => {
+  it("recovers one HLS failure, then switches at the same time and remembers the switch", () => {
+    vi.useFakeTimers();
+    const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
+    const video = new EventTarget() as EventTarget & {
+      currentTime: number;
+      paused: boolean;
+      playbackRate: number;
+    };
+    video.currentTime = 638.4;
+    video.paused = false;
+    video.playbackRate = 1.5;
+    const recoverMediaError = vi.fn();
+    const onFallback = vi.fn();
+    const recovery = new StorageFallbackRecovery(video, candidate, onFallback);
+
+    recovery.handleFatal({ details: "bufferAppendError" }, recoverMediaError);
+    expect(recoverMediaError).toHaveBeenCalledOnce();
+    expect(onFallback).not.toHaveBeenCalled();
+
+    video.currentTime = 641.2;
+    recovery.handleFatal({ details: "bufferAppendError", second: true }, recoverMediaError);
+    expect(onFallback).toHaveBeenCalledWith(
+      { currentTime: 641.2, paused: false, playbackRate: 1.5 },
+      "fatal-hls",
+      { details: "bufferAppendError", second: true },
+    );
+    expect(isStorageFallbackRemembered(candidate)).toBe(true);
+
+    const nextPlayer = new StorageFallbackRecovery(video, candidate, onFallback);
+    nextPlayer.handleFatal({ details: "later" }, recoverMediaError);
+    expect(onFallback).toHaveBeenCalledOnce();
+    expect(recoverMediaError).toHaveBeenCalledOnce();
+    nextPlayer.dispose();
+    recovery.dispose();
+    vi.useRealTimers();
+  });
+
+  it("tries media recovery before falling back after an eight-second playback stall", () => {
+    vi.useFakeTimers();
+    const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
+    const video = new EventTarget() as EventTarget & {
+      currentTime: number;
+      paused: boolean;
+      playbackRate: number;
+    };
+    video.currentTime = 12;
+    video.paused = false;
+    video.playbackRate = 1;
+    const recoverMediaError = vi.fn();
+    const onFallback = vi.fn();
+    const recovery = new StorageFallbackRecovery(video, candidate, onFallback);
+    recovery.setRecoveryCallback(recoverMediaError);
+
+    video.dispatchEvent(new Event("waiting"));
+    vi.advanceTimersByTime(8_000);
+    expect(recoverMediaError).toHaveBeenCalledOnce();
+    expect(onFallback).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(30_000);
+    expect(onFallback).toHaveBeenCalledOnce();
+    expect(onFallback.mock.calls[0][0]).toMatchObject({ currentTime: 12 });
+    recovery.dispose();
+    vi.useRealTimers();
+  });
+
   it("derives the Storage original from a Bunny Stream recording URL", () => {
     expect(storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`))
       .toEqual({

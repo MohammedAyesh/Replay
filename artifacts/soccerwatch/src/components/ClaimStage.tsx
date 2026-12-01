@@ -28,7 +28,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { capPlaybackQuality } from "../lib/hlsQuality";
 import {
+  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
   supportsHevcPlayback,
 } from "@/lib/recordingPlayback";
@@ -173,6 +175,8 @@ function useBunnyHls(
     let mediaRecoveryAttempted = false;
     let nativeMetadataHandler: (() => void) | null = null;
     let usingStorageMirror = false;
+    let fallbackRecovery: StorageFallbackRecovery | null = null;
+    let pendingRestoreSnapshot: { currentTime: number; paused: boolean; playbackRate: number } | null = null;
     const unsubscribeCache = subscribeToVideoCache(onCacheUpdate);
     const clearDecodeTimer = () => {
       if (decodeTimer) window.clearTimeout(decodeTimer);
@@ -222,6 +226,15 @@ function useBunnyHls(
       useStorageMirror = false,
     ) => {
       usingStorageMirror = useStorageMirror;
+      if (useStorageMirror) {
+        const candidate = storageMirrorCandidateForUrl(url);
+        if (candidate) {
+          fallbackRecovery?.dispose();
+          fallbackRecovery = new StorageFallbackRecovery(video, candidate, (snapshot) => {
+            fallbackFromStorage(hls, snapshot);
+          });
+        }
+      }
       if (sourceUrl.includes(".m3u8") && Hls.isSupported()) {
         const instance = new Hls({
           enableWorker: false,
@@ -230,6 +243,7 @@ function useBunnyHls(
           startPosition: Math.max(0, sourceStart),
         });
         hls = instance;
+        if (useStorageMirror) fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
         hlsRef.current = instance;
         capPlaybackQuality(instance);
         instance.on(Hls.Events.MEDIA_ATTACHED, () => instance.loadSource(sourceUrl));
@@ -256,7 +270,12 @@ function useBunnyHls(
           // while the element was paused or had already requested fragment 0.
           instance.startLoad(target);
           if (Math.abs(video.currentTime - target) > 0.25) video.currentTime = target;
-          if (resumePlayback) void video.play().catch(() => undefined);
+          if (pendingRestoreSnapshot) {
+            video.playbackRate = pendingRestoreSnapshot.playbackRate;
+            if (!pendingRestoreSnapshot.paused) void video.play().catch(() => undefined);
+            else video.pause();
+            pendingRestoreSnapshot = null;
+          } else if (resumePlayback) void video.play().catch(() => undefined);
         });
         instance.on(Hls.Events.FRAG_BUFFERED, () => {
           if (hls !== instance) return;
@@ -278,7 +297,7 @@ function useBunnyHls(
             if (details === "bufferAddCodecError" || details === "bufferIncompatibleCodecsError") {
               console.error("[ClaimStage] Direct CDN codec failure", { playlistUrl: sourceUrl, details, status: data.response?.code ?? null });
               if (usingStorageMirror) {
-                fallbackFromStorage(instance);
+                fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
                 return;
               }
               clearFirstFrameTimer();
@@ -293,7 +312,7 @@ function useBunnyHls(
             details: data.details,
           });
           if (usingStorageMirror) {
-            fallbackFromStorage(instance);
+            fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
             return;
           }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -328,24 +347,31 @@ function useBunnyHls(
         video.onerror = () => {
           console.error("[ClaimStage] Direct CDN native playback failed", { url: sourceUrl, status: video.error?.code ?? null });
           if (usingStorageMirror) {
-            fallbackFromStorage(hls);
+              fallbackRecovery?.handleFatal(video.error);
             return;
           }
           setVideoError("The recording could not be played.");
         };
       }
     };
-    function fallbackFromStorage(instance: Hls | null) {
+    function fallbackFromStorage(
+      instance: Hls | null,
+      snapshot?: { currentTime: number; paused: boolean; playbackRate: number },
+    ) {
       if (!usingStorageMirror || cancelled) return;
-      const resumeAt = Number.isFinite(activeVideo.currentTime) ? activeVideo.currentTime : startVideoTimeRef.current;
+      const resumeAt = snapshot?.currentTime
+        ?? (Number.isFinite(activeVideo.currentTime) ? activeVideo.currentTime : startVideoTimeRef.current);
+      if (snapshot) pendingRestoreSnapshot = snapshot;
       usingStorageMirror = false;
+      fallbackRecovery?.dispose();
+      fallbackRecovery = null;
       if (instance) {
         instance.destroy();
         if (hls === instance) hls = null;
         if (hlsRef.current === instance) hlsRef.current = null;
       }
-      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-      startPlayback(url, resumeAt, true, false);
+      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream (fallback)" });
+      startPlayback(url, resumeAt, snapshot ? !snapshot.paused : true, false);
       watchForFirstFrame();
     }
     if (/\/api\/hls-proxy\//.test(url)) {
@@ -353,7 +379,7 @@ function useBunnyHls(
       setVideoError("Direct CDN playback is unavailable for this recording.");
     } else {
       const candidate = storageMirrorCandidateForUrl(url);
-      if (candidate && supportsHevcPlayback(video)) {
+      if (candidate && !isStorageFallbackRemembered(candidate) && supportsHevcPlayback(video)) {
         void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
           if (cancelled) return;
           console.info("[RecordingPlayback] Source selected", {
@@ -378,6 +404,7 @@ function useBunnyHls(
       if (nativeMetadataHandler) video.removeEventListener("loadedmetadata", nativeMetadataHandler);
       video.onerror = null;
       if (hls) hls.destroy();
+      fallbackRecovery?.dispose();
       hlsRef.current = null;
       video.removeAttribute("src");
       video.load();
