@@ -49,6 +49,24 @@ describe("legacy playback URL redirects", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("rewrites a full-recording Bunny playlist URL to the Storage master", async () => {
+    const videoGuid = "123e4567-e89b-12d3-a456-426614174000";
+    fetchMock.mockResolvedValue(new Response("#EXTM3U\n", {
+      status: 200,
+      headers: { "content-type": "application/vnd.apple.mpegurl" },
+    }));
+    const res = await request(app)
+      .get("/api/hls-proxy/manifest")
+      .query({ url: `https://vz-test.b-cdn.net/${videoGuid}/playlist.m3u8` });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/play.m3u8`);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${PULL_ZONE}/vod/${videoGuid}/play.m3u8`,
+      expect.any(Object),
+    );
+  });
+
   it("redirects video segments directly, preserving the player's range header", async () => {
     const segment = "https://vz-test.b-cdn.net/abc/1080p/segment-001.ts";
     const res = await request(app)
@@ -88,45 +106,43 @@ describe("legacy playback URL redirects", () => {
 });
 
 describe("direct Storage renditions", () => {
-  it("redirects 4K only after confirming its direct playlist exists", async () => {
+  it("redirects the legacy UHD proxy to the play master after confirming it exists", async () => {
     const videoGuid = guid();
     fetchMock.mockResolvedValueOnce(new Response("#EXTM3U\n#EXTINF:2,\n4k.mp4\n"));
 
     const res = await request(app).get(`/api/hls-proxy/uhd/${videoGuid}.m3u8`);
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/4k.m3u8`);
+    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/play.m3u8`);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 404 when the 4K playlist is missing", async () => {
+  it("returns 404 when the Storage play master is missing", async () => {
     fetchMock.mockResolvedValueOnce(new Response("missing", { status: 404 }));
     const res = await request(app).get(`/api/hls-proxy/uhd/${guid()}.m3u8`);
     expect(res.status).toBe(404);
   });
 
-  it("prefers H.264 and redirects to the direct Storage playlist", async () => {
+  it("redirects the legacy H.264 route to the Storage play master", async () => {
     const videoGuid = guid();
     fetchMock.mockResolvedValueOnce(new Response("#EXTM3U\n#EXTINF:2,\nh264.mp4\n"));
 
     const res = await request(app).get(`/api/hls-proxy/storage/${videoGuid}/h264.m3u8`);
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/h264.m3u8`);
+    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/play.m3u8`);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("uses direct 4K when H.264 is missing, never 8K", async () => {
+  it("rejects unsupported Storage rendition routes and never exposes 8K", async () => {
     const videoGuid = guid();
-    fetchMock
-      .mockResolvedValueOnce(new Response("missing", { status: 404 }))
-      .mockResolvedValueOnce(new Response("#EXTM3U\n#EXTINF:2,\n4k.mp4\n"));
+    fetchMock.mockResolvedValueOnce(new Response("#EXTM3U\n#EXTINF:2,\n720.m3u8\n"));
 
     const fallback = await request(app).get(`/api/hls-proxy/storage/${videoGuid}/h264.m3u8`);
     expect(fallback.status).toBe(302);
-    expect(fallback.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/4k.m3u8`);
+    expect(fallback.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/play.m3u8`);
 
     const eightK = await request(app).get(`/api/hls-proxy/storage/${guid()}/8k.m3u8`);
     expect(eightK.status).toBe(404);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not create a Replit-trimmed playlist for legacy playback windows", async () => {
@@ -136,7 +152,7 @@ describe("direct Storage renditions", () => {
     const res = await request(app)
       .get(`/api/hls-proxy/storage/${videoGuid}/4k.m3u8?fromMs=10000&toMs=12000`);
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/4k.m3u8`);
+    expect(res.headers.location).toBe(`${PULL_ZONE}/vod/${videoGuid}/play.m3u8`);
   });
 
   it("redirects legacy Storage thumbnails instead of streaming image bytes", async () => {

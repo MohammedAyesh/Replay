@@ -66,8 +66,18 @@ export function storageMirrorCandidateForUrl(
   const parsed = absoluteUrl(sourceUrl, origin);
   if (!parsed) return null;
 
+  const oldUhdProxy = parsed.pathname.match(/^\/api\/hls-proxy\/uhd\/([0-9a-f-]{36})\.m3u8$/i);
+  if (oldUhdProxy && STREAM_RECORDING_ID.test(oldUhdProxy[1])) {
+    const videoId = oldUhdProxy[1].toLowerCase();
+    return {
+      key: `recording:${videoId}`,
+      videoId,
+      url: `${STORAGE_PULL_ZONE}/vod/${videoId}/play.m3u8`,
+    };
+  }
+
   const ownerShare = parsed.pathname.match(/^\/(?:api\/)?w\/([^/]+)\/(?:manifest|play|(?:4k|uhd|720|h264))\.m3u8$/i);
-  if (ownerShare && !/^s-[a-f0-9]{32}$/i.test(ownerShare[1])) {
+  if (ownerShare && /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|s-[a-f0-9]{32})$/i.test(ownerShare[1])) {
     return {
       key: `owner-share:${ownerShare[1]}`,
       videoId: null,
@@ -160,22 +170,6 @@ export async function isStorageMirrorPlaylistAvailable(
   return request;
 }
 
-export function markStorageMirrorPlaybackFailed(_candidate: StorageMirrorCandidate): void {
-  // Retained as a no-op for older callers; playback errors never change source.
-}
-
-export function isStorageFallbackRemembered(_candidate: StorageMirrorCandidate): boolean {
-  return false;
-}
-
-/** Kept for older callers; HLS/native playback selects compatible variants itself. */
-export function supportsHevcPlayback(
-  _video: Pick<HTMLVideoElement, "canPlayType">,
-  _mediaSource?: { isTypeSupported?: (contentType: string) => boolean } | null,
-): boolean {
-  return true;
-}
-
 export type PlaybackSnapshot = {
   currentTime: number;
   paused: boolean;
@@ -239,8 +233,7 @@ export class StorageFallbackRecovery {
 
   constructor(
     private readonly video: RecoveryVideo,
-    _candidate: StorageMirrorCandidate,
-    _legacyFallbackCallback?: (snapshot: PlaybackSnapshot, reason: string, details: unknown) => void,
+    private readonly candidate: StorageMirrorCandidate,
   ) {
     this.lastObservedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     this.stalledSince = video.paused ? null : Date.now();
@@ -273,6 +266,7 @@ export class StorageFallbackRecovery {
       return;
     }
 
+    if (this.recoveryStep >= 3) return;
     this.recoveryStep = 3;
     this.reloadAtCurrentTime(details);
   }
@@ -290,6 +284,7 @@ export class StorageFallbackRecovery {
   private reloadAtCurrentTime(details: unknown): void {
     const snapshot = this.snapshot();
     console.warn("[storage-playback]", {
+      videoId: this.candidate.videoId,
       time: snapshot.currentTime,
       action: "reload-storage-source",
       error: details,
@@ -383,8 +378,7 @@ export function useStorageMirrorPlayback(
   checking: boolean;
   usingStorage: boolean;
   unavailable: boolean;
-  sourceLabel: "Storage (HLS)" | null;
-  fallbackToStream: (reason?: string, details?: unknown) => void;
+  sourceLabel: "Storage master playlist" | null;
   handleHlsFatal: (
     details: unknown,
     recoverMediaError?: (() => void) | Hls,
@@ -421,16 +415,20 @@ export function useStorageMirrorPlayback(
     ? selection
     : {
       originalUrl,
-      url: originalUrl,
+      url: enabled ? candidate?.url ?? "" : originalUrl,
       candidate,
-      checking: Boolean(candidate),
+      checking: Boolean(enabled && candidate),
       usingStorage: false,
-      unavailable: false,
+      unavailable: Boolean(enabled && !candidate),
     };
 
   useEffect(() => {
-    if (!candidate) {
+    if (!enabled) {
       setSelection({ originalUrl, url: originalUrl, candidate: null, checking: false, usingStorage: false, unavailable: false });
+      return;
+    }
+    if (!candidate) {
+      setSelection({ originalUrl, url: "", candidate: null, checking: false, usingStorage: false, unavailable: true });
       return;
     }
     let active = true;
@@ -454,15 +452,7 @@ export function useStorageMirrorPlayback(
       }
     });
     return () => { active = false; };
-  }, [candidate, originalUrl]);
-
-  const fallbackToStream = useCallback((_reason = "player-error", _details: unknown = null) => {
-    // Kept for existing call sites; an error must never select Bunny Stream.
-    const video = videoRef.current;
-    if (video && current.url) {
-      video.currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    }
-  }, [current.url, videoRef]);
+  }, [candidate, enabled, originalUrl]);
 
   const handleHlsFatal = useCallback((
     details: unknown,
@@ -511,8 +501,7 @@ export function useStorageMirrorPlayback(
     checking: current.checking,
     usingStorage: current.usingStorage,
     unavailable: current.unavailable,
-    sourceLabel: current.usingStorage ? "Storage (HLS)" : null,
-    fallbackToStream,
+    sourceLabel: current.usingStorage ? "Storage master playlist" : null,
     handleHlsFatal,
     setRecoveryCallback,
   };

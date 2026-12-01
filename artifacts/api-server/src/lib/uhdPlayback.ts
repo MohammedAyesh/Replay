@@ -39,7 +39,7 @@ export function normalizeUhdVideoGuid(value: string | null | undefined): string 
 
 export function uhdPlaybackUrl(videoGuid: string | null | undefined): string | null {
   const guid = normalizeUhdVideoGuid(videoGuid);
-  return guid ? storageRenditionPlaylistUrl(guid, "4k") : null;
+  return guid ? storageRenditionPlaylistUrl(guid, "play") : null;
 }
 
 export function storagePlaybackUrl(
@@ -327,7 +327,7 @@ export async function streamlessStorageSource(
 ): Promise<H264Or4kStorageSource | null> {
   if (!isStreamlessStorageVideoUrl(videoUrl)) return null;
   try {
-    const guid = new URL(videoUrl!).pathname.match(/\/vod\/([^/]+)\/(?:8k|4k|h264)\.m3u8$/i)?.[1];
+    const guid = new URL(videoUrl!).pathname.match(/\/vod\/([^/]+)\/(?:play|8k|4k|h264|720)\.m3u8$/i)?.[1];
     return storageH264Or4kSource(guid);
   } catch {
     return null;
@@ -339,11 +339,34 @@ export async function streamlessStoragePlaylistUrl(videoUrl: string | null | und
   return (await streamlessStorageSource(videoUrl))?.url ?? null;
 }
 
+/** Resolve a full-recording playback URL to the Storage master playlist only. */
+export async function storagePlaybackMasterPlaylistUrl(
+  sourceUrl: string | null | undefined,
+): Promise<string | null> {
+  if (!sourceUrl) return null;
+  try {
+    const outer = new URL(sourceUrl, "https://replayjo.com");
+    const nestedUrl = outer.searchParams.get("url");
+    const source = nestedUrl ? new URL(nestedUrl, outer.origin) : outer;
+    const storagePath = source.pathname.match(
+      /\/vod\/([^/]+)\/(?:play|8k|4k|h264|720)\.m3u8$/i,
+    );
+    const streamPath = source.pathname.match(
+      /\/([^/]+)\/(?:playlist|video)\.m3u8$/i,
+    );
+    const guid = normalizeUhdVideoGuid(storagePath?.[1] ?? streamPath?.[1]);
+    if (!guid || !await getStoragePlaylist(guid, "play")) return null;
+    return storageRenditionPlaylistUrl(guid, "play");
+  } catch {
+    return null;
+  }
+}
+
 export function isStreamlessStorageVideoUrl(value: string | null | undefined): boolean {
   if (!value) return false;
   try {
     const url = new URL(value);
-    return /\/vod\/(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:8k|4k|h264)\.m3u8$/i
+    return /\/vod\/(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:play|8k|4k|h264|720)\.m3u8$/i
       .test(url.pathname);
   } catch {
     return false;

@@ -6,7 +6,15 @@ import {
   normalizePath,
   type AspectRatio,
 } from "./cropFrame";
-import { canUseUhdPlayback, uhdPlaybackUrlForStreamUrl } from "./uhdPlayback";
+import { configureStorageRecordingHls } from "./hlsQuality";
+import {
+  isStorageMirrorPlaylistAvailable,
+  reloadStorageHlsAt,
+  StorageFallbackRecovery,
+  storageMirrorCandidateForUrl,
+  storagePlaybackMessage,
+} from "./recordingPlayback";
+import { uhdPlaybackUrlForStreamUrl } from "./uhdPlayback";
 
 type KF = { t: number; x: number; y: number; w: number; h: number };
 
@@ -75,8 +83,13 @@ export function triggerDownload(blob: Blob, filename: string) {
 
 export async function exportClip(options: ExportClipOptions): Promise<ExportResult> {
   const { startTime, endTime, cropPath, title, aspectRatio, onProgress, returnBlob } = options;
-  const uhdPlaybackUrl = options.uhdPlaybackUrl ?? uhdPlaybackUrlForStreamUrl(options.playbackUrl);
-  if (!uhdPlaybackUrl) throw new Error("The camera 4K source is unavailable; use server export instead.");
+  const proposedUrl = options.uhdPlaybackUrl ?? uhdPlaybackUrlForStreamUrl(options.playbackUrl);
+  const storageCandidate = storageMirrorCandidateForUrl(proposedUrl);
+  if (!storageCandidate) throw new Error(storagePlaybackMessage(typeof document === "undefined" ? "en" : document.documentElement.lang));
+  if (!await isStorageMirrorPlaylistAvailable(storageCandidate)) {
+    throw new Error(storagePlaybackMessage(typeof document === "undefined" ? "en" : document.documentElement.lang));
+  }
+  const storagePlaybackUrl = storageCandidate.url;
 
   const is9to16 = aspectRatio === "9:16";
   /** Output canvas dimensions — portrait for 9:16, landscape for 16:9 */
@@ -120,7 +133,7 @@ export async function exportClip(options: ExportClipOptions): Promise<ExportResu
     let endSec = 0;
     let clipDuration = 1;
     let hlsInstance: Hls | null = null;
-    let usingUhd = false;
+    let storageRecovery: StorageFallbackRecovery | null = new StorageFallbackRecovery(video, storageCandidate);
     let captureStream: MediaStream | null = null;
     let durationInitialized = false;
     let recordingStarted = false;
@@ -166,6 +179,8 @@ export async function exportClip(options: ExportClipOptions): Promise<ExportResu
         hlsInstance.destroy();
         hlsInstance = null;
       }
+      storageRecovery?.dispose();
+      storageRecovery = null;
       video.onerror = null;
       if (document.body.contains(video)) {
         document.body.removeChild(video);
@@ -325,11 +340,28 @@ export async function exportClip(options: ExportClipOptions): Promise<ExportResu
         cleanup();
         reject(new Error("Video load or decode failed"));
       };
-      video.onerror = sourceFailed;
+      video.onerror = () => {
+        if (!storageRecovery) {
+          sourceFailed();
+          return;
+        }
+        storageRecovery.handleFatal(
+          video.error,
+          undefined,
+          undefined,
+          (snapshot) => attachSource(sourceUrl, snapshot.currentTime),
+        );
+      };
 
       if (Hls.isSupported()) {
         const hls = new Hls({ enableWorker: false });
         hlsInstance = hls;
+        configureStorageRecordingHls(hls, video);
+        storageRecovery?.setRecoveryCallback(
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, sourceUrl, video, snapshot),
+        );
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (hlsInstance !== hls) return;
           if (resumeAt > 0) {
@@ -343,12 +375,18 @@ export async function exportClip(options: ExportClipOptions): Promise<ExportResu
           if (hlsInstance !== hls) return;
           const details = String(data.details ?? "");
           if (data.fatal || details === "bufferAddCodecError" || details === "bufferIncompatibleCodecsError") {
-            sourceFailed();
+            storageRecovery?.handleFatal(
+              data,
+              () => hls.recoverMediaError(),
+              () => hls.swapAudioCodec(),
+              (snapshot) => reloadStorageHlsAt(hls, sourceUrl, video, snapshot),
+            );
           }
         });
         hls.loadSource(sourceUrl);
         hls.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        storageRecovery?.setRecoveryCallback(undefined, undefined, (snapshot) => attachSource(sourceUrl, snapshot.currentTime));
         video.addEventListener("loadedmetadata", () => {
           if (resumeAt > 0) {
             video.currentTime = resumeAt;
@@ -367,20 +405,12 @@ export async function exportClip(options: ExportClipOptions): Promise<ExportResu
       }
     }
 
-    void (async () => {
-      try {
-        usingUhd = await canUseUhdPlayback(video, uhdPlaybackUrl);
-        if (!usingUhd) {
-          cleanup();
-          reject(new Error("This device cannot decode the camera 4K source; use server export instead."));
-          return;
-        }
-        attachSource(uhdPlaybackUrl);
-      } catch (err) {
-        cleanup();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    })();
+    try {
+      attachSource(storagePlaybackUrl);
+    } catch (err) {
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
 
     if (loadTimeoutId !== null) {
       clearTimeout(loadTimeoutId);

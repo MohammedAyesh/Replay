@@ -11,7 +11,7 @@ import {
 import {
   isStreamlessStorageVideoUrl,
   normalizeUhdVideoGuid,
-  streamlessStoragePlaylistUrl,
+  storagePlaybackMasterPlaylistUrl,
   storageThumbnailProxyUrl,
 } from "../lib/uhdPlayback";
 import { getLocalUserRecord } from "../lib/clerkUserBridge";
@@ -208,7 +208,7 @@ router.get("/bunny/collections/:guid/videos", async (req, res): Promise<void> =>
     )
     .map(async (recording) => {
       const videoId = normalizeUhdVideoGuid(extractBunnyVideoId(recording.videoUrl));
-      const playbackUrl = await streamlessStoragePlaylistUrl(recording.videoUrl);
+      const playbackUrl = await storagePlaybackMasterPlaylistUrl(recording.videoUrl);
       const thumbnailUrl = storageThumbnailProxyUrl(videoId);
       if (!videoId || !playbackUrl || !thumbnailUrl) return null;
 

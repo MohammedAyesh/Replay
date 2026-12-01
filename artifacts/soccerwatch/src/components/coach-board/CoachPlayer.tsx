@@ -881,7 +881,7 @@ export function CoachPlayer(props: CoachPlayerProps) {
               <p className="mt-1 text-muted-text">{copy.analysis.width} <span className="font-semibold text-text">{metresLabel(hud.width, copy.analysis.unit)}</span> · {copy.analysis.depth} <span className="font-semibold text-text">{metresLabel(hud.depth, copy.analysis.unit)}</span></p>
             </div>
           )}
-          {videoError && <p className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 rounded-xl bg-surface px-4 py-3 text-sm text-text" role="alert">{copy.videoError}</p>}
+          {videoError && <p className="absolute inset-x-0 top-1/2 mx-auto w-fit -translate-y-1/2 rounded-xl bg-surface px-4 py-3 text-sm text-text" role="alert">{videoError}</p>}
           {!readOnly && !props.analysed && <p className="absolute inset-x-3 top-3 mx-auto w-fit rounded-xl bg-surface/90 px-3 py-2 text-xs text-muted-text">{copy.notAnalysed}</p>}
           {activeNote && (activeNote.title || activeNote.body) && (
             <div className="absolute start-3 top-3 max-w-sm rounded-2xl border border-line bg-void/85 p-3 backdrop-blur" data-testid="coach-note-card">

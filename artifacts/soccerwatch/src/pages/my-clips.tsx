@@ -24,7 +24,7 @@ import {
   useClipPlayerFullscreen,
 } from "@/components/clip-player/SharedPlaybackControls";
 import Hls from "hls.js";
-import { capPlaybackQuality } from "../lib/hlsQuality";
+import { capPlaybackQuality, configureStorageRecordingHls } from "../lib/hlsQuality";
 import { exportClip, canExportVideo, triggerDownload } from "@/lib/exportClip";
 import { StoryButton } from "@/components/match/StoryButton";
 import { saveLocalClip, getLocalClip, listLocalClips, deleteLocalClip, createLocalBlobUrl, revokeLocalBlobUrl, type LocalClipRecord } from "@/lib/localClips";
@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 import { CLAIM_YOUR_MATCH_ENABLED } from "@/lib/feature-flags";
 import { applyFrameToVideo, frameToVideoStyle, interpolateFrame } from "@/lib/cropFrame";
 import { LIVE_CLIP_PARTIAL_NOTICE } from "@/lib/liveClipNotice";
-import { useStorageMirrorPlayback } from "@/lib/recordingPlayback";
+import { reloadStorageHlsAt, storagePlaybackMessage, useStorageMirrorPlayback } from "@/lib/recordingPlayback";
 import { formatClipTitle } from "@/lib/clip-title";
 import { useSafetyCopy, hiddenClipNoticeText } from "@/i18n/safety-strings";
 import { useMatchCopy } from "@/i18n/match-strings";
@@ -102,6 +102,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
   const rafRef = useRef<number>(0);
   const localUrlRef = useRef<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [storagePlaybackFailed, setStoragePlaybackFailed] = useState(false);
   const [landscape, setLandscape] = useState(() => isLandscape());
   const [exportState, setExportState] = useState<ExportState>(
     clip.exportedUrl ? "checking" : "idle"
@@ -136,9 +137,9 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
     videoRef,
     Boolean(clip.playbackUrl && !isLocal && !serverExportPlayback && phase === "main"),
   );
-  const resumePositionRef = useRef<number | null>(null);
   useEffect(() => {
     setPhase(clip.introVideoUrl ? "intro" : "main");
+    setStoragePlaybackFailed(false);
   }, [clip.id, clip.introVideoUrl]);
   useEffect(() => {
     if (isLocal || serverExportPlayback) setPhase("main");
@@ -312,7 +313,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
   /* HLS init — only if no local copy and the intro (if any) has finished */
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !clip.playbackUrl || isLocal || serverExportPlayback || phase !== "main") return;
+    if (!video || !clip.playbackUrl || isLocal || serverExportPlayback || phase !== "main" || recordedPlayback.checking || recordedPlayback.unavailable) return;
     if (recordedPlayback.checking) return;
 
     let didSeek = false;
@@ -321,14 +322,12 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
       const dur = video.duration || 0;
       if (!(dur > 0 && isFinite(dur) && isFinite(clip.startTime))) return;
       didSeek = true;
-      video.currentTime = resumePositionRef.current ?? clip.startTime * dur;
-      resumePositionRef.current = null;
+      video.currentTime = clip.startTime * dur;
       video.play().then(() => setIsPlaying(true)).catch(() => {});
     }
     const onVideoError = () => {
       if (!recordedPlayback.usingStorage) return;
-      resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
-      recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
+      setStoragePlaybackFailed(true);
     };
 
     video.addEventListener("loadedmetadata", seekToStartAndPlay);
@@ -337,16 +336,27 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
 
     if (Hls.isSupported()) {
       const hls = new Hls({ enableWorker: false });
-      recordedPlayback.setRecoveryCallback(() => hls.recoverMediaError());
-      capPlaybackQuality(hls);
+      const candidate = recordedPlayback.candidate;
+      if (candidate && recordedPlayback.usingStorage) {
+        recordedPlayback.setRecoveryCallback(
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+        );
+        configureStorageRecordingHls(hls, video);
+      } else capPlaybackQuality(hls);
       hlsRef.current = hls;
       hls.loadSource(recordedPlayback.url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, seekToStartAndPlay);
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal || !recordedPlayback.usingStorage) return;
-        resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : null;
-        recordedPlayback.handleHlsFatal(data, () => hls.recoverMediaError());
+        recordedPlayback.handleHlsFatal(
+          data,
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+        );
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = recordedPlayback.url;
@@ -359,7 +369,7 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       recordedPlayback.setRecoveryCallback(undefined);
     };
-  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback]);
+  }, [clip.playbackUrl, clip.startTime, phase, isLocal, serverExportPlayback, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.unavailable, recordedPlayback.usingStorage, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback]);
 
   /**
    * Pan loop. Writes the interpolated crop frame straight to the video element's
@@ -846,6 +856,16 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
             {exportState === "unavailable" && (
               <div role="status" className="absolute inset-0 z-20 flex items-center justify-center bg-black/75 px-6 text-center text-white">
                 This clip is no longer available
+              </div>
+            )}
+            {recordedPlayback.unavailable && (
+              <div role="status" className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 px-6 text-center text-white">
+                {storagePlaybackMessage(document.documentElement.lang)}
+              </div>
+            )}
+            {storagePlaybackFailed && (
+              <div role="status" className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 px-6 text-center text-white">
+                This recording could not be played.
               </div>
             )}
             {/* Tap to play/pause */}

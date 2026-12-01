@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { usePinchZoom } from "@/hooks/use-pinch-zoom";
 import { useLocation, useRoute } from "wouter";
 import Hls from "hls.js";
-import { capPlaybackQuality } from "../lib/hlsQuality";
+import { capPlaybackQuality, configureStorageRecordingHls } from "../lib/hlsQuality";
 import {
-  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  reloadStorageHlsAt,
   StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
 import { useGetClip, useToggleLike, useSaveClip, useUnsaveClip, getGetClipQueryKey, getListSavedClipsQueryKey, getListClipsQueryKey, getGetFeedQueryKey, getGetAccountStatsQueryKey, Clip, FeedClip } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -64,6 +64,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   /**
    * Auto-detected highlight clips are always 16:9. Legacy keyframes are
@@ -171,9 +172,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     let didSeek = false;
     let disposed = false;
     let activeUsesStorage = false;
-    let resumePosition: number | null = null;
     let fallbackRecovery: StorageFallbackRecovery | null = null;
-    let pendingFallbackSnapshot: { currentTime: number; paused: boolean; playbackRate: number } | null = null;
     function seekToStartAndPlay() {
       if (!video || didSeek) return;
       const dur = video.duration || 0;
@@ -184,20 +183,8 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       clipStartSec.current = isFinite(clip.startTime) ? clip.startTime * dur : 0;
       clipEndSec.current = isFinite(clip.endTime) ? clip.endTime * dur : dur;
       setClipWindow({ start: clipStartSec.current, end: clipEndSec.current });
-      video.currentTime = resumePosition ?? clipStartSec.current;
-      resumePosition = null;
-      if (pendingFallbackSnapshot) {
-        video.playbackRate = pendingFallbackSnapshot.playbackRate;
-        if (pendingFallbackSnapshot.paused) {
-          video.pause();
-          setIsPlaying(false);
-        } else {
-          video.play().then(() => setIsPlaying(true)).catch(() => {});
-        }
-        pendingFallbackSnapshot = null;
-      } else {
-        video.play().then(() => setIsPlaying(true)).catch(() => {});
-      }
+      video.currentTime = clipStartSec.current;
+      video.play().then(() => setIsPlaying(true)).catch(() => {});
     }
     function loadActualSource(sourceUrl: string, usingStorage: boolean) {
       if (disposed) return;
@@ -206,15 +193,7 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       fallbackRecovery = null;
       if (usingStorage) {
         const candidate = storageMirrorCandidateForUrl(src);
-        if (candidate) {
-          fallbackRecovery = new StorageFallbackRecovery(video!, candidate, (snapshot) => {
-            pendingFallbackSnapshot = snapshot;
-            resumePosition = snapshot.currentTime;
-            didSeek = false;
-            console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
-            loadActualSource(src!, false);
-          });
-        }
+        if (candidate) fallbackRecovery = new StorageFallbackRecovery(video!, candidate);
       }
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video!.pause();
@@ -223,8 +202,15 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       if (sourceUrl.includes(".m3u8")) {
         if (Hls.isSupported()) {
           const hls = new Hls({ enableWorker: false });
-          if (usingStorage) fallbackRecovery?.setRecoveryCallback(() => hls.recoverMediaError());
-          capPlaybackQuality(hls);
+          const candidate = storageMirrorCandidateForUrl(src);
+          if (usingStorage && candidate) {
+            fallbackRecovery?.setRecoveryCallback(
+              () => hls.recoverMediaError(),
+              () => hls.swapAudioCodec(),
+              (snapshot) => reloadStorageHlsAt(hls, sourceUrl, video!, snapshot),
+            );
+            configureStorageRecordingHls(hls, video!);
+          } else capPlaybackQuality(hls);
           hlsRef.current = hls;
           hls.loadSource(sourceUrl);
           hls.attachMedia(video!);
@@ -232,7 +218,12 @@ function PlayerScreen({ clip }: { clip: Clip }) {
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (!data.fatal) return;
             if (activeUsesStorage) {
-              fallbackRecovery?.handleFatal(data, () => hls.recoverMediaError());
+              fallbackRecovery?.handleFatal(
+                data,
+                () => hls.recoverMediaError(),
+                () => hls.swapAudioCodec(),
+                (snapshot) => reloadStorageHlsAt(hls, sourceUrl, video!, snapshot),
+              );
               return;
             }
             switch (data.type) {
@@ -295,18 +286,19 @@ function PlayerScreen({ clip }: { clip: Clip }) {
     video.addEventListener("timeupdate", handleTimeUpdate);
     video.addEventListener("error", onVideoError);
     const candidate = storageMirrorCandidateForUrl(src);
-    if (candidate && !isStorageFallbackRemembered(candidate) && supportsHevcPlayback(video)) {
+    if (candidate) {
       void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
         if (disposed) return;
-        console.info("[RecordingPlayback] Source selected", {
-          videoId: candidate.videoId ?? undefined,
-          source: available ? "Storage original (HEVC)" : "Bunny Stream",
-        });
-        loadActualSource(available ? candidate.url : src, available);
+        if (!available) {
+          setStorageUnavailable(true);
+          return;
+        }
+        setStorageUnavailable(false);
+        console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Storage play.m3u8" });
+        loadActualSource(candidate.url, true);
       });
     } else {
-      if (candidate) console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-      loadActualSource(src, false);
+      setStorageUnavailable(true);
     }
 
     return () => {
@@ -440,6 +432,11 @@ function PlayerScreen({ clip }: { clip: Clip }) {
               muted={isMuted}
             />
           </div>
+          {storageUnavailable && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/90 px-8 text-center text-white" role="status">
+              {storagePlaybackMessage(document.documentElement.lang)}
+            </div>
+          )}
         </div>
       </div>
 

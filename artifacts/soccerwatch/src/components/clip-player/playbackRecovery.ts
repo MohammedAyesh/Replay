@@ -3,7 +3,7 @@
  * stages remain in the union for compatibility with stored player state, but
  * recovery never switches to them.
  */
-export type PlaybackSourceStage = "checking" | "8k" | "uhd" | "h264" | "cdn" | "direct" | "proxy" | "fallback";
+export type PlaybackSourceStage = "checking" | "8k" | "uhd" | "h264" | "cdn" | "direct" | "proxy" | "fallback" | "unavailable";
 
 export const PLAYBACK_STALL_TIMEOUT_MS = 8_000;
 

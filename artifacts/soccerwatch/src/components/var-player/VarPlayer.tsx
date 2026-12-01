@@ -16,6 +16,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { HlsPlayer, type HlsPlayerProps } from "@/components/HlsPlayer";
+import { storageMirrorCandidateForUrl } from "@/lib/recordingPlayback";
 import { FrameSizeSlider } from "@/components/panorama/FrameSizeSlider";
 import { usePanoramaFrame, maxZoomFor } from "@/hooks/use-panorama-frame";
 import { usePanoramaFullscreen } from "@/hooks/use-pinch-zoom";
@@ -86,15 +87,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function isHevcSupported(): boolean {
-  if (typeof window === "undefined" || typeof MediaSource === "undefined") return false;
-  return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L153.B0"');
-}
-
 export function VarPlayer({
   src,
-  fallbackSrc,
-  hevcSrc,
   title,
   onMark,
   onCurrentTimeChange,
@@ -121,8 +115,6 @@ export function VarPlayer({
   } = usePanoramaFrame();
   const { isFullscreen, isCssFullscreen, toggleFullscreen } = usePanoramaFullscreen(panelRef);
   const { setFullscreenVideo } = useFullscreenVideo();
-  const [variant, setVariant] = useState<"hls" | "hevc">("hls");
-  const [usingProxy, setUsingProxy] = useState(false);
   const [timeline, setTimeline] = useState<VarTimeline | null>(null);
   const [playerState, setPlayerState] = useState<PlayerState>(DEFAULT_PLAYER_STATE);
   const [playing, setPlaying] = useState(false);
@@ -140,47 +132,21 @@ export function VarPlayer({
   const autoLiveEdgeStartedRef = useRef(false);
   const userScrubbedRef = useRef(false);
   const hasMediaRef = useRef(false);
-  const fallbackWarningRef = useRef(false);
   const controlsTimerRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
-  const hevcSupported = useMemo(isHevcSupported, []);
-  const cdnManifestUrl = useMemo(
-    () => variant === "hevc" ? hevcSrc ?? getVarManifestUrl(src, variant) : src,
-    [hevcSrc, src, variant],
+  const manifestUrl = useMemo(
+    () => storageMirrorCandidateForUrl(src)?.url ?? src,
+    [src],
   );
-  const proxyManifestUrl = useMemo(
-    () => fallbackSrc
-      ? (variant === "hevc" ? getVarManifestUrl(fallbackSrc, variant) : fallbackSrc)
-      : null,
-    [fallbackSrc, variant],
-  );
-  const manifestUrl = usingProxy && proxyManifestUrl ? proxyManifestUrl : cdnManifestUrl;
 
   useEffect(() => {
     setFullscreenVideo(isFullscreen);
     return () => setFullscreenVideo(false);
   }, [isFullscreen, setFullscreenVideo]);
 
-  useEffect(() => {
-    setUsingProxy(false);
-    fallbackWarningRef.current = false;
-  }, [src, fallbackSrc]);
-
-  const fallbackToProxy = useCallback((reason: string): boolean => {
-    if (!proxyManifestUrl || usingProxy || cdnManifestUrl === proxyManifestUrl) return false;
-    if (!fallbackWarningRef.current) {
-      fallbackWarningRef.current = true;
-      console.warn("[VarPlayer] CDN playback failed; switching to the proxy manifest.", {
-        title,
-        reason,
-      });
-    }
-    setUsingProxy(true);
-    return true;
-  }, [cdnManifestUrl, proxyManifestUrl, title, usingProxy]);
   const onManifestFailure = useCallback((reason: string) => {
-    fallbackToProxy(reason);
-  }, [fallbackToProxy]);
+    console.warn("[VarPlayer] Storage playback failed", { title, reason });
+  }, [title]);
 
   useEffect(() => {
     setTimeline(null);
@@ -402,14 +368,6 @@ export function VarPlayer({
     else pokeControls();
   }, [playing, pokeControls]);
 
-  useEffect(() => {
-    if (!fallbackSrc || usingProxy || cdnManifestUrl === proxyManifestUrl) return;
-    const timer = window.setTimeout(() => {
-      if (!hasMediaRef.current) fallbackToProxy("15 seconds elapsed without media");
-    }, 15_000);
-    return () => window.clearTimeout(timer);
-  }, [cdnManifestUrl, fallbackSrc, fallbackToProxy, proxyManifestUrl, usingProxy]);
-
   const markPositions = useMemo(() => {
     if (!timeline || windowStartUtcMs == null) return [];
     return marks
@@ -594,22 +552,6 @@ export function VarPlayer({
               pokeControls();
             }}
           />
-          {/* The quality choice needs an HEVC source; Bunny-only callers pass none. */}
-          {hevcSupported && hevcSrc && (
-            <div className="var-player-control-group">
-              <span>{copy.quality}</span>
-              {(["hls", "hevc"] as const).map((nextVariant) => (
-                <button
-                  key={nextVariant}
-                  type="button"
-                  onClick={() => { setVariant(nextVariant); pokeControls(); }}
-                  className={cn("var-player-pill", variant === nextVariant && "is-active")}
-                >
-                  {nextVariant === "hls" ? copy.standard : copy.fullDetail}
-                </button>
-              ))}
-            </div>
-          )}
           {onMark && (
             <button
               type="button"

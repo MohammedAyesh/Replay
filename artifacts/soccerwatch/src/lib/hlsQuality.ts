@@ -210,17 +210,20 @@ export function configureStorageRecordingHls(hls: Hls, video: HTMLVideoElement):
       hls.currentLevel = max720Index;
     }
   };
-
-  hls.on(Hls.Events.MANIFEST_PARSED, applyCap);
-  hls.on(Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
-  window.addEventListener("resize", applyCap);
-  applyCap();
-
-  return () => {
+  const cancel = () => {
     if (disposed) return;
     disposed = true;
     hls.off(Hls.Events.MANIFEST_PARSED, applyCap);
     hls.off(Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
+    hls.off(Hls.Events.DESTROYING, cancel);
     window.removeEventListener("resize", applyCap);
   };
+
+  hls.on(Hls.Events.MANIFEST_PARSED, applyCap);
+  hls.on(Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
+  hls.on(Hls.Events.DESTROYING, cancel);
+  window.addEventListener("resize", applyCap);
+  applyCap();
+
+  return cancel;
 }

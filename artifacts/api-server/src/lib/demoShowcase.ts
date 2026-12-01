@@ -18,10 +18,9 @@ import {
 } from "@workspace/db";
 
 import {
-  getBunnyPlaybackUrl,
-  getBunnyProxiedPlaybackUrl,
   getBunnyThumbnailUrl,
 } from "./bunny";
+import { storagePlaybackMasterPlaylistUrl } from "./uhdPlayback";
 import { readClaimSegment } from "./claimMatchStorage";
 import { logger } from "./logger";
 import { loadRecordingPlay } from "./matchPlayLoad";
@@ -249,16 +248,18 @@ export async function pickDemoRecording(): Promise<{ recording: typeof recording
   return latest?.videoUrl ? { recording: latest, analysed: false } : null;
 }
 
-function matchMedia(recording: typeof recordingsTable.$inferSelect, analysed: boolean): DemoMatch | null {
+async function matchMedia(recording: typeof recordingsTable.$inferSelect, analysed: boolean): Promise<DemoMatch | null> {
   const videoId = extractBunnyVideoId(recording.videoUrl);
   if (!videoId || videoId.startsWith("live:")) return null;
+  const playbackUrl = await storagePlaybackMasterPlaylistUrl(recording.videoUrl);
+  if (!playbackUrl) return null;
   return {
     recordingId: recording.id,
     videoId,
     date: recording.date,
     timeSlot: recording.timeSlot,
-    src: getBunnyProxiedPlaybackUrl(videoId),
-    rawSrc: getBunnyPlaybackUrl(videoId),
+    src: playbackUrl,
+    rawSrc: playbackUrl,
     poster: getBunnyThumbnailUrl(videoId),
     analysed,
   };
@@ -440,7 +441,7 @@ export async function buildDemoShowcase(): Promise<DemoShowcase> {
   return {
     counts,
     returnRatePercent: returnRate > 0 && returnRate <= 100 ? Math.round(returnRate) : null,
-    match: picked ? matchMedia(picked.recording, picked.analysed) : null,
+    match: picked ? await matchMedia(picked.recording, picked.analysed) : null,
     clips,
     socialClips,
     academyClips,

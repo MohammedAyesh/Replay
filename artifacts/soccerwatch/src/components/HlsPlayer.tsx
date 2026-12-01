@@ -27,9 +27,15 @@ import React, {
   type CSSProperties,
 } from "react";
 import Hls from "hls.js";
-import { capPlaybackQuality } from "../lib/hlsQuality";
-import { useStorageMirrorPlayback } from "../lib/recordingPlayback";
+import { capPlaybackQuality, configureStorageRecordingHls } from "../lib/hlsQuality";
+import {
+  reloadStorageHlsAt,
+  storageMirrorCandidateForUrl,
+  storagePlaybackMessage,
+  useStorageMirrorPlayback,
+} from "../lib/recordingPlayback";
 import { RotateCcw } from "lucide-react";
+import { useLocale } from "@/i18n";
 
 /** Non-recoverable: the only error that survives a successful fragment load. */
 const FATAL_ERROR = "This camera is currently unavailable.";
@@ -154,7 +160,12 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
     onTimelineChange,
   }, forwardedRef) {
     const videoRef = useRef<HTMLVideoElement>(null);
-    const recordedPlayback = useStorageMirrorPlayback(url, videoRef);
+    const recordedPlayback = useStorageMirrorPlayback(
+      url,
+      videoRef,
+      Boolean(storageMirrorCandidateForUrl(url)),
+    );
+    const { locale } = useLocale();
     const resumePositionRef = useRef<number | null>(null);
     const programAnchorRef = useRef<{ mediaTime: number; wallTime: number } | null>(null);
     const levelDetailsRef = useRef<{ fragments: TimelineFragment[]; startSN: number } | null>(null);
@@ -191,6 +202,13 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         error: null,
       });
       if (recordedPlayback.checking) return;
+      if (recordedPlayback.unavailable) {
+        const message = storagePlaybackMessage(locale);
+        setError(message);
+        onPlaybackState?.({ ready: false, waiting: false, hasFirstSegment: false, error: message });
+        return;
+      }
+      if (!recordedPlayback.url) return;
 
       let retryTimer: ReturnType<typeof setTimeout> | null = null;
       const restoreResumePosition = () => {
@@ -199,13 +217,6 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         el.currentTime = position;
         resumePositionRef.current = null;
       };
-      const fallbackFromStorage = () => {
-        if (!recordedPlayback.usingStorage) return false;
-        resumePositionRef.current = Number.isFinite(el.currentTime) ? el.currentTime : 0;
-        recordedPlayback.fallbackToStream();
-        return true;
-      };
-
       if (Hls.isSupported()) {
         const hls = new Hls({
           enableWorker: false,
@@ -216,10 +227,15 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           maxMaxBufferLength: 60,
           backBufferLength: 90,
         });
-        recordedPlayback.setRecoveryCallback(() => hls.recoverMediaError());
+        const cancelQualityCap = recordedPlayback.usingStorage
+          ? configureStorageRecordingHls(hls, el)
+          : capPlaybackQuality(hls);
+        recordedPlayback.setRecoveryCallback(
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, recordedPlayback.url, el, snapshot),
+        );
         hlsRef.current = hls;
-        // Live is ordinary playback: same ceiling as VOD.
-        const cancelQualityCap = capPlaybackQuality(hls);
         hls.loadSource(recordedPlayback.url);
         hls.attachMedia(el);
 
@@ -296,10 +312,14 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
           if (recordedPlayback.usingStorage) {
-            recordedPlayback.handleHlsFatal(data, () => hls.recoverMediaError());
+            recordedPlayback.handleHlsFatal(
+              data,
+              () => hls.recoverMediaError(),
+              () => hls.swapAudioCodec(),
+              (snapshot) => reloadStorageHlsAt(hls, recordedPlayback.url, el, snapshot),
+            );
             return;
           }
-          if (fallbackFromStorage()) return;
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             if (onManifestFailure?.("fatal HLS network error")) {
               hls.destroy();
@@ -379,7 +399,10 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
           el.play().catch(() => {});
         };
         const onError = () => {
-          if (fallbackFromStorage()) return;
+          if (recordedPlayback.usingStorage) {
+            setError(storagePlaybackMessage(locale));
+            return;
+          }
           if (onManifestFailure?.("native HLS error")) {
             return;
           }
@@ -424,7 +447,7 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
       return undefined;
       // retryAttempt in deps causes the effect to re-run after a scheduled retry
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.setRecoveryCallback, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities]);
+    }, [url, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.unavailable, recordedPlayback.usingStorage, recordedPlayback.setRecoveryCallback, retryAttempt, retryOnNetworkError, onPlaybackState, onFrameRateChange, onManifestFailure, recoverLiveDiscontinuities, locale]);
 
     // ── Timeline polling ───────────────────────────────────────────────────────
     useEffect(() => {

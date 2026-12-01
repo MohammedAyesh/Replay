@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Circle, Crosshair, Loader2, Maximize2, Pause, Play, Rewind, FastForward, Square, Volume2, VolumeX } from "lucide-react";
 import Hls from "hls.js";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
 import { ballTrailAt, drawBallTrail, framingWindow, trailWidthFor, type BallTrailSample, type Framing, type SceneBranding } from "@workspace/api-zod";
 import { useCreativeFramerCopy } from "@/i18n/creative-framer-strings";
 import { videoUrlFor } from "../library/media";
@@ -25,10 +26,11 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
-  isStorageFallbackRemembered,
+  isStorageMirrorPlaylistAvailable,
+  reloadStorageHlsAt,
   StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
 
 /**
@@ -159,6 +161,7 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
   const [muted, setMuted] = useState(true);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [failureMessage, setFailureMessage] = useState("");
   const [playbackSources, setPlaybackSources] = useState<CreativePlaybackSource[]>([]);
   const [playbackSourceIndex, setPlaybackSourceIndex] = useState(0);
   const [sourceChoiceReady, setSourceChoiceReady] = useState(false);
@@ -299,9 +302,15 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       .then((sources) => {
         if (cancelled) return;
         if (!sources.length) throw new Error("No playable recording sources");
-        setPlaybackSources(sources.map((source) => source.kind === "camera-4k"
-          ? { ...source, url: withCreativePlaybackWindow(source.url, live.current.win.from, live.current.win.to) }
-          : source));
+        const origin = sources.find((source) => source.kind === "camera-4k")?.url
+          ?? sources.find((source) => source.kind === "stream")?.url;
+        const candidate = storageMirrorCandidateForUrl(origin);
+        if (!candidate) {
+          setFailureMessage(storagePlaybackMessage(document.documentElement.lang));
+          setFailed(true);
+          return;
+        }
+        setPlaybackSources([{ kind: "camera-4k", url: candidate.url, fullUrl: candidate.url }]);
       })
       .catch(() => {
         if (!cancelled) {
@@ -333,21 +342,12 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       index === playbackSourceIndex ? { ...item, url } : item));
   }, [isRec, playbackSources, playbackSourceIndex, win.from, win.to]);
 
-  // Check codec support before requesting the original HEVC source. A browser
-  // without HEVC support starts on the Bunny Stream rendition.
+  // Verify Storage availability; the master playlist selects the device variant.
   useEffect(() => {
     if (!isRec || !playbackSources.length) return;
     let cancelled = false;
     setSourceChoiceReady(false);
-    const video = videoRef.current;
     void (async () => {
-      let supportsUhd = false;
-      if (playbackSources.some((source) => source.kind === "camera-4k")) {
-        if (uhdCapabilityRef.current === null) {
-          uhdCapabilityRef.current = video ? supportsHevcPlayback(video) : false;
-        }
-        supportsUhd = uhdCapabilityRef.current;
-      }
       if (cancelled) return;
       mediaEngineRef.current = framerPlaybackEngine(
         Hls.isSupported(),
@@ -356,34 +356,27 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       if (playbackSources.some((source) => source.kind === "camera-4k")) {
         emitPlaybackTelemetry("capability");
       }
-      const preferredKind = supportsUhd ? "camera-4k" : "stream";
-      const streamSourceUrl = playbackSources.find((source) => source.kind === "stream")?.url;
-      const candidate = storageMirrorCandidateForUrl(streamSourceUrl);
-      const alreadyFellBack = Boolean(candidate && isStorageFallbackRemembered(candidate));
-      let index = playbackSources.findIndex((source) => source.kind === preferredKind);
-      if (preferredKind === "camera-4k" && alreadyFellBack) {
-        index = playbackSources.findIndex((source) => source.kind === "stream");
-      }
-      if (index < 0 && supportsUhd) {
-        index = playbackSources.findIndex((source) => source.kind === "stream");
-      }
-      if (index < 0 && !supportsUhd) {
+      const sourceIndex = playbackSources.findIndex((source) => source.kind === "camera-4k");
+      const candidate = storageMirrorCandidateForUrl(playbackSources[sourceIndex]?.url);
+      const available = candidate ? await isStorageMirrorPlaylistAvailable(candidate) : false;
+      if (cancelled) return;
+      if (sourceIndex < 0 || !candidate || !available) {
+        setFailureMessage(storagePlaybackMessage(document.documentElement.lang));
         setFailed(true);
         return;
       }
       console.info("[RecordingPlayback] Source selected", {
-        source: index >= 0 && playbackSources[index]?.kind === "camera-4k"
-          ? "Storage original (HEVC)"
-          : alreadyFellBack ? "Bunny Stream (fallback)" : "Bunny Stream",
+        videoId: candidate.videoId ?? undefined,
+        source: "Storage play.m3u8",
       });
-      setPlaybackSourceIndex(index);
+      setPlaybackSourceIndex(sourceIndex);
       setSourceChoiceReady(true);
     })();
     return () => { cancelled = true; };
   }, [emitPlaybackTelemetry, isRec, playbackSources]);
 
   // Keep one HLS instance for the lifetime of this open framer. Fatal errors
-  // may switch its source to Stream, but playhead, drag, trail, and resize
+  // recover or reload the Storage source; playhead, drag, trail, and resize
   // updates never tear it down.
   useEffect(() => {
     if (!isRec) return;
@@ -396,17 +389,8 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
       video.pause();
       setPlaying(false);
       setReady(false);
-      const currentIndex = playbackSourceIndexRef.current;
-      const current = playbackSourcesRef.current[currentIndex];
-      const nextStream = current?.kind === "camera-4k"
-        ? playbackSourcesRef.current.findIndex((item, index) => index > currentIndex && item.kind === "stream")
-        : -1;
-      if (nextStream >= 0) {
-        setFailed(false);
-        setPlaybackSourceIndex(nextStream);
-      } else {
-        setFailed(true);
-      }
+      setFailureMessage(storagePlaybackMessage(document.documentElement.lang));
+      setFailed(true);
     };
     const seekToWindow = (): boolean => {
       if (!isRec) {
@@ -539,6 +523,7 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
         },
       });
       hlsRef.current = hls;
+      if (isRec) configureStorageRecordingHls(hls, video);
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (disposed) return;
         hlsMediaAttachedRef.current = true;
@@ -574,7 +559,15 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
           ...mediaStateDetail(),
         });
         if (data.fatal && sourceTypeRef.current === "camera-4k") {
-          storageRecoveryRef.current?.handleFatal(data, () => hls.recoverMediaError());
+          const sourceUrl = pendingSourceRef.current?.url;
+          storageRecoveryRef.current?.handleFatal(
+            data,
+            () => hls.recoverMediaError(),
+            () => hls.swapAudioCodec(),
+            (snapshot) => {
+              if (sourceUrl) reloadStorageHlsAt(hls, sourceUrl, video, snapshot);
+            },
+          );
           return;
         }
         if (data.fatal) failSource();
@@ -638,22 +631,8 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
     storageRecoveryRef.current?.dispose();
     storageRecoveryRef.current = null;
     if (source.kind === "camera-4k") {
-      const streamUrl = playbackSources.find((item) => item.kind === "stream")?.url;
-      const candidate = storageMirrorCandidateForUrl(streamUrl);
-      if (candidate && !isStorageFallbackRemembered(candidate)) {
-        storageRecoveryRef.current = new StorageFallbackRecovery(video, candidate, (snapshot) => {
-          fallbackSnapshotRef.current = snapshot;
-          const streamIndex = playbackSourcesRef.current.findIndex(
-            (item, index) => index > playbackSourceIndexRef.current && item.kind === "stream",
-          );
-          if (streamIndex >= 0) {
-            failureHandledRef.current = false;
-            setPlaybackSourceIndex(streamIndex);
-          } else {
-            setFailed(true);
-          }
-        });
-      }
+      const candidate = storageMirrorCandidateForUrl(source.url);
+      if (candidate) storageRecoveryRef.current = new StorageFallbackRecovery(video, candidate);
     }
     activeSourceKeyRef.current = sourceKey;
     initialSeekSourceKeyRef.current = null;
@@ -1021,7 +1000,7 @@ export function ClipFramer({ academyId, start, framing: initialFraming, branding
           <div className="absolute inset-0 grid place-items-center text-sm text-white/70">
             {failed ? (
               <div role="alert" data-testid="status-framer-load-error" className="flex flex-col items-center gap-3 px-5 text-center">
-                <span>{copy.failed}</span>
+                <span>{failureMessage || copy.failed}</span>
                 <button
                   type="button"
                   data-testid="button-framer-retry"

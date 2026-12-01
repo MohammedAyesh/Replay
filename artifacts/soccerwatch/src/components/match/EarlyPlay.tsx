@@ -10,7 +10,7 @@ import {
 import { apiBase, matchKey } from "@/lib/match-api";
 import {
   FIRST_FRAME_TIMEOUT_MS, POLL_MS, STALL_TIMEOUT_MS,
-  canDecodeHevc, earlyPlayPositionKey, initialSource, interpretProbe, loadKey, mediaMessage,
+  earlyPlayPositionKey, initialSource, interpretProbe, loadKey, mediaMessage,
   offlineMessage, onFirstFrameTimeout, onStall, planForMediaError, pollFailedMessage, probeMessage,
   reasonMessage, savedPosition, showCard, sourceUrl, stallMessage,
   type EarlyPlayReason, type EarlyPlayStatus, type Source,
@@ -19,9 +19,6 @@ import {
 export type { EarlyPlayReason, EarlyPlayState, EarlyPlayStatus } from "./earlyPlayLogic";
 export { earlyPlayPositionKey } from "./earlyPlayLogic";
 
-export function supportsEarlyHevc(): boolean {
-  return canDecodeHevc(document.createElement("video"), typeof MediaSource === "undefined" ? undefined : MediaSource);
-}
 export const earlyReasonMessage = (code: EarlyPlayReason | undefined, locale: string) => reasonMessage(code, locale);
 export const mediaErrorMessage = (errorCode: number, locale: string) => mediaMessage(errorCode, locale);
 
@@ -96,7 +93,6 @@ export function EarlyPlay({ code, locale, compact = false, previewState, preview
       setError(previewState === "notAvailable" ? probeMessage({ kind: "gone" }, locale) : "");
       return;
     }
-    setSupported(supportsEarlyHevc());
     void refresh();
     const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(timer);
@@ -199,10 +195,13 @@ export function EarlyPlay({ code, locale, compact = false, previewState, preview
           </button>
         )}
       </div>}
-      {current.state === "early" && supported === false && <p className="text-xs leading-5 text-muted-text" data-testid="early-play-unsupported">
+      {current.state === "early" && !previewState && <p className="text-xs leading-5 text-muted-text" data-testid="early-play-storage-preparing">
+        {ar ? "الفيديو قيد التجهيز، ارجع بعد شوي." : "This video is being prepared, check back soon."}
+      </p>}
+      {current.state === "early" && previewState && supported === false && <p className="text-xs leading-5 text-muted-text" data-testid="early-play-unsupported">
         {probeMessage({ kind: "unsupported" }, locale)}
       </p>}
-      {current.state === "early" && supported && (!open ? (
+      {current.state === "early" && previewState && supported && (!open ? (
         <button type="button" onClick={openPlayer}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-floodlight px-4 text-sm font-bold text-void" data-testid="early-play-open">
           <Play className="h-4 w-4 fill-current" />{ar ? "شوف هلّق — النسخة المبكرة" : "Watch now — early version"}

@@ -71,8 +71,7 @@ import {
 } from "../lib/optionalMatchTeamSpans";
 import { setGoalVote } from "../lib/goalReview";
 import { loadRecordingPlay } from "../lib/matchPlayLoad";
-import { browserVideoUrl } from "../lib/checkDeck";
-import { isStreamlessStorageVideoUrl, streamlessStoragePlaylistUrl } from "../lib/uhdPlayback";
+import { storagePlaybackMasterPlaylistUrl } from "../lib/uhdPlayback";
 import { REEL, reelCards, reelWindow, type ReelPlay, type ReelRecording } from "../lib/goalReel";
 import { momentReelCards, type MomentInput } from "../lib/momentReel";
 import { parseRecordingDuration } from "./userClips";
@@ -760,28 +759,24 @@ router.get("/m/:code/goals/reel", async (req, res): Promise<void> => {
       const play = await loadRecordingPlay(row.id);
       if (!play) continue;
       plays.set(row.id, { manifest: play.manifest, ball: play.sidecars.flatMap((sc) => sc?.ball ?? []) });
-      const directUrl = isStreamlessStorageVideoUrl(row.videoUrl)
-        ? await streamlessStoragePlaylistUrl(row.videoUrl)
-        : browserVideoUrl(row.videoUrl);
+      const directUrl = await storagePlaybackMasterPlaylistUrl(row.videoUrl);
       if (directUrl) recordings.push({ recordingId: row.id, videoUrl: directUrl, srcW: play.manifest.width, srcH: play.manifest.height });
     }
     const cards = reelCards(replay.review, plays);
     const raw = new Map(rows.map((row) => [row.id, row.videoUrl]));
-    // Resolve one direct H.264/4K playlist per Storage recording. Every card
-    // remains a seek window on the original CDN recording; no cuts are made.
+      // Resolve one Storage master playlist per recording. Every card remains
+      // a seek window on the original recording; no cuts are made.
     const streamlessSources = new Map<number, Promise<string | null>>();
     for (const card of cards) {
       const videoUrl = raw.get(card.recordingId);
-      if (videoUrl && isStreamlessStorageVideoUrl(videoUrl) && !streamlessSources.has(card.recordingId)) {
-        streamlessSources.set(card.recordingId, streamlessStoragePlaylistUrl(videoUrl));
+      if (videoUrl && !streamlessSources.has(card.recordingId)) {
+        streamlessSources.set(card.recordingId, storagePlaybackMasterPlaylistUrl(videoUrl));
       }
     }
     const clips = await Promise.all(cards.map(async (card) => {
       const videoUrl = raw.get(card.recordingId);
       if (!videoUrl) return null;
-      const url = isStreamlessStorageVideoUrl(videoUrl)
-        ? await streamlessSources.get(card.recordingId)
-        : browserVideoUrl(videoUrl);
+      const url = await streamlessSources.get(card.recordingId);
       return url ? { url, offset: 0, type: "hls" as const, start: card.start, end: card.end } : null;
     }));
     res.json({
@@ -842,9 +837,7 @@ router.get("/m/:code/goals/reel/clip", async (req, res): Promise<void> => {
   const found = await reelClipRequest(req, res);
   if (!found) return;
   const { videoUrl, win } = found;
-  const url = isStreamlessStorageVideoUrl(videoUrl)
-    ? await streamlessStoragePlaylistUrl(videoUrl)
-    : browserVideoUrl(videoUrl);
+  const url = await storagePlaybackMasterPlaylistUrl(videoUrl);
   if (!url) {
     res.status(503).json({ error: "No direct CDN playlist is available for this recording" });
     return;
@@ -912,16 +905,14 @@ router.get("/m/:code/moments/reel", async (req, res): Promise<void> => {
     const streamlessSources = new Map<number, Promise<string | null>>();
     for (const card of cards) {
       const videoUrl = videoUrls.get(card.recordingId);
-      if (videoUrl && isStreamlessStorageVideoUrl(videoUrl) && !streamlessSources.has(card.recordingId)) {
-        streamlessSources.set(card.recordingId, streamlessStoragePlaylistUrl(videoUrl));
+      if (videoUrl && !streamlessSources.has(card.recordingId)) {
+        streamlessSources.set(card.recordingId, storagePlaybackMasterPlaylistUrl(videoUrl));
       }
     }
     const clips = await Promise.all(cards.map(async (card) => {
       const videoUrl = videoUrls.get(card.recordingId);
       if (!videoUrl) return null;
-      const url = isStreamlessStorageVideoUrl(videoUrl)
-        ? await streamlessSources.get(card.recordingId)
-        : browserVideoUrl(videoUrl);
+      const url = await streamlessSources.get(card.recordingId);
       return url ? { url, offset: 0, type: "hls" as const, start: card.start, end: card.end } : null;
     }));
     res.json({ recordings, cards: cards.map((card, k) => ({ ...card, clip: clips[k] })) });
@@ -951,9 +942,7 @@ router.get("/m/:code/moments/reel/clip", async (req, res): Promise<void> => {
       res.status(404).json({ error: "That moment is not yours in this match" });
       return;
     }
-    const url = isStreamlessStorageVideoUrl(videoUrl)
-      ? await streamlessStoragePlaylistUrl(videoUrl)
-      : browserVideoUrl(videoUrl);
+    const url = await storagePlaybackMasterPlaylistUrl(videoUrl);
     if (!url) {
       res.status(503).json({ error: "No direct CDN playlist is available for this recording" });
       return;
@@ -1082,15 +1071,13 @@ router.post("/m/:code/moments/footage", async (req, res): Promise<void> => {
     const tiles: Record<string, { url: string | null; focus: ReturnType<typeof tileFocus>; type?: "hls"; offset?: number; start?: number; end?: number }> = {};
     const streamlessSources = new Map<number, Promise<string | null>>();
     for (const { source } of reach.values()) {
-      if (isStreamlessStorageVideoUrl(source.videoUrl) && !streamlessSources.has(source.piece.recordingId)) {
-        streamlessSources.set(source.piece.recordingId, streamlessStoragePlaylistUrl(source.videoUrl));
+      if (!streamlessSources.has(source.piece.recordingId)) {
+        streamlessSources.set(source.piece.recordingId, storagePlaybackMasterPlaylistUrl(source.videoUrl));
       }
     }
     await Promise.all([...reach.entries()].map(async ([id, { source, k }]) => {
       const w = tileWindow(k);
-      const url = isStreamlessStorageVideoUrl(source.videoUrl)
-        ? await streamlessSources.get(source.piece.recordingId)
-        : browserVideoUrl(source.videoUrl);
+      const url = await streamlessSources.get(source.piece.recordingId);
       tiles[id] = {
         url: url ?? null,
         focus: tileFocus(source.ball, source.manifest, k, source.manifest.videoStartSeconds ?? 0),
@@ -1133,9 +1120,7 @@ router.get("/m/:code/moments/tile", async (req, res): Promise<void> => {
   const w = tileWindow(k);
   const focus = tileFocus(source.ball, source.manifest, k, source.manifest.videoStartSeconds ?? 0);
   try {
-    const url = isStreamlessStorageVideoUrl(source.videoUrl)
-      ? await streamlessStoragePlaylistUrl(source.videoUrl)
-      : browserVideoUrl(source.videoUrl);
+    const url = await storagePlaybackMasterPlaylistUrl(source.videoUrl);
     if (!url) {
       res.status(503).json({ error: "No direct CDN playlist is available for this recording" });
       return;

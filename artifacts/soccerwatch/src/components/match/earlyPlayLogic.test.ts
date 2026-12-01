@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  HEVC_TYPE, canDecodeHevc, initialSource, interpretProbe, loadKey, mediaMessage, offlineMessage,
+  initialSource, interpretProbe, loadKey, mediaMessage, offlineMessage,
   onFirstFrameTimeout, onStall, planForMediaError, pollFailedMessage, probeMessage, reasonMessage,
   savedPosition, showCard, sourceUrl, stallMessage,
   type EarlyPlayReason, type EarlyPlayStatus, type ProbeOutcome,
@@ -10,29 +10,6 @@ const STREAM = "/api/matches/ABC123/early-play/video";
 const DIRECT = "https://vz-03425ccd-3d0.b-cdn.net/5f83ad1e/original";
 const early = (over: Partial<EarlyPlayStatus> = {}): EarlyPlayStatus => ({ state: "early", streamUrl: STREAM, encodeProgress: 12, ...over });
 const ARABIC = /[؀-ۿ]/;
-
-describe("HEVC capability gate", () => {
-  it("uses the exact hvc1 Level 5.0 type string", () => {
-    expect(HEVC_TYPE).toBe('video/mp4; codecs="hvc1.1.6.L150.B0"');
-  });
-  it.each(["probably", "maybe"])("canPlayType %s → yes", (answer) => {
-    expect(canDecodeHevc({ canPlayType: () => answer }, undefined)).toBe(true);
-  });
-  it("canPlayType empty and no MediaSource → no", () => {
-    expect(canDecodeHevc({ canPlayType: () => "" }, undefined)).toBe(false);
-  });
-  it("canPlayType empty but MediaSource supports it → yes", () => {
-    expect(canDecodeHevc({ canPlayType: () => "" }, { isTypeSupported: () => true })).toBe(true);
-  });
-  it("canPlayType empty and MediaSource says no → no", () => {
-    expect(canDecodeHevc({ canPlayType: () => "" }, { isTypeSupported: () => false })).toBe(false);
-  });
-  it("engines that throw on the codec string count as unsupported, not as a crash", () => {
-    const throwing = { canPlayType: () => { throw new Error("bad"); } };
-    expect(canDecodeHevc(throwing, { isTypeSupported: () => { throw new Error("bad"); } })).toBe(false);
-    expect(canDecodeHevc(throwing, { isTypeSupported: () => true })).toBe(true);
-  });
-});
 
 describe("card visibility", () => {
   it("hidden before the first status, when ready, and when an admin turned it off", () => {

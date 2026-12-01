@@ -9,9 +9,7 @@ import { canViewBunnyVideo, extractBunnyVideoId } from "../lib/publicFootage";
 import { storagePullZoneBase } from "../lib/bunny";
 import {
   getStoragePlaylist,
-  getUhdPlaylist,
   normalizeUhdVideoGuid,
-  storageH264Or4kSource,
   storageRenditionPlaylistUrl,
 } from "../lib/uhdPlayback";
 
@@ -70,25 +68,12 @@ router.get("/hls-proxy/storage/:videoGuid/:rendition.m3u8", async (req, res): Pr
   }
 
   try {
-    let playlistUrl: string;
-    if (rawRendition === "h264") {
-      // H.264 is preferred; the direct 4K playlist is used only when H.264 is
-      // absent. No 8K URL is ever offered for Storage recordings.
-      const source = await storageH264Or4kSource(guid);
-      if (!source) {
-        res.status(404).type("text/plain").send("H.264 or 4K recording not found");
-        return;
-      }
-      playlistUrl = source.url;
-    } else {
-      const playlist = await getStoragePlaylist(guid, "4k");
-      if (!playlist) {
-        res.status(404).type("text/plain").send("4K recording not found");
-        return;
-      }
-      playlistUrl = storageRenditionPlaylistUrl(guid, "4k");
+    const playlist = await getStoragePlaylist(guid, "play");
+    if (!playlist) {
+      res.status(404).type("text/plain").send("Storage playback playlist not found");
+      return;
     }
-    redirectToCdn(res, playlistUrl);
+    redirectToCdn(res, storageRenditionPlaylistUrl(guid, "play"));
   } catch (error) {
     req.log?.warn({ err: error, videoGuid: guid, rendition: rawRendition }, "Bunny Storage playlist check failed");
     res.status(502).type("text/plain").send("Recording unavailable");
@@ -104,15 +89,15 @@ router.get("/hls-proxy/uhd/:videoGuid.m3u8", async (req, res): Promise<void> => 
   }
 
   try {
-    const playlist = await getUhdPlaylist(guid);
+    const playlist = await getStoragePlaylist(guid, "play");
     if (!playlist) {
-      res.status(404).type("text/plain").send("4K recording not found");
+      res.status(404).type("text/plain").send("Storage playback playlist not found");
       return;
     }
-    redirectToCdn(res, storageRenditionPlaylistUrl(guid, "4k"));
+    redirectToCdn(res, storageRenditionPlaylistUrl(guid, "play"));
   } catch (error) {
-    req.log?.warn({ err: error, videoGuid: guid }, "Bunny Storage 4K playlist check failed");
-    res.status(502).type("text/plain").send("4K recording unavailable");
+    req.log?.warn({ err: error, videoGuid: guid }, "Bunny Storage playback playlist check failed");
+    res.status(502).type("text/plain").send("Storage recording unavailable");
   }
 });
 
@@ -125,6 +110,21 @@ router.get("/hls-proxy/manifest", async (req, res): Promise<void> => {
   if (!await isAuthorizedMediaRequest(req, raw)) {
     res.status(404).send("Media not found");
     return;
+  }
+  const videoGuid = normalizeUhdVideoGuid(extractBunnyVideoId(raw));
+  if (videoGuid) {
+    try {
+      if (!await getStoragePlaylist(videoGuid, "play")) {
+        res.status(404).type("text/plain").send("Storage playback playlist not found");
+        return;
+      }
+      redirectToCdn(res, storageRenditionPlaylistUrl(videoGuid, "play"));
+      return;
+    } catch (error) {
+      req.log?.warn({ err: error, videoGuid }, "Bunny Storage playback playlist check failed");
+      res.status(502).type("text/plain").send("Storage recording unavailable");
+      return;
+    }
   }
   redirectToCdn(res, raw);
 });

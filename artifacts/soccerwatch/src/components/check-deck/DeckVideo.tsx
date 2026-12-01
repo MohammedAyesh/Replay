@@ -1,13 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
 import type { DeckCard, FocusPoint } from "@/lib/check-deck";
 import {
-  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
-  markStorageMirrorPlaybackFailed,
+  reloadStorageHlsAt,
   StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
 
 /**
@@ -88,6 +88,7 @@ export const DeckVideo = memo(function DeckVideo({
   const frameRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<DeckVideoState>("loading");
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
   const hlsRef = useRef<Hls | null>(null);
   const activeRef = useRef(active);
   const loadRef = useRef(load);
@@ -151,7 +152,14 @@ export const DeckVideo = memo(function DeckVideo({
         });
         hls = instance;
         hlsRef.current = instance;
-        if (activeStorageSource) fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
+        if (activeStorageSource) {
+          fallbackRecovery?.setRecoveryCallback(
+            () => instance.recoverMediaError(),
+            () => instance.swapAudioCodec(),
+            (snapshot) => reloadStorageHlsAt(instance, source, video, snapshot),
+          );
+          configureStorageRecordingHls(instance, video);
+        }
         instance.on(Hls.Events.ERROR, (_e, data) => {
           if (cancelled || hls !== instance) return;
           const details = String(data.details ?? "");
@@ -163,7 +171,12 @@ export const DeckVideo = memo(function DeckVideo({
             details,
           });
           if (activeStorageSource) {
-            fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
+            fallbackRecovery?.handleFatal(
+              data,
+              () => instance.recoverMediaError(),
+              () => instance.swapAudioCodec(),
+              (snapshot) => reloadStorageHlsAt(instance, source, video, snapshot),
+            );
             return;
           }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) instance.recoverMediaError();
@@ -172,16 +185,6 @@ export const DeckVideo = memo(function DeckVideo({
         instance.on(Hls.Events.FRAG_BUFFERED, ready);
         instance.on(Hls.Events.MANIFEST_PARSED, () => {
           if (hls !== instance) return;
-          const levels = instance.levels ?? [];
-          if (levels.length > 1) {
-            let pick = 0;
-            levels.forEach((level, index) => {
-              const h = level.height || 0, best = levels[pick].height || 0;
-              if ((h >= MIN_LEVEL_HEIGHT && (best < MIN_LEVEL_HEIGHT || h < best)) || (best < MIN_LEVEL_HEIGHT && h > best)) pick = index;
-            });
-            instance.startLevel = pick;
-            instance.loadLevel = pick;
-          }
           instance.startLoad(startPosition);
           if (Math.abs(video.currentTime - startPosition) > 0.25) video.currentTime = startPosition;
           attaching = false;
@@ -213,32 +216,30 @@ export const DeckVideo = memo(function DeckVideo({
       if (!done) set("failed");
     }, 20_000);
     const candidate = storageMirrorCandidateForUrl(url);
-    const hevcSupported = Boolean(candidate && supportsHevcPlayback(video));
-    void (candidate && hevcSupported && !isStorageFallbackRemembered(candidate)
-      ? isStorageMirrorPlaylistAvailable(candidate)
-      : Promise.resolve(false)).then((available) => {
+    if (!candidate) {
+      setStorageUnavailable(true);
+      set("failed");
+      return () => {
+        cancelled = true;
+        if (failTimer !== null) window.clearTimeout(failTimer);
+      };
+    }
+    void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
       if (cancelled) return;
+      if (!available) {
+        setStorageUnavailable(true);
+        set("failed");
+        return;
+      }
       activeStorageSource = available;
       if (available && candidate) {
-        fallbackRecovery = new StorageFallbackRecovery(video, candidate, (snapshot) => {
-          activeStorageSource = false;
-          markStorageMirrorPlaybackFailed(candidate);
-          console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
-          attaching = false;
-          const restoreAfterLoad = () => {
-            video.playbackRate = snapshot.playbackRate;
-            if (!snapshot.paused && activeRef.current) void video.play().catch(() => undefined);
-            else video.pause();
-          };
-          video.addEventListener("loadedmetadata", restoreAfterLoad, { once: true });
-          attach(url, snapshot.currentTime);
-        });
+        fallbackRecovery = new StorageFallbackRecovery(video, candidate);
       }
       console.info("[RecordingPlayback] Source selected", {
-        videoId: available ? candidate?.videoId ?? undefined : undefined,
-        source: available ? "Storage original (HEVC)" : "Bunny Stream",
+        videoId: candidate.videoId ?? undefined,
+        source: "Storage play.m3u8",
       });
-      attach(available ? candidate!.url : url, start);
+      attach(candidate.url, start);
     });
     return () => {
       cancelled = true;
@@ -348,6 +349,11 @@ export const DeckVideo = memo(function DeckVideo({
       {!shown && (
         <div className="field-pattern absolute inset-0">
           <div className="absolute inset-0 animate-pulse bg-white/[.03]" />
+          {storageUnavailable && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/80 px-4 text-center text-xs text-white">
+              {storagePlaybackMessage(document.documentElement.lang)}
+            </div>
+          )}
         </div>
       )}
       <div ref={ringRef} className="pointer-events-none absolute left-0 top-0 rounded-full border-[2.5px]" style={{ borderColor: ringColor, opacity: shown ? 1 : 0 }}>

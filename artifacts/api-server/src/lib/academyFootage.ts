@@ -418,9 +418,7 @@ export async function attachAcademyRecordingsForFootageRequest(
   // booking (academyId null) never attaches to any academy.
   const requestAcademyId = request.academyId;
   if (!videoId || requestAcademyId === null) return;
-  const playbackUrl = streamless
-    ? storageRenditionPlaylistUrl(videoId, "8k")
-    : storageRenditionPlaylistUrl(videoId, "play");
+  const playbackUrl = storageRenditionPlaylistUrl(videoId, "play");
   const attached: Array<{ academyId: number; sessionId: number; recordingId: number }> = [];
   await db.transaction(async (tx) => {
     // Serialize duplicate completion callbacks across API replicas without a

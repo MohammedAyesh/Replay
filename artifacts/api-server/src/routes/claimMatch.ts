@@ -65,7 +65,7 @@ import {
 import { getBunnyProxiedPlaybackUrl } from "../lib/bunny";
 import { logger } from "../lib/logger";
 import { extractBunnyVideoId } from "../lib/publicFootage";
-import { isStreamlessStorageVideoUrl, streamlessStoragePlaylistUrl } from "../lib/uhdPlayback";
+import { storagePlaybackMasterPlaylistUrl } from "../lib/uhdPlayback";
 import { invalidateMatchStatsCacheForRecording } from "../lib/matchStatsCache";
 import { queueMatchStatsCacheForRecording } from "../lib/matchStatsCacheJobs";
 import {
@@ -1128,9 +1128,7 @@ async function toRecording(
   recording: typeof recordingsTable.$inferSelect,
   fieldName: string | null,
 ) {
-  const clientVideoUrl = isStreamlessStorageVideoUrl(recording.videoUrl)
-    ? await streamlessStoragePlaylistUrl(recording.videoUrl)
-    : recording.videoUrl;
+  const clientVideoUrl = await storagePlaybackMasterPlaylistUrl(recording.videoUrl);
   return {
     id: recording.id,
     fieldId: recording.fieldId,
@@ -1139,7 +1137,7 @@ async function toRecording(
     timeSlot: recording.timeSlot,
     duration: recording.duration,
     score: recording.score ?? null,
-    videoUrl: clientVideoUrl ?? recording.videoUrl,
+    videoUrl: clientVideoUrl,
     // The direct source is already H.264, or 4K only when H.264 is missing.
     uhdPlaybackUrl: null,
     highlightMoment: recording.highlightMoment ?? null,

@@ -88,7 +88,7 @@ beforeAll(async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any, init?: any) => {
     const url = typeof input === "string" ? input : input.url;
     if (url.includes("video.bunnycdn.com")) bunnyStreamRequests.push(url);
-    const storagePlaylist = url.match(/^https:\/\/fake-pullzone\.local\/vod\/[^/]+\/(8k|4k|h264)\.m3u8$/);
+    const storagePlaylist = url.match(/^https:\/\/fake-pullzone\.local\/vod\/[^/]+\/(play|8k|4k|h264)\.m3u8$/);
     if (storagePlaylist) {
       const rendition = storagePlaylist[1];
       return new Response(`#EXTM3U\n#EXT-X-MAP:URI=\"${rendition}.mp4\"\n#EXTINF:12,\n${rendition}.mp4\n`, {
@@ -244,7 +244,7 @@ beforeAll(async () => {
       endLocal: "2026-09-21 10:15",
       requestedSeconds: 900,
       status: "ready",
-      videoId: "private-video-guid",
+      videoId: "33333333-3333-4333-8333-333333333333",
       shareToken: "0123456789abcdef0123456789abcdef",
       shareExpiresAt: new Date(now.getTime() + 60 * 60 * 1000),
     },
@@ -475,10 +475,14 @@ describe("path prefixes", () => {
     const page = await request(app).get(`/api/w/${ownerToken}`);
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toMatch(/text\/html/);
+    expect(page.text).toContain("startLevel: 0");
+    expect(page.text).toContain("Storage play.m3u8");
+    expect(page.text).not.toContain("canDecodeUhd");
+    expect(page.text).not.toContain("Bunny Stream");
 
     const manifest = await request(app).get(`/api/w/${ownerToken}/manifest.m3u8`).redirects(0);
     expect(manifest.status).toBe(302);
-    expect(manifest.headers.location).toBe("https://private-cdn.local/private-video-guid/playlist.m3u8");
+    expect(manifest.headers.location).toBe("https://fake-cdn.b-cdn.net/vod/33333333-3333-4333-8333-333333333333/play.m3u8");
   });
 
   it("escapes the /api no-store block even when served under /api", async () => {
@@ -596,10 +600,11 @@ describe("public owner watch links", () => {
     expect(res.text).not.toContain("private-video-guid");
     expect(res.text).not.toContain("private-cdn.local");
     expect(res.text).toContain("quality-toggle");
-    expect(res.text).toContain(`/w/${token}/4k.m3u8`);
-    expect(res.text).toContain("replay.playback-quality");
-    expect(res.text).toContain("Switched to HD for smoother playback");
-    expect(res.text).toContain("حوّلنا لـ HD عشان يمشي الفيديو أسلس");
+    expect(res.text).toContain(`/w/${token}/manifest.m3u8`);
+    expect(res.text).toContain("startLevel: 0");
+    expect(res.text).toContain("Storage play.m3u8");
+    expect(res.text).toContain("This video is being prepared, check back soon.");
+    expect(res.text).not.toContain("Bunny Stream");
   });
 
   it("returns active owner-share metadata as JSON", async () => {
@@ -650,8 +655,8 @@ describe("public owner watch links", () => {
       expect(direct.status).toBe(200);
       expect(direct.headers["cache-control"]).toBe("no-store");
       expect(direct.body).toEqual({
-        fourKUrl: `https://fake-pullzone.local/vod/${guid}/4k.m3u8`,
-        h264Url: `https://fake-pullzone.local/vod/${guid}/h264.m3u8`,
+        fourKUrl: `https://fake-pullzone.local/vod/${guid}/play.m3u8`,
+        h264Url: `https://fake-pullzone.local/vod/${guid}/play.m3u8`,
       });
       expect(JSON.stringify(direct.body)).not.toContain("8k");
 
@@ -666,7 +671,7 @@ describe("public owner watch links", () => {
     }
   });
 
-  it("redirects to the original 4K playlist only through an active owner-share token", async () => {
+  it("redirects legacy rendition URLs to the Storage playback master only through an active owner-share token", async () => {
     const guid = "33333333-3333-4333-8333-333333333333";
     const oldPullZone = process.env.BUNNY_REEL_CDN_URL;
     process.env.BUNNY_REEL_CDN_URL = "https://fake-pullzone.local";
@@ -676,7 +681,7 @@ describe("public owner watch links", () => {
     try {
       const playlist = await request(app).get(`/w/${token}/4k.m3u8`).redirects(0);
       expect(playlist.status).toBe(302);
-      expect(playlist.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/4k.m3u8`);
+      expect(playlist.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/play.m3u8`);
 
       const media = await request(app).get(`/w/${token}/4k.mp4`).redirects(0);
       expect(media.status).toBe(302);
@@ -688,14 +693,14 @@ describe("public owner watch links", () => {
       expect(vi.mocked(globalThis.fetch).mock.calls).toHaveLength(before);
     } finally {
       await db.update(footageRequestsTable)
-        .set({ videoId: "private-video-guid" })
+        .set({ videoId: "33333333-3333-4333-8333-333333333333" })
         .where(eq(footageRequestsTable.id, ownerRequestIds[0]));
       if (oldPullZone === undefined) delete process.env.BUNNY_REEL_CDN_URL;
       else process.env.BUNNY_REEL_CDN_URL = oldPullZone;
     }
   });
 
-  it("uses direct H.264 first for streamless shares and never exposes 8K", async () => {
+  it("uses the Storage playback master for streamless shares and never exposes 8K", async () => {
     const guid = "44444444-4444-4444-8444-444444444444";
     const token = `s-${"a".repeat(32)}`;
     const original = await db.select({
@@ -716,10 +721,10 @@ describe("public owner watch links", () => {
       expect((await request(app).get(`/w/${token}/8k.mp4`)).status).toBe(404);
       const h264 = await request(app).get(`/w/${token}/h264.m3u8`).redirects(0);
       expect(h264.status).toBe(302);
-      expect(h264.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/h264.m3u8`);
+      expect(h264.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/play.m3u8`);
       const manifest = await request(app).get(`/w/${token}/manifest.m3u8`).redirects(0);
       expect(manifest.status).toBe(302);
-      expect(manifest.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/h264.m3u8`);
+      expect(manifest.headers.location).toBe(`https://fake-pullzone.local/vod/${guid}/play.m3u8`);
 
       const poster = await request(app).get(`/w/${token}/poster.jpg`);
       expect(poster.status).toBe(200);
@@ -742,12 +747,12 @@ describe("public owner watch links", () => {
     expect(res.text).toContain("هذا الرابط لم يعد متاحاً.");
   });
 
-  it("redirects owner playback to Bunny regardless of the page referer", async () => {
+  it("redirects owner playback to Storage regardless of the page referer", async () => {
     const direct = await request(app)
       .get(`/w/${token}/manifest.m3u8?direct=1`)
       .set("Referer", `https://replayjo.com/w/${token}`);
     expect(direct.status).toBe(302);
-    expect(direct.headers.location).toBe("https://private-cdn.local/private-video-guid/playlist.m3u8");
+    expect(direct.headers.location).toBe("https://fake-cdn.b-cdn.net/vod/33333333-3333-4333-8333-333333333333/play.m3u8");
   });
 
   it("does not redirect a revoked owner-share token to Bunny", async () => {

@@ -1,10 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import type { UserClip } from "@workspace/api-client-react";
-import { capPlaybackQuality } from "@/lib/hlsQuality";
+import { capPlaybackQuality, configureStorageRecordingHls } from "@/lib/hlsQuality";
 import { applyFrameToVideo, frameToVideoStyle, interpolateFrame, type CropKeyframe } from "@/lib/cropFrame";
 import { momentPlayback } from "@/lib/moment-deck";
-import { useStorageMirrorPlayback } from "@/lib/recordingPlayback";
+import { reloadStorageHlsAt, storagePlaybackMessage, useStorageMirrorPlayback } from "@/lib/recordingPlayback";
 
 export type MomentVideoState = "loading" | "ready" | "failed";
 
@@ -46,11 +46,15 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
       if (!source) set("failed");
       return;
     }
+    if (source.kind === "stream" && recordedPlayback.unavailable) {
+      set("failed");
+      return;
+    }
     set("loading");
     const onReady = () => set("ready");
     const onError = () => {
       if (recordedPlayback.usingStorage) {
-        recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
+        set("failed");
         return;
       }
       console.error("[MomentVideo] Direct video source failed", { url: source.url, status: video.error?.code ?? null });
@@ -83,8 +87,15 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
       video.addEventListener("durationchange", seek);
       if (Hls.isSupported()) {
         hls = new Hls({ enableWorker: false, maxBufferLength: 20 });
-        recordedPlayback.setRecoveryCallback(() => hls?.recoverMediaError());
-        capPlaybackQuality(hls);
+        const candidate = recordedPlayback.candidate;
+        if (candidate && recordedPlayback.usingStorage) {
+          recordedPlayback.setRecoveryCallback(
+            () => hls?.recoverMediaError(),
+            () => hls?.swapAudioCodec(),
+            (snapshot) => hls && reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+          );
+          configureStorageRecordingHls(hls, video);
+        } else capPlaybackQuality(hls);
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           console.error("[MomentVideo] Direct CDN playback failed", {
@@ -94,7 +105,12 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
             details: data.details,
           });
           if (recordedPlayback.usingStorage) {
-            recordedPlayback.handleHlsFatal(data, () => hls?.recoverMediaError());
+            recordedPlayback.handleHlsFatal(
+              data,
+              () => hls?.recoverMediaError(),
+              () => hls?.swapAudioCodec(),
+              (snapshot) => hls && reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+            );
             return;
           }
           set("failed");
@@ -120,7 +136,7 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, source, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, clip.id]);
+  }, [load, source, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.unavailable, recordedPlayback.usingStorage, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, clip.id]);
 
   // Play the card on top, hold the others on their first frame.
   useEffect(() => {
@@ -168,6 +184,11 @@ export const MomentVideo = memo(function MomentVideo({ clip, active, load, onSta
         disablePictureInPicture
         aria-hidden="true"
       />
+      {recordedPlayback.unavailable && source?.kind === "stream" && (
+        <div role="status" className="absolute inset-0 z-10 flex items-center justify-center bg-black/80 px-5 text-center text-sm text-white">
+          {storagePlaybackMessage(document.documentElement.lang)}
+        </div>
+      )}
     </div>
   );
 });

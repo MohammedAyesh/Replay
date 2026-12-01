@@ -4,6 +4,13 @@ import Hls from "hls.js";
 import { framingWindow, type BallTrailSample, type SceneLayer } from "@workspace/api-zod";
 import { BallTrailOverlay } from "@/components/clip-player/BallTrailOverlay";
 import { framedVideoStyle } from "@/lib/creative-framing";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
+import {
+  reloadStorageHlsAt,
+  storageMirrorCandidateForUrl,
+  storagePlaybackMessage,
+  useStorageMirrorPlayback,
+} from "@/lib/recordingPlayback";
 import { sourceTimeAt, videoParts } from "./layout";
 import { roundRectPath } from "./shapes";
 
@@ -65,6 +72,9 @@ export function VideoView({ layer, url, timeMs, playing, blurPx = 0, trail = nul
   const ref = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [sourceMs, setSourceMs] = useState<number | null>(null);
+  const isFullRecording = Boolean(url && storageMirrorCandidateForUrl(url));
+  const recordedPlayback = useStorageMirrorPlayback(url ?? "", ref, isFullRecording);
+  const playbackUrl = isFullRecording ? recordedPlayback.url : url;
   const windowMs = (layer.endMs ?? Number.POSITIVE_INFINITY) - (layer.startMs ?? 0);
   const parts = useMemo(
     () => videoParts(layer, sourceMs, Number.isFinite(windowMs) ? windowMs : 60_000),
@@ -73,37 +83,57 @@ export function VideoView({ layer, url, timeMs, playing, blurPx = 0, trail = nul
 
   useEffect(() => {
     const video = ref.current;
-    if (!video || !url) return;
+    if (!video || !playbackUrl || recordedPlayback.checking || recordedPlayback.unavailable) return;
     let hls: Hls | null = null;
-    const isHls = /\.m3u8(?:$|[?#])/i.test(url);
+    const isHls = /\.m3u8(?:$|[?#])/i.test(playbackUrl);
     if (isHls && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true, startPosition: -1 });
+      hls = new Hls({ enableWorker: true, startLevel: isFullRecording ? 0 : -1, startPosition: -1 });
+      if (recordedPlayback.usingStorage && recordedPlayback.candidate) {
+        configureStorageRecordingHls(hls, video);
+        recordedPlayback.setRecoveryCallback(
+          () => hls?.recoverMediaError(),
+          () => hls?.swapAudioCodec(),
+          (snapshot) => hls && reloadStorageHlsAt(hls, playbackUrl, video, snapshot),
+        );
+      }
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
         console.error("[CreativeVideoView] Direct CDN playback failed", {
-          playlistUrl: url,
+          playlistUrl: playbackUrl,
           requestUrl: data.frag?.url ?? data.url,
           status: data.response?.code ?? null,
           details: data.details,
         });
+        if (recordedPlayback.usingStorage) {
+          recordedPlayback.handleHlsFatal(
+            data,
+            () => hls?.recoverMediaError(),
+            () => hls?.swapAudioCodec(),
+            (snapshot) => hls && reloadStorageHlsAt(hls, playbackUrl, video, snapshot),
+          );
+          return;
+        }
         setFailed(url);
       });
       hls.attachMedia(video);
-      hls.on(Hls.Events.MEDIA_ATTACHED, () => hls?.loadSource(url));
+      hls.on(Hls.Events.MEDIA_ATTACHED, () => hls?.loadSource(playbackUrl));
     } else {
-      video.src = url;
+      video.src = playbackUrl;
     }
     return () => {
       hls?.destroy();
+      recordedPlayback.setRecoveryCallback(undefined);
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
-  }, [url]);
+  }, [playbackUrl, isFullRecording, recordedPlayback.checking, recordedPlayback.unavailable,
+    recordedPlayback.usingStorage, recordedPlayback.candidate, recordedPlayback.handleHlsFatal,
+    recordedPlayback.setRecoveryCallback]);
 
   useEffect(() => {
     const v = ref.current;
-    if (!v || !url) return;
+    if (!v || !playbackUrl || recordedPlayback.checking || recordedPlayback.unavailable) return;
     const at = sourceTimeAt(parts, timeMs - (layer.startMs ?? 0));
     const expected = at.srcMs / 1000;
     const active = playing && !at.ended && timeMs >= (layer.startMs ?? 0);
@@ -121,7 +151,7 @@ export function VideoView({ layer, url, timeMs, playing, blurPx = 0, trail = nul
       if (!v.paused) v.pause();
       if (Math.abs(v.currentTime - expected) > 0.04 && v.readyState >= 1) v.currentTime = expected;
     }
-  }, [timeMs, playing, parts, url, layer.startMs]);
+  }, [timeMs, playing, parts, playbackUrl, layer.startMs, recordedPlayback.checking, recordedPlayback.unavailable]);
 
   // A framed layer: a moving window of the panorama fills the box. Set on the
   // element each frame (not through React) so the camera moves smoothly.
@@ -139,9 +169,16 @@ export function VideoView({ layer, url, timeMs, playing, blurPx = 0, trail = nul
     };
     raf = requestAnimationFrame(place);
     return () => cancelAnimationFrame(raf);
-  }, [framing, boxAspect, url]);
+  }, [framing, boxAspect, playbackUrl]);
 
-  if (!url || failed === url) return <MediaPlaceholder layer={layer} />;
+  if (!url || failed === url || recordedPlayback.unavailable) {
+    if (recordedPlayback.unavailable && isFullRecording) {
+      return <div role="status" className="absolute inset-0 grid place-items-center bg-black/80 p-3 text-center text-sm text-white">
+        {storagePlaybackMessage(document.documentElement.lang)}
+      </div>;
+    }
+    return <MediaPlaceholder layer={layer} />;
+  }
   return (
     <div className="absolute inset-0 overflow-hidden" style={blurPx > 0 ? { filter: `blur(${blurPx}px)` } : undefined}>
       <video ref={ref} muted={layer.muted || !playing} playsInline preload="auto" disablePictureInPicture

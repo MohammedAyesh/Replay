@@ -26,13 +26,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { capPlaybackQuality } from "../lib/hlsQuality";
+import { capPlaybackQuality, configureStorageRecordingHls } from "../lib/hlsQuality";
 import {
-  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
+  reloadStorageHlsAt,
   StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
 import {
   Expand,
@@ -230,9 +230,7 @@ function useBunnyHls(
         const candidate = storageMirrorCandidateForUrl(url);
         if (candidate) {
           fallbackRecovery?.dispose();
-          fallbackRecovery = new StorageFallbackRecovery(video, candidate, (snapshot) => {
-            fallbackFromStorage(hls, snapshot);
-          });
+          fallbackRecovery = new StorageFallbackRecovery(video, candidate);
         }
       }
       if (sourceUrl.includes(".m3u8") && Hls.isSupported()) {
@@ -243,9 +241,15 @@ function useBunnyHls(
           startPosition: Math.max(0, sourceStart),
         });
         hls = instance;
-        if (useStorageMirror) fallbackRecovery?.setRecoveryCallback(() => instance.recoverMediaError());
+        if (useStorageMirror) {
+          fallbackRecovery?.setRecoveryCallback(
+            () => instance.recoverMediaError(),
+            () => instance.swapAudioCodec(),
+            (snapshot) => reloadStorageHlsAt(instance, sourceUrl, video, snapshot),
+          );
+          configureStorageRecordingHls(instance, video);
+        } else capPlaybackQuality(instance);
         hlsRef.current = instance;
-        capPlaybackQuality(instance);
         instance.on(Hls.Events.MEDIA_ATTACHED, () => instance.loadSource(sourceUrl));
         instance.attachMedia(video);
         instance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -277,6 +281,9 @@ function useBunnyHls(
             pendingRestoreSnapshot = null;
           } else if (resumePlayback) void video.play().catch(() => undefined);
         });
+        instance.on(Hls.Events.LEVEL_SWITCHED, () => {
+          video.dispatchEvent(new Event("resize"));
+        });
         instance.on(Hls.Events.FRAG_BUFFERED, () => {
           if (hls !== instance) return;
           networkRetries = 0;
@@ -297,7 +304,12 @@ function useBunnyHls(
             if (details === "bufferAddCodecError" || details === "bufferIncompatibleCodecsError") {
               console.error("[ClaimStage] Direct CDN codec failure", { playlistUrl: sourceUrl, details, status: data.response?.code ?? null });
               if (usingStorageMirror) {
-                fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
+                fallbackRecovery?.handleFatal(
+                  data,
+                  () => instance.recoverMediaError(),
+                  () => instance.swapAudioCodec(),
+                  (snapshot) => reloadStorageHlsAt(instance, sourceUrl, video, snapshot),
+                );
                 return;
               }
               clearFirstFrameTimer();
@@ -312,7 +324,12 @@ function useBunnyHls(
             details: data.details,
           });
           if (usingStorageMirror) {
-            fallbackRecovery?.handleFatal(data, () => instance.recoverMediaError());
+            fallbackRecovery?.handleFatal(
+              data,
+              () => instance.recoverMediaError(),
+              () => instance.swapAudioCodec(),
+              (snapshot) => reloadStorageHlsAt(instance, sourceUrl, video, snapshot),
+            );
             return;
           }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
@@ -354,45 +371,24 @@ function useBunnyHls(
         };
       }
     };
-    function fallbackFromStorage(
-      instance: Hls | null,
-      snapshot?: { currentTime: number; paused: boolean; playbackRate: number },
-    ) {
-      if (!usingStorageMirror || cancelled) return;
-      const resumeAt = snapshot?.currentTime
-        ?? (Number.isFinite(activeVideo.currentTime) ? activeVideo.currentTime : startVideoTimeRef.current);
-      if (snapshot) pendingRestoreSnapshot = snapshot;
-      usingStorageMirror = false;
-      fallbackRecovery?.dispose();
-      fallbackRecovery = null;
-      if (instance) {
-        instance.destroy();
-        if (hls === instance) hls = null;
-        if (hlsRef.current === instance) hlsRef.current = null;
-      }
-      console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream (fallback)" });
-      startPlayback(url, resumeAt, snapshot ? !snapshot.paused : true, false);
-      watchForFirstFrame();
-    }
     if (/\/api\/hls-proxy\//.test(url)) {
       console.error("[ClaimStage] Refusing API-relayed playback source", { url });
       setVideoError("Direct CDN playback is unavailable for this recording.");
     } else {
       const candidate = storageMirrorCandidateForUrl(url);
-      if (candidate && !isStorageFallbackRemembered(candidate) && supportsHevcPlayback(video)) {
+      if (candidate) {
         void isStorageMirrorPlaylistAvailable(candidate).then((available) => {
           if (cancelled) return;
-          console.info("[RecordingPlayback] Source selected", {
-            videoId: candidate.videoId ?? undefined,
-            source: available ? "Storage original (HEVC)" : "Bunny Stream",
-          });
-          startPlayback(available ? candidate.url : url, startVideoTimeRef.current, false, available);
+          if (!available) {
+            setVideoError(storagePlaybackMessage(document.documentElement.lang));
+            return;
+          }
+          console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Storage play.m3u8" });
+          startPlayback(candidate.url, startVideoTimeRef.current, false, true);
           watchForFirstFrame();
         });
       } else {
-        if (candidate) console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-        startPlayback(url, startVideoTimeRef.current);
-        watchForFirstFrame();
+        setVideoError(storagePlaybackMessage(document.documentElement.lang));
       }
     }
     return () => {
@@ -844,6 +840,17 @@ export function ClaimStage({
     }
     onVideoReady();
   }, [onVideoReady]);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const updateDimensions = () => {
+      if (video.videoWidth && video.videoHeight) {
+        srcAspectRef.current = video.videoWidth / video.videoHeight;
+      }
+    };
+    video.addEventListener("resize", updateDimensions);
+    return () => video.removeEventListener("resize", updateDimensions);
+  }, [videoUrl]);
 
   const minimapW = 128;
   const minimapH = Math.max(24, Math.round(minimapW / srcAspectRef.current));

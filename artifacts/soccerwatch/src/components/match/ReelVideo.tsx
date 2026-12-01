@@ -2,8 +2,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { focusAt } from "@/components/check-deck/DeckVideo";
 import type { FocusPoint } from "@/lib/check-deck";
-import { capPlaybackQuality } from "@/lib/hlsQuality";
-import { useStorageMirrorPlayback } from "@/lib/recordingPlayback";
+import { capPlaybackQuality, configureStorageRecordingHls } from "@/lib/hlsQuality";
+import { reloadStorageHlsAt, storagePlaybackMessage, useStorageMirrorPlayback } from "@/lib/recordingPlayback";
 
 /** what a reel card needs to play: its id, its stretch (video seconds) and who or what to follow */
 export type PlayableCard = { id: string; start: number; end: number; focus: FocusPoint[] };
@@ -64,6 +64,10 @@ export const ReelVideo = memo(function ReelVideo({
       setShown(false);
       return;
     }
+    if (recordedPlayback.unavailable) {
+      report.current?.(card.id, "failed");
+      return;
+    }
     let gone = false;
     const onFrame = () => {
       if (gone) return;
@@ -77,8 +81,7 @@ export const ReelVideo = memo(function ReelVideo({
     const onError = () => {
       if (gone) return;
       if (recordedPlayback.usingStorage) {
-        resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : from;
-        recordedPlayback.fallbackToStream("native-video-error", { code: video.error?.code ?? null });
+        report.current?.(card.id, "failed");
         return;
       }
       report.current?.(card.id, "failed");
@@ -88,12 +91,6 @@ export const ReelVideo = memo(function ReelVideo({
       if (Math.abs(video.currentTime - resumeAt) > 0.2) video.currentTime = resumeAt;
       resumePositionRef.current = null;
     };
-    const fallbackFromStorage = () => {
-      if (!recordedPlayback.usingStorage) return false;
-      resumePositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : from;
-       recordedPlayback.fallbackToStream("hls-player-error", { time: video.currentTime });
-      return true;
-    };
     let hls: Hls | null = null;
     video.addEventListener("loadedmetadata", onMeta);
     video.addEventListener("loadeddata", onFrame);
@@ -102,8 +99,15 @@ export const ReelVideo = memo(function ReelVideo({
     if (type === "hls") {
       if (Hls.isSupported()) {
         hls = new Hls({ enableWorker: true, maxBufferLength: 20, startPosition: from });
-        recordedPlayback.setRecoveryCallback(() => hls?.recoverMediaError());
-        capPlaybackQuality(hls);
+        const candidate = recordedPlayback.candidate;
+        if (recordedPlayback.usingStorage && candidate) {
+          recordedPlayback.setRecoveryCallback(
+            () => hls?.recoverMediaError(),
+            () => hls?.swapAudioCodec(),
+            (snapshot) => hls && reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+          );
+          configureStorageRecordingHls(hls, video);
+        } else capPlaybackQuality(hls);
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (data.fatal) console.error("[ReelVideo] Direct CDN playback failed", {
             playlistUrl: recordedPlayback.url,
@@ -112,10 +116,14 @@ export const ReelVideo = memo(function ReelVideo({
             details: data.details,
           });
           if (data.fatal && recordedPlayback.usingStorage) {
-            recordedPlayback.handleHlsFatal(data, () => hls?.recoverMediaError());
+            recordedPlayback.handleHlsFatal(
+              data,
+              () => hls?.recoverMediaError(),
+              () => hls?.swapAudioCodec(),
+              (snapshot) => hls && reloadStorageHlsAt(hls, recordedPlayback.url, video, snapshot),
+            );
             return;
           }
-          if (data.fatal && fallbackFromStorage()) return;
           if (data.fatal && !gone) report.current?.(card.id, "failed");
         });
         hls.on(Hls.Events.MEDIA_ATTACHED, () => hls?.loadSource(recordedPlayback.url));
@@ -149,19 +157,19 @@ export const ReelVideo = memo(function ReelVideo({
     };
     // a mounted card's file never changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.usingStorage, recordedPlayback.fallbackToStream, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, type]);
+  }, [src, recordedPlayback.url, recordedPlayback.checking, recordedPlayback.unavailable, recordedPlayback.usingStorage, recordedPlayback.handleHlsFatal, recordedPlayback.setRecoveryCallback, type]);
 
   // the card on top plays from its start; the others rest
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !src || recordedPlayback.checking) return;
+    if (!video || !src || recordedPlayback.checking || recordedPlayback.unavailable) return;
     if (active) {
       if (video.currentTime < from - 0.3 || video.currentTime > to) video.currentTime = from;
       void video.play().catch(() => { /* refused: the still stays */ });
     } else {
       video.pause();
     }
-  }, [active, src, recordedPlayback.checking, from, to]);
+  }, [active, src, recordedPlayback.checking, recordedPlayback.unavailable, from, to]);
 
   // follow the ball, loop the stretch, move the ring: one rAF loop, no React
   useEffect(() => {
@@ -228,6 +236,11 @@ export const ReelVideo = memo(function ReelVideo({
       {!shown && (
         <div className="field-pattern absolute inset-0">
           <div className="absolute inset-0 animate-pulse bg-white/[.03]" />
+          {recordedPlayback.unavailable && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/80 px-4 text-center text-xs text-white">
+              {storagePlaybackMessage(document.documentElement.lang)}
+            </div>
+          )}
         </div>
       )}
       <div ref={ringRef} className="pointer-events-none absolute left-0 top-0 rounded-full border-[2.5px]" style={{ borderColor: ringColor, opacity: shown && showRing ? 1 : 0 }}>

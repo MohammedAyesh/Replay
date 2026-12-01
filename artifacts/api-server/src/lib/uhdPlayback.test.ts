@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  storagePlaybackMasterPlaylistUrl,
   storageH264Or4kPlaylistUrl,
   streamlessStoragePlaylistUrl,
+  uhdPlaybackUrl,
 } from "./uhdPlayback";
 
 afterEach(() => {
@@ -56,5 +58,20 @@ describe("streamless Storage playback playlist selection", () => {
     await expect(streamlessStoragePlaylistUrl("https://cdn.example/video.m3u8")).resolves.toBeNull();
     await expect(storageH264Or4kPlaylistUrl("not-a-guid")).resolves.toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("resolves full-recording playback to the Storage play master, including old Stream URLs", async () => {
+    const guid = "123e4567-e89b-12d3-a456-426614174004";
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      calls.push(String(input));
+      return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\n720.m3u8\n", { status: 200 });
+    }));
+
+    await expect(storagePlaybackMasterPlaylistUrl(
+      `https://vz-abc.b-cdn.net/${guid}/playlist.m3u8`,
+    )).resolves.toMatch(new RegExp(`/vod/${guid}/play\\.m3u8$`));
+    expect(calls).toEqual([expect.stringMatching(new RegExp(`/vod/${guid}/play\\.m3u8$`))]);
+    expect(uhdPlaybackUrl(guid)).toMatch(new RegExp(`/vod/${guid}/play\\.m3u8$`));
   });
 });

@@ -15,7 +15,6 @@ import {
   getBunnyVideoInfo,
   uploadBufferToBunnyStorage,
   isBunnyStorageConfigured,
-  getBunnyPlaybackUrl,
   getClipExportCdnUrl,
   storagePullZoneBase,
 } from "../lib/bunny";
@@ -44,8 +43,6 @@ import {
   type StorageRendition,
   isStreamlessStorageVideoUrl,
   storageH264Or4kSource,
-  storageRenditionPlaylistUrl,
-  streamlessStoragePlaylistUrl,
   uhdMediaUrl,
 } from "../lib/uhdPlayback";
 import {
@@ -424,7 +421,6 @@ function ownerShareHtml(
   share: OwnerShareRow & { fieldName: string },
 ): string {
   const token = share.shareToken!;
-  const streamless = isStreamlessShare(share);
   const base = publicBaseUrl(req);
   const pageUrl = `${base}/w/${token}`;
   const manifestUrl = `${pageUrl}/manifest.m3u8`;
@@ -514,7 +510,6 @@ function ownerShareHtml(
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.16/dist/hls.min.js"></script>
 <script>
 (() => {
-  const token = ${JSON.stringify(token)};
   const videoId = "owner-share";
   const manifest = ${JSON.stringify(manifestUrl)};
   const video = document.getElementById("owner-video");
@@ -524,33 +519,13 @@ function ownerShareHtml(
   const arButton = document.getElementById("ar-button");
   const qualityButton = document.getElementById("quality-toggle");
   const qualityToast = document.getElementById("quality-toast");
-  const uhdManifest = manifest;
-  const h264Manifest = ${JSON.stringify(`${pageUrl}/h264.m3u8`)};
-  const streamless = ${JSON.stringify(streamless)};
-  const preferenceKey = "replay.playback-quality";
   let activeLanguage = "en";
-  let sourceStage = "cdn";
-  let sourceFrameRate = 20;
+  let sourceStage = "storage";
   let hls = null;
-  let availableUhd = false;
-  let availableH264 = false;
-  let smooth4k = false;
-  let smoothH264 = false;
-  let mirrorPreferred = false;
-  let mirrorRecoveryAt = null;
-  let mirrorRecoveryStart = 0;
-  let mirrorRecoveryTimer = null;
-  let toastTimer = null;
   let waitTimer = null;
   let waiting = false;
-  let countedWait = false;
-  let hasPlayed = false;
-  let longStalls = [];
-  let uhdStartupTimer = null;
-  const clearUhdStartupTimer = () => {
-    if (uhdStartupTimer) clearTimeout(uhdStartupTimer);
-    uhdStartupTimer = null;
-  };
+  let storageRecoveryStep = 0;
+  let lastVideoTime = 0;
   const setLanguage = (language) => {
     const arabic = language === "ar";
     activeLanguage = language;
@@ -565,51 +540,6 @@ function ownerShareHtml(
   arButton.addEventListener("click", () => setLanguage("ar"));
   setLanguage(new URLSearchParams(location.search).get("lang") === "ar"
     || navigator.language.toLowerCase().startsWith("ar") ? "ar" : "en");
-  const showToast = () => {
-    qualityToast.textContent = activeLanguage === "ar"
-      ? (streamless ? "حوّلنا لجودة أقل عشان يمشي الفيديو أسلس" : "حوّلنا لـ HD عشان يمشي الفيديو أسلس")
-      : (streamless ? "Switched to a lower quality for smoother playback" : "Switched to HD for smoother playback");
-    qualityToast.style.display = "block";
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => { qualityToast.style.display = "none"; }, 4000);
-  };
-  const savedPreference = () => {
-    try { return localStorage.getItem(preferenceKey); }
-    catch { return true; }
-  };
-  const savePreference = (value) => {
-    try { localStorage.setItem(preferenceKey, value); } catch {}
-  };
-  const canDecodeUhd = async () => {
-    try {
-      const codecs = ["hvc1.1.6.L153.B0", "hev1.1.6.L153.B0"];
-      const mse = window.MediaSource;
-      if (mse?.isTypeSupported && codecs.some((codec) =>
-        mse.isTypeSupported('video/mp4; codecs="' + codec + '"'))) return true;
-      if (!video.canPlayType("application/vnd.apple.mpegurl")) return false;
-      return codecs.some((codec) =>
-        Boolean(video.canPlayType('application/vnd.apple.mpegurl; codecs="' + codec + '"')
-          || video.canPlayType('video/mp4; codecs="' + codec + '"')));
-    } catch { return false; }
-  };
-  const canDecodeH264 = async () => {
-    try {
-      const codec = 'application/vnd.apple.mpegurl; codecs="avc1.640033"';
-      if (video.canPlayType(codec)) return true;
-      if (!navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) return false;
-      const result = await navigator.mediaCapabilities.decodingInfo({
-        type: "media-source",
-        video: {
-          contentType: 'video/mp4; codecs="avc1.640033"',
-          width: 3840,
-          height: 1080,
-          bitrate: 12000000,
-          framerate: sourceFrameRate,
-        },
-      });
-      return result.supported && result.smooth;
-    } catch { return false; }
-  };
   const playlistAvailable = async (url) => {
     try {
       const response = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store" });
@@ -622,101 +552,46 @@ function ownerShareHtml(
       return false;
     }
   };
-  const readSourceFrameRate = async () => {
-    try {
-      const response = await fetch(manifest, { cache: "no-store" });
-      if (!response.ok) return;
-      const playlist = await response.text();
-      const rates = [...playlist.matchAll(/FRAME-RATE=([0-9]+(?:\.[0-9]+)?)/gi)]
-        .map((match) => Number(match[1]))
-        .filter((rate) => Number.isFinite(rate) && rate > 0);
-      if (rates.length) sourceFrameRate = rates[0];
-    } catch {}
-  };
-  const fallbackStage = (stage) => {
-    if (streamless && stage === "hd" && availableUhd && smooth4k) return "uhd";
-    if (!streamless && stage === "uhd" && mirrorPreferred) return "cdn";
-    if (!streamless && stage === "uhd" && availableH264 && smoothH264) return "hd";
-    if (stage === "hd" && !streamless) return "cdn";
-    return streamless ? null : "cdn";
-  };
-  const clearMirrorRecovery = () => {
-    if (mirrorRecoveryTimer) clearTimeout(mirrorRecoveryTimer);
-    mirrorRecoveryTimer = null;
-    mirrorRecoveryAt = null;
-  };
-  const switchFromMirror = (reason, details) => {
-    if (!mirrorPreferred || sourceStage !== "uhd") return;
+  const reloadStorageAtCurrentTime = (details) => {
+    if (storageRecoveryStep >= 3) {
+      qualityToast.textContent = activeLanguage === "ar"
+        ? "الفيديو قيد التجهيز، ارجع بعد شوي."
+        : "This video is being prepared, check back soon.";
+      qualityToast.style.display = "block";
+      return;
+    }
+    storageRecoveryStep = 3;
     const position = Math.max(0, video.currentTime || 0);
     const paused = video.paused;
     const playbackRate = video.playbackRate;
-    console.warn("[storage-fallback]", { videoId, time: position, reason, error: details });
-    try { sessionStorage.setItem("replay.storage-fallback:" + token, "1"); } catch {}
-    clearMirrorRecovery();
-    mirrorPreferred = false;
-    startSource("cdn", position, paused, playbackRate);
+    console.warn("[storage-playback]", { videoId, time: position, action: "reload-storage-source", error: details });
+    startSource("storage", position, paused, playbackRate);
   };
-  const handleMirrorFailure = (reason, details, recover) => {
-    if (!mirrorPreferred || sourceStage !== "uhd") return;
-    const now = Date.now();
-    if (mirrorRecoveryAt !== null && now - mirrorRecoveryAt <= 30000) {
-      switchFromMirror(reason, details);
+  const recoverStorageFatal = (instance, details) => {
+    if (storageRecoveryStep === 0) {
+      storageRecoveryStep = 1;
+      try { instance.recoverMediaError(); } catch { reloadStorageAtCurrentTime(details); }
       return;
     }
-    clearMirrorRecovery();
-    mirrorRecoveryAt = now;
-    mirrorRecoveryStart = video.currentTime || 0;
-    try { recover?.(); } catch (error) {
-      switchFromMirror("media-recovery-threw", { error, original: details });
+    if (storageRecoveryStep === 1) {
+      storageRecoveryStep = 2;
+      try { instance.swapAudioCodec(); } catch {}
+      try { instance.recoverMediaError(); } catch { reloadStorageAtCurrentTime(details); }
       return;
     }
-    mirrorRecoveryTimer = window.setTimeout(() => {
-      if (mirrorRecoveryAt !== now) return;
-      if ((video.currentTime || 0) > mirrorRecoveryStart + 0.25) {
-        clearMirrorRecovery();
-        return;
-      }
-      switchFromMirror("media-recovery-no-progress", details);
-    }, 30000);
+    reloadStorageAtCurrentTime(details);
   };
   const setQualityButton = () => {
-    if (streamless || mirrorPreferred) {
-      qualityButton.style.display = "none";
-      return;
-    }
-    const options = [
-      ...(availableUhd && smooth4k ? ["uhd"] : []),
-      ...(availableH264 && smoothH264 ? ["hd"] : []),
-      ...(!streamless ? ["cdn"] : []),
-    ];
-    if (options.length < 2) {
-      qualityButton.style.display = "none";
-      return;
-    }
-    qualityButton.style.display = "block";
-    qualityButton.textContent = sourceStage === "uhd" ? "4K"
-      : sourceStage === "hd" ? "HD" : "Stream";
-    qualityButton.setAttribute("aria-label", "Change video quality");
+    qualityButton.style.display = "none";
   };
   const startSource = (stage, position = null, paused = null, playbackRate = video.playbackRate) => {
-    clearUhdStartupTimer();
     sourceStage = stage;
     if (hls) { hls.destroy(); hls = null; }
     video.pause();
     video.removeAttribute("src");
     video.load();
-    if (stage === "uhd") {
-      longStalls = [];
-      if (!mirrorPreferred) uhdStartupTimer = window.setTimeout(() => {
-        if (sourceStage === "uhd" && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-          const next = fallbackStage(stage);
-          if (next) startSource(next, Math.max(0, video.currentTime || position || 0), hasPlayed && video.paused, video.playbackRate);
-        }
-      }, 8000);
-    }
-    const source = stage === "uhd" ? uhdManifest
-      : stage === "hd" ? h264Manifest
-      : manifest;
+    lastVideoTime = position ?? 0;
+    const source = manifest;
     const restorePlayback = () => {
       if (position !== null && Number.isFinite(position)) video.currentTime = position;
       video.playbackRate = playbackRate;
@@ -725,28 +600,47 @@ function ownerShareHtml(
       setQualityButton();
     };
     if (window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({ enableWorker: false, startPosition: position ?? -1 });
+      hls = new window.Hls({ enableWorker: false, startLevel: 0, startPosition: position ?? -1 });
       const instance = hls;
+      const max720Index = () => Math.max(0, ...instance.levels.map((level, index) =>
+        (level.height || 0) <= 720 ? index : -1));
+      const screenAllows4k = () => window.innerWidth >= 1280 && window.innerHeight >= 720;
+      const applyLevelCap = () => {
+        if (!instance.levels.length) return;
+        const cap = screenAllows4k() ? instance.levels.length - 1 : max720Index();
+        instance.autoLevelCapping = cap;
+        if (!screenAllows4k() && (instance.currentLevel < 0 || instance.currentLevel > cap)) {
+          instance.currentLevel = cap;
+        }
+      };
+      const onLevelSwitched = (_event, data) => {
+        const level = instance.levels[data.level];
+        if (!level || (level.height || 0) <= 720) return;
+        const measured = instance.bandwidthEstimate;
+        if (!screenAllows4k() || !Number.isFinite(measured) || measured < (level.bitrate || 0) * 1.25) {
+          instance.autoLevelCapping = max720Index();
+          instance.currentLevel = max720Index();
+        }
+      };
+      window.addEventListener("resize", applyLevelCap);
+      instance.on(window.Hls.Events.DESTROYING, () => window.removeEventListener("resize", applyLevelCap));
+      instance.on(window.Hls.Events.MANIFEST_PARSED, applyLevelCap);
+      instance.on(window.Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
       instance.on(window.Hls.Events.ERROR, (_event, data) => {
         const details = String(data.details ?? "");
         if (data.fatal) {
-          console.error("[owner-share] Direct CDN playback failed", {
+          console.error("[owner-share] Storage playback failed", {
             url: data.frag?.url ?? data.url ?? source,
             status: data.response?.code ?? null,
             details,
           });
         }
-        if (instance !== hls || (sourceStage !== "uhd" && sourceStage !== "hd")
-          || (!data.fatal && details !== "bufferAddCodecError" && details !== "bufferIncompatibleCodecsError")) return;
-        if (mirrorPreferred && sourceStage === "uhd") {
-          handleMirrorFailure("fatal-hls", data, () => instance.recoverMediaError());
-          return;
-        }
-        const next = fallbackStage(sourceStage);
-        if (next) startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
+        if (instance !== hls || !data.fatal) return;
+        recoverStorageFatal(instance, data);
       });
       instance.on(window.Hls.Events.MANIFEST_PARSED, () => {
         if (instance !== hls) return;
+        applyLevelCap();
         if (position !== null) instance.startLoad(position);
         restorePlayback();
       });
@@ -756,14 +650,7 @@ function ownerShareHtml(
       video.src = source;
       video.addEventListener("loadedmetadata", restorePlayback, { once: true });
       video.onerror = () => {
-        if (mirrorPreferred && sourceStage === "uhd") {
-          switchFromMirror("native-video-error", { code: video.error?.code ?? null, message: video.error?.message ?? null });
-          return;
-        }
-        if (sourceStage === "uhd" || sourceStage === "hd") {
-          const next = fallbackStage(sourceStage);
-          if (next) startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
-        }
+        reloadStorageAtCurrentTime({ code: video.error?.code ?? null, message: video.error?.message ?? null });
       };
       video.load();
     } else {
@@ -773,91 +660,55 @@ function ownerShareHtml(
     setQualityButton();
   };
   qualityButton.addEventListener("click", () => {
-    if (streamless) return;
-    const options = [
-      ...(availableUhd && smooth4k ? ["uhd"] : []),
-      ...(availableH264 && smoothH264 ? ["hd"] : []),
-      ...(!streamless ? ["cdn"] : []),
-    ];
-    if (options.length < 2) return;
-    const next = options[(options.indexOf(sourceStage) + 1) % options.length];
-    if (next !== "cdn") savePreference(next === "uhd" ? "4k" : "hd");
-    startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
+    return;
   });
-  const recoverUhdStall = () => {
+  const clearStallTimer = () => {
     waiting = false;
-    countedWait = false;
     if (waitTimer) clearTimeout(waitTimer);
     waitTimer = null;
   };
-  video.addEventListener("loadeddata", clearUhdStartupTimer);
   const onPlaying = () => {
-    hasPlayed = true;
-    recoverUhdStall();
+    clearStallTimer();
   };
   const onWait = () => {
-    if ((sourceStage !== "uhd" && sourceStage !== "hd") || waiting) return;
+    if (sourceStage !== "storage" || video.paused || waiting) return;
     waiting = true;
-    countedWait = false;
-    if (mirrorPreferred && sourceStage === "uhd") {
-      waitTimer = window.setTimeout(() => {
-        waitTimer = null;
-        if (waiting && !video.paused && mirrorPreferred) {
-          handleMirrorFailure("stalled-over-8s", { event: "waiting/stalled" }, () => hls?.recoverMediaError());
-        }
-      }, 8000);
-      return;
-    }
-    if (!hasPlayed) return;
+    const stalledAt = Math.max(0, video.currentTime || 0);
     waitTimer = window.setTimeout(() => {
       waitTimer = null;
-      if (!waiting || countedWait || (sourceStage !== "uhd" && sourceStage !== "hd")) return;
-      countedWait = true;
-      const now = Date.now();
-      longStalls = longStalls.filter((stamp) => now - stamp <= 60000);
-      longStalls.push(now);
-      if (longStalls.length >= 2) {
-        const next = fallbackStage(sourceStage);
-        if (!next) return;
-        startSource(next, Math.max(0, video.currentTime || 0), hasPlayed && video.paused, video.playbackRate);
-        showToast();
-      }
-    }, 2000);
+      if (!waiting || video.paused || Math.abs((video.currentTime || 0) - stalledAt) > 0.15) return;
+      const nextTime = Math.min(Number.isFinite(video.duration) ? video.duration : stalledAt + 2, stalledAt + 2);
+      console.warn("[storage-playback]", { videoId, time: stalledAt, action: "skip-damaged-stretch" });
+      video.currentTime = nextTime;
+      waiting = false;
+    }, 6000);
+  };
+  const onProgress = () => {
+    const now = Math.max(0, video.currentTime || 0);
+    if (Math.abs(now - lastVideoTime) > 0.15) {
+      lastVideoTime = now;
+      storageRecoveryStep = 0;
+      clearStallTimer();
+    }
   };
   video.addEventListener("waiting", onWait);
   video.addEventListener("stalled", onWait);
   video.addEventListener("playing", onPlaying);
-  video.addEventListener("pause", recoverUhdStall);
+  video.addEventListener("pause", clearStallTimer);
+  video.addEventListener("timeupdate", onProgress);
   void (async () => {
-    await readSourceFrameRate();
-    if (streamless) {
-      [availableUhd, availableH264] = await Promise.all([
-        playlistAvailable(uhdManifest),
-        playlistAvailable(h264Manifest),
-      ]);
-      smoothH264 = await canDecodeH264();
-      smooth4k = availableUhd && await canDecodeUhd();
-      const stage = availableH264 && smoothH264 ? "hd" : smooth4k ? "uhd" : null;
-      setQualityButton();
-      if (stage) startSource(stage);
-      else {
-        qualityToast.textContent = activeLanguage === "ar"
-          ? "جودة متوافقة قيد التجهيز لهذا التسجيل."
-          : "A compatible version of this recording is still processing.";
-        qualityToast.style.display = "block";
-      }
-      return;
-    }
-    availableUhd = await playlistAvailable(uhdManifest);
-    smooth4k = availableUhd && await canDecodeUhd();
-    let alreadyFellBack = false;
-    try { alreadyFellBack = sessionStorage.getItem("replay.storage-fallback:" + token) === "1"; } catch {}
-    mirrorPreferred = smooth4k && !alreadyFellBack;
+    const available = await playlistAvailable(manifest);
     console.info("[owner-share] Source selected", {
-      source: mirrorPreferred ? "Storage original (HEVC)" : alreadyFellBack ? "Bunny Stream (fallback)" : "Bunny Stream",
+      source: available ? "Storage play.m3u8" : "Storage unavailable",
     });
     setQualityButton();
-    startSource(mirrorPreferred ? "uhd" : "cdn");
+    if (available) startSource("storage");
+    else {
+      qualityToast.textContent = activeLanguage === "ar"
+        ? "يتم تجهيز هذا الفيديو، يرجى العودة قريباً."
+        : "This video is being prepared, check back soon.";
+      qualityToast.style.display = "block";
+    }
   })();
 })();
 </script>
@@ -1107,7 +958,7 @@ router.get(["/w/:token/manifest.m3u8", "/api/w/:token/manifest.m3u8"], async (re
   res.redirect(302, `${storagePullZoneBase()}/vod/${guid}/play.m3u8`);
 });
 
-for (const rendition of ["h264"] as const) {
+for (const rendition of ["h264", "720", "uhd", "play"] as const) {
   router.get([`/w/:token/${rendition}.m3u8`, `/api/w/:token/${rendition}.m3u8`], async (req, res): Promise<void> => {
     const token = String(req.params.token ?? "");
     const share = await resolveOwnerShare(token);
@@ -1115,7 +966,12 @@ for (const rendition of ["h264"] as const) {
       res.status(404).type("text/plain").send("Not found");
       return;
     }
-    res.redirect(302, storageRenditionPlaylistUrl(share.videoId!, rendition));
+    const guid = normalizeUhdVideoGuid(share.videoId);
+    if (!guid) {
+      res.status(404).type("text/plain").send("The recording is still processing");
+      return;
+    }
+    res.redirect(302, `${storagePullZoneBase()}/vod/${guid}/play.m3u8`);
   });
 }
 
@@ -1126,7 +982,12 @@ router.get(["/w/:token/4k.m3u8", "/api/w/:token/4k.m3u8"], async (req, res): Pro
     res.status(404).type("text/plain").send("Not found");
     return;
   }
-  res.redirect(302, storageRenditionPlaylistUrl(share.videoId!, "4k"));
+  const guid = normalizeUhdVideoGuid(share.videoId);
+  if (!guid) {
+    res.status(404).type("text/plain").send("The recording is still processing");
+    return;
+  }
+  res.redirect(302, `${storagePullZoneBase()}/vod/${guid}/play.m3u8`);
 });
 
 for (const rendition of ["h264"] as const) {

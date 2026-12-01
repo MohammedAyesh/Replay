@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   chooseRecordingPlaybackSource,
-  isStorageFallbackRemembered,
+  clearLegacyStorageFallbackKeys,
   isStorageMirrorPlaylistAvailable,
   resetStorageMirrorCachesForTests,
   StorageFallbackRecovery,
@@ -14,6 +14,7 @@ function fakeVideo() {
   const video = new EventTarget() as EventTarget & {
     currentTime: number;
     paused: boolean;
+    seeking: boolean;
     playbackRate: number;
     duration: number;
     src: string;
@@ -24,6 +25,7 @@ function fakeVideo() {
   };
   video.currentTime = 638.4;
   video.paused = false;
+  video.seeking = false;
   video.playbackRate = 1.5;
   video.duration = 1200;
   video.src = "https://replayjo.b-cdn.net/vod/x/play.m3u8";
@@ -59,7 +61,7 @@ describe("Storage-only recording playback", () => {
 
   it("does not treat live playlists or unrelated share tokens as recordings", () => {
     expect(storageMirrorCandidateForUrl("https://replayjo.b-cdn.net/var/cam1/live/index.m3u8")).toBeNull();
-    expect(storageMirrorCandidateForUrl("/w/s-0123456789abcdef0123456789abcdef/manifest.m3u8")).toBeNull();
+    expect(storageMirrorCandidateForUrl("/w/not-a-share-token/manifest.m3u8")).toBeNull();
   });
 
   it("plays Storage only when the play master is available", () => {
@@ -79,7 +81,6 @@ describe("Storage-only recording playback", () => {
     await expect(isStorageMirrorPlaylistAvailable(candidate, fetcher as typeof fetch)).resolves.toBe(false);
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith(candidate.url, expect.objectContaining({ method: "HEAD" }));
-    expect(isStorageFallbackRemembered(candidate)).toBe(false);
   });
 
   it("recovers, swaps audio and recovers, then reloads Storage at the same time", () => {
@@ -108,8 +109,18 @@ describe("Storage-only recording playback", () => {
       paused: false,
       playbackRate: 1.5,
     });
-    expect(isStorageFallbackRemembered(candidate)).toBe(false);
     recovery.dispose();
+  });
+
+  it("clears legacy session-only Stream fallback markers", () => {
+    const storage = {
+      length: 2,
+      key: vi.fn((index: number) => ["replay.storage-fallback:old", "other"][index] ?? null),
+      removeItem: vi.fn(),
+    } as unknown as Storage;
+    clearLegacyStorageFallbackKeys(storage);
+    expect(storage.removeItem).toHaveBeenCalledWith("replay.storage-fallback:old");
+    expect(storage.removeItem).not.toHaveBeenCalledWith("other");
   });
 
   it("skips two seconds after six seconds stuck while playing", () => {

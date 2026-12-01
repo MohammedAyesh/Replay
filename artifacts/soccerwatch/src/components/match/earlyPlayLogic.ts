@@ -26,27 +26,11 @@ export type EarlyPlayStatus = {
 export type Source = "direct" | "proxy";
 export type Locale = "en" | "ar" | string;
 
-export const HEVC_TYPE = 'video/mp4; codecs="hvc1.1.6.L150.B0"';
 export const FIRST_FRAME_TIMEOUT_MS = 8_000;
 export const STALL_TIMEOUT_MS = 15_000;
 export const POLL_MS = 30_000;
 
 export const earlyPlayPositionKey = (code: string) => `replay:early-play-position:${code.toUpperCase()}`;
-
-type CanPlay = { canPlayType: (type: string) => string };
-type MediaSourceLike = { isTypeSupported: (type: string) => boolean } | undefined;
-
-/** True when this browser says it can decode the original (hvc1, Level 5.0). */
-export function canDecodeHevc(video: CanPlay, mediaSource: MediaSourceLike): boolean {
-  try {
-    if (video.canPlayType(HEVC_TYPE) !== "") return true;
-  } catch { /* some engines throw on unknown codecs strings */ }
-  try {
-    return Boolean(mediaSource?.isTypeSupported(HEVC_TYPE));
-  } catch {
-    return false;
-  }
-}
 
 /** The card is hidden entirely when there is nothing to offer. */
 export function showCard(status: EarlyPlayStatus | null): boolean {

@@ -67,27 +67,17 @@ import {
   type PlaybackSourceStage,
 } from "./playbackRecovery";
 import {
-  canDecodeUhd,
-  canUse8kPlayback,
-  canUseH264Playback,
-  chooseRecordedPlaybackStage,
   createUhdStallGuard,
-  isUhdPlaylistAvailable,
   isStreamlessStorageUrl,
-  hasSavedPlaybackPreference,
-  readPlaylistFrameRate,
-  readUhdPlaybackPreference,
-  directStoragePlaylistForSourceUrl,
-  writeUhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
 import {
-  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
-  markStorageMirrorPlaybackFailed,
   StorageFallbackRecovery,
+  reloadStorageHlsAt,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
 import {
   createLiveClipWindow,
   formatAmmanClock,
@@ -96,11 +86,8 @@ import {
 } from "./liveTime";
 import { normalizeClipKeyframes } from "./normalize";
 import {
-  availableSourceQualityOptions,
   qualityLevelDisplay,
-  shouldShowSourceQualityButton,
   shouldShowQualityPicker,
-  sourceQualityButtonLabel,
   type HlsQualityLevel,
 } from "./qualityPicker";
 import {
@@ -113,18 +100,6 @@ import {
 export type ClipSource =
   | { kind: "bunny"; videoId: string }
   | { kind: "ownerShare"; token: string };
-
-function ownerShareRenditionUrl(src: string, token: string, rendition: "h264" | "4k"): string {
-  const origin = typeof window === "undefined" ? "https://replayjo.com" : window.location.origin;
-  let shareOrigin = origin;
-  try {
-    const parsed = new URL(src, origin);
-    if (/^\/w\//.test(parsed.pathname)) shareOrigin = parsed.origin;
-  } catch {
-    // Use the app origin for relative share URLs.
-  }
-  return new URL(`/w/${encodeURIComponent(token)}/${rendition}.m3u8`, shareOrigin).href;
-}
 
 export type ClipDraft = {
   startTime: number;
@@ -349,7 +324,6 @@ function QualityPicker({
 export function ClipPlayer({
   src,
   proxySrc,
-  defaultPlaybackQuality,
   frameRate,
   fallbackSrc,
   uhdPlaybackUrl: suppliedUhdPlaybackUrl,
@@ -385,33 +359,22 @@ export function ClipPlayer({
     || (source.kind === "ownerShare" && source.token.startsWith("s-"))
   );
   const storageMirrorCandidate = useMemo(
-    () => !isLive && !streamlessStorage ? storageMirrorCandidateForUrl(src) : null,
-    [isLive, src, streamlessStorage],
+    () => !isLive
+      ? storageMirrorCandidateForUrl(src)
+        ?? storageMirrorCandidateForUrl(suppliedUhdPlaybackUrl)
+        ?? storageMirrorCandidateForUrl(directStoragePlayback?.fourKUrl)
+      : null,
+    [directStoragePlayback?.fourKUrl, isLive, src, suppliedUhdPlaybackUrl],
   );
-  const ownerShareH264Url = source.kind === "ownerShare" && source.token.startsWith("s-")
-    ? ownerShareRenditionUrl(src, source.token, "h264")
-    : null;
-  const ownerShareFourKUrl = source.kind === "ownerShare" && source.token.startsWith("s-")
-    ? ownerShareRenditionUrl(src, source.token, "4k")
-    : null;
-  const uhdSrc = isLive ? null
-    : storageMirrorCandidate?.url
-      ?? directStoragePlayback?.fourKUrl
-      ?? ownerShareFourKUrl
-      ?? directStoragePlaylistForSourceUrl(src, "4k")
-      ?? (source.kind === "ownerShare" && !streamlessStorage ? suppliedUhdPlaybackUrl : null);
-  const usingStorageMirrorCandidate = Boolean(storageMirrorCandidate && uhdSrc === storageMirrorCandidate.url);
-  // Customer-facing Storage playback is H.264 first; the original 8K source is never selected.
+  const uhdSrc = isLive ? null : storageMirrorCandidate?.url ?? null;
+  const usingStorageMirrorCandidate = Boolean(storageMirrorCandidate);
+  // Full recordings always use the Storage master; hls.js chooses among its variants.
   const eightKSrc = null;
-  const h264Src = !isLive
-    ? directStoragePlayback?.h264Url ?? ownerShareH264Url ?? directStoragePlaylistForSourceUrl(src, "h264")
-    : null;
-  const wantsStorageCheck = !isLive && Boolean(uhdSrc || eightKSrc || h264Src);
+  const h264Src = !isLive ? storageMirrorCandidate?.url ?? null : null;
+  const wantsStorageCheck = !isLive;
   const streamSourceStage = initialPlaybackSourceStage({ isLive, src });
   const [initialSourceStage] = useState<PlaybackSourceStage>(() =>
-    streamlessStorage || wantsStorageCheck
-      ? "checking"
-      : streamSourceStage);
+    !isLive ? "checking" : streamSourceStage);
   const videoRef = useRef<HTMLVideoElement>(null);
   const followFrameRef = useRef<Frame | null>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -628,21 +591,6 @@ export function ClipPlayer({
   const [eightKAvailable, setEightKAvailable] = useState(false);
   const [h264Available, setH264Available] = useState(false);
   const [storageOnlyUnavailable, setStorageOnlyUnavailable] = useState(false);
-  const sourceQualityOptions = availableSourceQualityOptions({
-    streamlessStorage,
-    eightKAvailable,
-    uhdAvailable,
-    h264Available,
-  });
-  const currentSourceQuality = sourceStage === "8k" ? "8k"
-    : sourceStage === "uhd" ? "4k"
-    : sourceStage === "h264" ? "hd"
-    : "stream";
-  const showSourceQualityButton =
-    !isLive
-    && sourceStage !== "checking"
-    && !(usingStorageMirrorCandidate && sourceStage === "uhd")
-    && shouldShowSourceQualityButton(sourceQualityOptions, streamlessStorage, sourceStage);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [look, setLook] = useState<"original" | "warm" | "cinematic" | "noir">("original");
   const [currentTime, setCurrentTime] = useState(0);
@@ -690,7 +638,11 @@ export function ClipPlayer({
   const isLiveDvr = Boolean(liveDvr);
   const maxLiveClipSeconds = Math.max(1, Math.min(600, liveDvr?.maxDurationSeconds ?? 600));
   const cdnSrc = cdnPlaybackSource({ isLive, src });
-  const activeSrc = sourceStage === "fallback"
+  const activeSrc = sourceStage === "checking" || sourceStage === "unavailable"
+    ? ""
+    : !isLive && storageMirrorCandidate
+      ? storageMirrorCandidate.url
+      : sourceStage === "fallback"
     ? fallbackSrc ?? src
     : sourceStage === "8k"
       ? eightKSrc ?? src
@@ -702,7 +654,7 @@ export function ClipPlayer({
       ? cdnSrc ?? src
       : sourceStage === "proxy"
         ? src
-        : sourceStage === "checking" ? "" : src;
+      : src;
   const usingFallback = sourceStage === "fallback";
 
   const setPlaybackSourceStage = useCallback((stage: PlaybackSourceStage) => {
@@ -716,77 +668,41 @@ export function ClipPlayer({
 
   useEffect(() => {
     let active = true;
-    const element = videoRef.current;
-    if ((!uhdSrc && !eightKSrc && !h264Src) || isLive || !element) {
+    if (isLive || !videoRef.current) {
       setUhdAvailable(false);
       setEightKAvailable(false);
       setH264Available(false);
-      if (sourceStageRef.current === "checking") setPlaybackSourceStage(streamSourceStage);
       return () => { active = false; };
     }
 
     void (async () => {
-      const capabilityFrameRate = usingStorageMirrorCandidate
-        ? DEFAULT_FRAME_RATE
-        : knownSourceFrameRate ?? (await readPlaylistFrameRate(src)) ?? DEFAULT_FRAME_RATE;
-      const [available4k, available8k, availableH264] = await Promise.all([
-        uhdSrc
-            ? usingStorageMirrorCandidate
-              ? Promise.resolve(supportsHevcPlayback(element)).then((hevc) =>
-                hevc && !isStorageFallbackRemembered(storageMirrorCandidate!)
-                  ? isStorageMirrorPlaylistAvailable(storageMirrorCandidate!) : false)
-            : Promise.all([canDecodeUhd(element, undefined, capabilityFrameRate), isUhdPlaylistAvailable(uhdSrc)]).then(([smooth, available]) => smooth && available)
-          : Promise.resolve(false),
-        canUse8kPlayback(element, eightKSrc, undefined, undefined, capabilityFrameRate),
-        canUseH264Playback(element, h264Src, undefined, undefined, capabilityFrameRate),
-      ]);
+      const available = storageMirrorCandidate
+        ? await isStorageMirrorPlaylistAvailable(storageMirrorCandidate)
+        : false;
       if (!active) return;
-      setUhdAvailable(available4k);
-      setEightKAvailable(available8k);
-      setH264Available(availableH264);
-      const selected = chooseRecordedPlaybackStage({
-        preference: readUhdPlaybackPreference(),
-        hasSavedPreference: hasSavedPlaybackPreference(),
-        defaultQuality: defaultPlaybackQuality,
-        available8k,
-        available4k,
-        availableH264,
-        streamless: streamlessStorage,
+      setUhdAvailable(available);
+      setEightKAvailable(false);
+      setH264Available(false);
+      console.info("[RecordingPlayback] Source selected", {
+        videoId: storageMirrorCandidate?.videoId ?? undefined,
+        source: available ? "Storage play.m3u8" : "Storage unavailable",
       });
-      const next = usingStorageMirrorCandidate
-        ? available4k ? "uhd" : streamSourceStage
-        : selected === "stream" ? streamSourceStage : selected;
-      if (usingStorageMirrorCandidate) {
-        console.info("[RecordingPlayback] Source selected", {
-          videoId: storageMirrorCandidate?.videoId ?? undefined,
-          source: available4k ? "Storage original (HEVC)" : isStorageFallbackRemembered(storageMirrorCandidate!)
-            ? "Bunny Stream (fallback)" : "Bunny Stream",
-        });
-      }
-      if (sourceStageRef.current === "checking") {
-        setStorageOnlyUnavailable(streamlessStorage && !next);
-        if (next) setPlaybackSourceStage(next as PlaybackSourceStage);
-        else {
-          setPlaybackUiState("error");
-          setPlaybackDiagnostic(null);
-        }
+      setStorageOnlyUnavailable(!available);
+      if (available) {
+        setPlaybackSourceStage("uhd");
+      } else {
+        setPlaybackSourceStage("unavailable");
+        setPlaybackUiState("error");
+        setPlaybackDiagnostic(storagePlaybackMessage(locale));
       }
     })();
     return () => { active = false; };
   }, [
-    defaultPlaybackQuality,
-    eightKSrc,
-    h264Src,
     isLive,
     playbackAttempt,
     setPlaybackSourceStage,
-    sourceFrameRate,
-    src,
-    streamSourceStage,
     storageMirrorCandidate,
-    streamlessStorage,
-    usingStorageMirrorCandidate,
-    uhdSrc,
+    locale,
   ]);
 
   const retryPlayback = () => {
@@ -1024,6 +940,11 @@ export function ClipPlayer({
     const element = videoRef.current;
     if (!element) return;
     if (sourceStage === "checking") return;
+    if (sourceStage === "unavailable") {
+      setPlaybackUiState("error");
+      setPlaybackDiagnostic(storagePlaybackMessage(locale));
+      return;
+    }
 
     const hlsSupported = Hls.isSupported();
     const nativeHlsSupported = Boolean(element.canPlayType("application/vnd.apple.mpegurl"));
@@ -1154,6 +1075,8 @@ export function ClipPlayer({
         storageFallbackRecoveryRef.current?.handleFatal(
           element.error ?? { reason: "startup-or-stall-timeout" },
           () => hlsRef.current?.recoverMediaError(),
+          () => hlsRef.current?.swapAudioCodec(),
+          (snapshot) => hlsRef.current && reloadStorageHlsAt(hlsRef.current, activeSrc, element, snapshot),
         );
         return;
       }
@@ -1336,6 +1259,13 @@ export function ClipPlayer({
       if (!isLive) setDuration(element.duration || 0);
       applyPendingResumePosition();
     };
+    const syncVideoDimensions = () => {
+      if (!element.videoWidth || !element.videoHeight) return;
+      const aspect = element.videoWidth / element.videoHeight;
+      if (Number.isFinite(aspect) && Math.abs(aspect - srcAspectRef.current) > 0.001) {
+        setSourceAspect(aspect);
+      }
+    };
     const onTimeUpdate = () => {
       if (isLiveDvr && fallbackRestoreUtcRef.current != null) return;
       const now = element.currentTime;
@@ -1419,6 +1349,7 @@ export function ClipPlayer({
     element.addEventListener("timeupdate", onTimeUpdate);
     element.addEventListener("ended", onEnded);
     element.addEventListener("error", onMediaError);
+    element.addEventListener("resize", syncVideoDimensions);
     startStartupTimer();
     setQualityLevels([]);
     setActiveQuality(-1);
@@ -1426,6 +1357,7 @@ export function ClipPlayer({
     setShowQualityPicker(false);
 
     const isHlsSource = /\.m3u8(?:$|\?)/i.test(activeSrc);
+    let cancelStorageQualityCap: (() => void) | null = null;
     if (isHlsSource && hlsSupported) {
       const hls = new Hls(isLive
         ? {
@@ -1443,16 +1375,16 @@ export function ClipPlayer({
         storageFallbackRecoveryRef.current = new StorageFallbackRecovery(
           element,
           storageMirrorCandidate,
-          (snapshot) => {
-            markStorageMirrorPlaybackFailed(storageMirrorCandidate);
-            resumePositionRef.current = snapshot.currentTime;
-            restorePausedRef.current = snapshot.paused;
-            element.playbackRate = snapshot.playbackRate;
-            setPlaybackSourceStage(streamSourceStage);
-          },
+        );
+        storageFallbackRecoveryRef.current.setRecoveryCallback(
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, activeSrc, element, snapshot),
         );
       }
-      capPlaybackQuality(hls);
+      cancelStorageQualityCap = usingStorageMirrorCandidate
+        ? configureStorageRecordingHls(hls, element)
+        : capPlaybackQuality(hls);
       hls.loadSource(activeSrc);
       hls.attachMedia(element);
       if (isLiveDvr) {
@@ -1477,7 +1409,10 @@ export function ClipPlayer({
         });
       });
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
-        if (!disposed && hlsRef.current === hls) setPlayingQuality(data.level);
+        if (!disposed && hlsRef.current === hls) {
+          setPlayingQuality(data.level);
+          syncVideoDimensions();
+        }
       });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) return;
@@ -1490,7 +1425,12 @@ export function ClipPlayer({
           requestUrl: data.frag?.url ?? data.url,
         });
         if (usingStorageMirrorCandidate && sourceStageRef.current === "uhd") {
-          storageFallbackRecoveryRef.current?.handleFatal(data, () => hls.recoverMediaError());
+          storageFallbackRecoveryRef.current?.handleFatal(
+            data,
+            () => hls.recoverMediaError(),
+            () => hls.swapAudioCodec(),
+            (snapshot) => reloadStorageHlsAt(hls, activeSrc, element, snapshot),
+          );
           return;
         }
         if (sourceStageRef.current === "uhd" || sourceStageRef.current === "8k" || sourceStageRef.current === "h264") {
@@ -1542,6 +1482,7 @@ export function ClipPlayer({
       disposed = true;
         storageFallbackRecoveryRef.current?.dispose();
         storageFallbackRecoveryRef.current = null;
+        cancelStorageQualityCap?.();
       if (isLiveDvr && liveUtcRef.current != null) {
         fallbackRestoreUtcRef.current = liveUtcRef.current;
       } else if (!isLive && element.currentTime > 0) {
@@ -1568,6 +1509,7 @@ export function ClipPlayer({
       element.removeEventListener("timeupdate", onTimeUpdate);
       element.removeEventListener("ended", onEnded);
       element.removeEventListener("error", onMediaError);
+      element.removeEventListener("resize", syncVideoDimensions);
       liveFragmentsRef.current = [];
     };
   }, [
@@ -1591,27 +1533,6 @@ export function ClipPlayer({
     toast,
     uhdSrc,
   ]);
-
-  const switchPlaybackQuality = (preference: "8k" | "4k" | "hd" | "stream") => {
-    if (isLive) return;
-    if (preference !== "stream") writeUhdPlaybackPreference(preference);
-    const element = videoRef.current;
-    if (element && !isLive) {
-      resumePositionRef.current = playbackPositionForRestore(
-        element.currentTime,
-        lastKnownPositionRef.current,
-      );
-      restorePausedRef.current = hasPlayedOnceRef.current && element.paused;
-    }
-    setStorageOnlyUnavailable(false);
-    setPlaybackSourceStage(preference === "stream"
-      ? streamSourceStage
-      : preference === "8k"
-        ? "8k"
-        : preference === "4k"
-          ? "uhd"
-          : h264Available ? "h264" : streamSourceStage);
-  };
 
   const onLoadedMetadata = (event: React.SyntheticEvent<HTMLVideoElement>) => {
     if (isLive) return;
@@ -2052,9 +1973,7 @@ export function ClipPlayer({
                 <AlertTriangle className="h-9 w-9 text-amber-300" aria-hidden="true" />
                 <p className="max-w-sm text-sm leading-6">
                   {storageOnlyUnavailable
-                    ? locale === "ar"
-                      ? "جودة متوافقة لهذا التسجيل قيد التجهيز، أو أن هذا الجهاز لا يدعم تشغيلها بسلاسة."
-                      : "A compatible version of this recording is still processing, or this device cannot decode it smoothly."
+                    ? storagePlaybackMessage(locale)
                     : t.player.playbackError}
                 </p>
                 {playbackDiagnostic && (
@@ -2265,27 +2184,7 @@ export function ClipPlayer({
                 >
                   {playbackRate}×
                 </button>
-                {showSourceQualityButton && (
-                  <button
-                    type="button"
-                    data-testid="button-playback-uhd-toggle"
-                    aria-label={`Current quality: ${sourceQualityButtonLabel(sourceStage, streamlessStorage)}. Switch quality`}
-                    title="Change video quality"
-                    onClick={() => {
-                      const next = sourceQualityOptions[
-                        (sourceQualityOptions.indexOf(currentSourceQuality) + 1) % sourceQualityOptions.length
-                      ];
-                      if (next) switchPlaybackQuality(next);
-                    }}
-                    className={cn(
-                      "h-10 min-w-10 shrink-0 rounded-full border px-2 text-[11px] font-bold text-white",
-                      sourceStage === "uhd" || sourceStage === "8k" ? "border-primary bg-primary/20" : "border-white/20 bg-white/10",
-                    )}
-                  >
-                    {sourceQualityButtonLabel(sourceStage, streamlessStorage)}
-                  </button>
-                )}
-                {!usingFallback && /\.m3u8(?:$|\?)/i.test(activeSrc) && (
+                {!usingFallback && !usingStorageMirrorCandidate && /\.m3u8(?:$|\?)/i.test(activeSrc) && (
                   <QualityPicker
                     levels={qualityLevels}
                     active={activeQuality}

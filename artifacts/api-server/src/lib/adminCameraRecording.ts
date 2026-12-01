@@ -3,6 +3,7 @@ import { db, fieldsTable, footageRequestsTable } from "@workspace/db";
 import {
   BUNNY_CDN_HOSTNAME,
   getBunnyPlaybackUrl,
+  isBunnyStorageConfigured,
 } from "./bunny";
 import {
   courtFromCamera,
@@ -137,11 +138,9 @@ export async function registerCompletedAdminCameraJob(
   }
 
   const fieldId = await fieldIdForCamera(camera);
-  const videoUrl = streamless
-    ? storageRenditionPlaylistUrl(videoId, "8k")
-    : isBunnyStorageConfigured()
-      ? storageRenditionPlaylistUrl(videoId, "play")
-      : "";
+  const videoUrl = isBunnyStorageConfigured()
+    ? storageRenditionPlaylistUrl(videoId, "play")
+    : "";
   if (!videoUrl) throw new Error("Bunny Storage playback is not configured");
 
   const result = await ensureRecordingRowForVideo(videoId, {

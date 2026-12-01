@@ -93,15 +93,15 @@ describe("field archive includes visible Storage recordings", () => {
         guid: STORAGE_VIDEO_ID,
         title: "2026-11-16_21:30",
         thumbnailUrl: `/api/hls-proxy/storage/${STORAGE_VIDEO_ID}/thumb.jpg`,
-        playbackUrl: `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/h264.m3u8`,
-        embedUrl: `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/h264.m3u8`,
+        playbackUrl: `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/play.m3u8`,
+        embedUrl: `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/play.m3u8`,
         views: 0,
         duration: 3600,
       },
     ]);
     const requestedUrls = streamFetch.mock.calls.map(([input]) => String(input));
     expect(requestedUrls.filter((url) => url.includes(STORAGE_VIDEO_ID))).toEqual([
-      `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/h264.m3u8`,
+      `https://replayjo.b-cdn.net/vod/${STORAGE_VIDEO_ID}/play.m3u8`,
     ]);
   });
 });

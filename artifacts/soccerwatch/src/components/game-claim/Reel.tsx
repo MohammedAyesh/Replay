@@ -6,6 +6,14 @@ import { speedsOf, trackOfYou, type TrackPoint } from "@/lib/game-claim/stats";
 import { ballAt, loadBall, type Play, type PlayPass } from "@/lib/game-claim/play";
 import { chunkAt, G2L } from "@/lib/game-claim/model";
 import type { GameStrings } from "@/i18n/game-strings";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
+import {
+  isStorageMirrorPlaylistAvailable,
+  reloadStorageHlsAt,
+  StorageFallbackRecovery,
+  storageMirrorCandidateForUrl,
+  storagePlaybackMessage,
+} from "@/lib/recordingPlayback";
 import { Btn, Row, Section } from "./bits";
 
 /**
@@ -237,6 +245,11 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
     if (document.hidden) { setStatus(c.front); return; }
     const vurl = browserSafeVideoUrl(videoUrl);
     if (!vurl) return;
+    const storageCandidate = storageMirrorCandidateForUrl(vurl);
+    if (!storageCandidate || !await isStorageMirrorPlaylistAvailable(storageCandidate)) {
+      setStatus(storagePlaybackMessage(document.documentElement.lang));
+      return;
+    }
     setBusy(true);
     cancel.current = false;
     const vs = game.videoStartSeconds || 0;
@@ -250,6 +263,7 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
     vid.style.cssText = "position:fixed;left:-9999px;width:320px";
     document.body.appendChild(vid);
     let hls: Hls | null = null;
+    let storageRecovery: StorageFallbackRecovery | null = new StorageFallbackRecovery(vid, storageCandidate);
     // the minimap's ball, one segment at a time
     const balls = new Map<number, Awaited<ReturnType<typeof loadBall>>>();
     for (const k of new Set(clips.map((x) => x.seg[0].k))) balls.set(k, await loadBall(recordingId, game, k));
@@ -262,6 +276,12 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
         if (Hls.isSupported()) {
           const instance = new Hls({ maxBufferLength: 30 });
           hls = instance;
+          configureStorageRecordingHls(instance, vid);
+          storageRecovery?.setRecoveryCallback(
+            () => instance.recoverMediaError(),
+            () => instance.swapAudioCodec(),
+            (snapshot) => reloadStorageHlsAt(instance, source, vid, snapshot),
+          );
           let settled = false;
           const finish = (error?: Error) => {
             if (settled) return;
@@ -272,7 +292,6 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
           const timeout = window.setTimeout(() => finish(new Error("HLS source timed out")), 15_000);
           instance.on(Hls.Events.MANIFEST_PARSED, () => {
             if (hls !== instance) return;
-            if (instance.levels.length) instance.currentLevel = instance.levels.length - 1;
             if (at > 0) {
               instance.startLoad(at);
               try { vid.currentTime = at; } catch { /* metadata can still be settling */ }
@@ -281,16 +300,20 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
           });
           instance.on(Hls.Events.ERROR, (_event, data) => {
             if (hls !== instance) return;
-            const details = String(data.details ?? "");
             if (data.fatal) {
-              console.error("[ReelSection] Direct CDN playback failed", {
+              const details = String(data.details ?? "");
+              console.error("[ReelSection] Storage playback failed", {
                 playlistUrl: source,
                 requestUrl: data.frag?.url ?? data.url,
                 status: data.response?.code ?? null,
                 details,
               });
-              if (!settled) finish(new Error("Direct CDN playback failed"));
-              else setStatus("The recording could not be played.");
+              storageRecovery?.handleFatal(
+                data,
+                () => instance.recoverMediaError(),
+                () => instance.swapAudioCodec(),
+                (snapshot) => reloadStorageHlsAt(instance, source, vid, snapshot),
+              );
             }
           });
           instance.loadSource(source);
@@ -316,7 +339,7 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
           vid.src = source;
         } else reject(new Error("This browser does not support HLS playback"));
       });
-      await attach(vurl, 0);
+      await attach(storageCandidate.url, 0);
       const ready = () => new Promise<void>((r) => { if (vid.readyState >= 3) return r(); const f = () => { vid.removeEventListener("canplay", f); r(); }; vid.addEventListener("canplay", f); setTimeout(f, 6000); });
       const seek = (t: number) => new Promise<void>((r) => { let done = false; const f = () => { if (done) return; done = true; vid.removeEventListener("seeked", f); r(); }; vid.addEventListener("seeked", f); vid.currentTime = t + vs; setTimeout(f, 6000); });
       const stream = cv.captureStream(30);
@@ -409,6 +432,8 @@ export function ReelSection({ ctx, copy, play, videoUrl, recordingId }: {
     } catch (e) {
       setStatus(c.failed(e instanceof Error ? e.message : String(e)));
     } finally {
+      storageRecovery?.dispose();
+      storageRecovery = null;
       try { (hls as Hls | null)?.destroy(); } catch { /* */ }
       vid.remove();
       setBusy(false);

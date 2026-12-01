@@ -13,28 +13,21 @@ import {
   Download, Upload,
 } from "lucide-react";
 import Hls from "hls.js";
+import { configureStorageRecordingHls } from "@/lib/hlsQuality";
 import { useToast } from "@/hooks/use-toast";
 import {
-  canDecodeUhd,
-  canUseH264Playback,
-  chooseRecordedPlaybackStage,
   createUhdStallGuard,
   directStoragePlaylistForSourceUrl,
-  hasSavedPlaybackPreference,
   isStreamlessStorageUrl,
-  isUhdPlaylistAvailable,
-  readPlaylistFrameRate,
-  readUhdPlaybackPreference,
   writeUhdPlaybackPreference,
   type UhdPlaybackPreference,
 } from "@/lib/uhdPlayback";
 import {
-  isStorageFallbackRemembered,
   isStorageMirrorPlaylistAvailable,
-  markStorageMirrorPlaybackFailed,
+  reloadStorageHlsAt,
   StorageFallbackRecovery,
   storageMirrorCandidateForUrl,
-  supportsHevcPlayback,
+  storagePlaybackMessage,
 } from "@/lib/recordingPlayback";
 import { HlsPlayer as SharedHlsPlayer } from "@/components/HlsPlayer";
 import AdminVarTab from "@/components/admin/AdminVarTab";
@@ -3956,7 +3949,7 @@ function HlsPlayer({
   const [activeLevel, setActiveLevel] = useState<number>(-1); // -1 = Auto (ABR)
   const storageOnlySource = Boolean(storageOnly || isStreamlessStorageUrl(url));
   const storageMirrorCandidate = useMemo(
-    () => storageOnlySource ? null : storageMirrorCandidateForUrl(url),
+    () => storageMirrorCandidateForUrl(url),
     [storageOnlySource, url],
   );
   const h264Url = directStoragePlaylistForSourceUrl(url, "h264");
@@ -3968,9 +3961,7 @@ function HlsPlayer({
   const [h264Available, setH264Available] = useState(false);
   const storageAvailabilityRef = useRef({ uhdAvailable: false, h264Available: false });
   storageAvailabilityRef.current = { uhdAvailable, h264Available };
-  const [sourceStage, setSourceStage] = useState<"checking" | "uhd" | "h264" | "cdn" | "unavailable">(
-    () => storageOnlySource || storageMirrorCandidate || (directUhdUrl && readUhdPlaybackPreference() === "4k") ? "checking" : "cdn",
-  );
+  const [sourceStage, setSourceStage] = useState<"checking" | "uhd" | "h264" | "cdn" | "unavailable">("checking");
   const positionRef = useRef<number | null>(null);
   const restorePausedRef = useRef<boolean | null>(null);
   const hasPlayedRef = useRef(false);
@@ -3983,56 +3974,23 @@ function HlsPlayer({
     const element = videoRef.current;
     if (!element) return () => { active = false; };
     setSourceStage("checking");
-    if (usingStorageMirrorCandidate && storageMirrorCandidate && isStorageFallbackRemembered(storageMirrorCandidate)) {
-      setUhdAvailable(false);
-      setH264Available(false);
-      setSourceStage("cdn");
-      return () => { active = false; };
-    }
-    if (usingStorageMirrorCandidate && storageMirrorCandidate && !isStorageFallbackRemembered(storageMirrorCandidate)) {
+    if (usingStorageMirrorCandidate && storageMirrorCandidate) {
       void (async () => {
-        const supported = supportsHevcPlayback(element);
-        const available = supported && await isStorageMirrorPlaylistAvailable(storageMirrorCandidate);
+        const available = await isStorageMirrorPlaylistAvailable(storageMirrorCandidate);
         if (!active) return;
         setUhdAvailable(available);
         setH264Available(false);
-        setSourceStage(available ? "uhd" : "cdn");
+        setSourceStage(available ? "uhd" : "unavailable");
         console.info("[RecordingPlayback] Source selected", {
           videoId: storageMirrorCandidate.videoId ?? undefined,
-          source: available ? "Storage original (HEVC)" : "Bunny Stream",
+          source: available ? "Storage play.m3u8" : "Storage unavailable",
         });
       })();
       return () => { active = false; };
     }
-    if ((!directUhdUrl || !hasUhdPlayback) && !h264Url) {
-      setUhdAvailable(false);
-      setH264Available(false);
-      setSourceStage(storageOnlySource ? "unavailable" : "cdn");
-      return () => { active = false; };
-    }
-    void (async () => {
-      const sourceFrameRate = await readPlaylistFrameRate(url);
-      const [available4k, availableH264] = await Promise.all([
-        directUhdUrl && hasUhdPlayback
-          ? Promise.all([canDecodeUhd(element, undefined, sourceFrameRate ?? 20), isUhdPlaylistAvailable(directUhdUrl)]).then(([smooth, available]) => smooth && available)
-          : Promise.resolve(false),
-        canUseH264Playback(element, h264Url),
-      ]);
-      if (!active) return;
-      setUhdAvailable(available4k);
-      setH264Available(availableH264);
-      const selected = chooseRecordedPlaybackStage({
-        preference: readUhdPlaybackPreference(),
-        hasSavedPreference: hasSavedPlaybackPreference(),
-        defaultQuality,
-        available8k: false,
-        available4k,
-        availableH264,
-        streamless: storageOnlySource,
-      });
-      const next = selected === "stream" || selected === "8k" ? "cdn" : selected ?? "unavailable";
-      setSourceStage(next);
-    })();
+    setUhdAvailable(false);
+    setH264Available(false);
+    setSourceStage("unavailable");
     return () => { active = false; };
   }, [defaultQuality, directUhdUrl, h264Url, hasUhdPlayback, storageOnlySource, storageMirrorCandidate, usingStorageMirrorCandidate]);
 
@@ -4048,7 +4006,7 @@ function HlsPlayer({
       setSourceStage(storageOnlySource ? "unavailable" : "cdn");
       return undefined;
     }
-    const directUrl = url;
+    const directUrl = storageMirrorCandidate?.url ?? url;
     const sourceUrl = sourceStage === "uhd" ? directUhdUrl
       : sourceStage === "h264" ? h264Url
       : directUrl;
@@ -4063,13 +4021,7 @@ function HlsPlayer({
     let storageRecovery: StorageFallbackRecovery | null = null;
     const fallbackFromStorage = (stalled = false) => {
       if (disposed || !["uhd", "h264"].includes(sourceStage)) return;
-      if (usingStorageMirrorCandidate && storageMirrorCandidate) {
-        markStorageMirrorPlaybackFailed(storageMirrorCandidate);
-        console.info("[RecordingPlayback] Source selected", {
-          videoId: storageMirrorCandidate.videoId ?? undefined,
-          source: "Bunny Stream (fallback)",
-        });
-      }
+      if (usingStorageMirrorCandidate) return;
       const available = storageAvailabilityRef.current;
       const nextStage = sourceStage === "uhd"
           ? available.h264Available ? "h264" : storageOnlySource ? "unavailable" : "cdn"
@@ -4087,12 +4039,7 @@ function HlsPlayer({
     };
     const storageStage = sourceStage === "uhd" || sourceStage === "h264";
     if (usingStorageMirrorCandidate && storageMirrorCandidate && sourceStage === "uhd") {
-      storageRecovery = new StorageFallbackRecovery(el, storageMirrorCandidate, (snapshot) => {
-        positionRef.current = snapshot.currentTime;
-        restorePausedRef.current = snapshot.paused;
-        el.playbackRate = snapshot.playbackRate;
-        fallbackFromStorage();
-      });
+      storageRecovery = new StorageFallbackRecovery(el, storageMirrorCandidate);
     }
     const stallGuard = storageStage && !usingStorageMirrorCandidate
       ? createUhdStallGuard({ onRepeatedStall: () => fallbackFromStorage(true) })
@@ -4124,6 +4071,16 @@ function HlsPlayer({
         startPosition: initialPosition ?? -1,
       });
       hlsRef.current = hls;
+      const cancelStorageQualityCap = usingStorageMirrorCandidate
+        ? configureStorageRecordingHls(hls, el)
+        : () => undefined;
+      if (usingStorageMirrorCandidate && storageRecovery) {
+        storageRecovery.setRecoveryCallback(
+          () => hls.recoverMediaError(),
+          () => hls.swapAudioCodec(),
+          (snapshot) => reloadStorageHlsAt(hls, sourceUrl, el, snapshot),
+        );
+      }
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) console.error("[AdminHlsPlayer] Direct CDN playback failed", {
           playlistUrl: sourceUrl,
@@ -4137,7 +4094,12 @@ function HlsPlayer({
             || String(data.details ?? "").includes("Codec")
             || String(data.details ?? "") === "bufferAddCodecError");
         if (usingStorageMirrorCandidate && (data.fatal || mirrorCodecFailure)) {
-          storageRecovery?.handleFatal(data, () => hls.recoverMediaError());
+          storageRecovery?.handleFatal(
+            data,
+            () => hls.recoverMediaError(),
+            () => hls.swapAudioCodec(),
+            (snapshot) => reloadStorageHlsAt(hls, sourceUrl, el, snapshot),
+          );
           return;
         }
         if (!usingStorageMirrorCandidate && storageStage && (data.fatal
@@ -4167,6 +4129,7 @@ function HlsPlayer({
       return () => {
         disposed = true;
         storageRecovery?.dispose();
+        cancelStorageQualityCap();
         clearUhdStartupTimer();
         stallGuard?.dispose();
         el.removeEventListener("loadeddata", onLoadedData);
@@ -4246,11 +4209,7 @@ function HlsPlayer({
     <div className="space-y-1.5">
       {storageMirrorCandidate && sourceStage !== "checking" && (
         <p className="text-[10px] font-semibold text-zinc-400" data-testid="recording-source-indicator">
-          {sourceStage === "uhd"
-            ? "Storage original (HEVC)"
-            : storageMirrorCandidate && isStorageFallbackRemembered(storageMirrorCandidate)
-              ? "Bunny Stream (fallback)"
-              : "Bunny Stream"}
+          {sourceStage === "uhd" ? "Storage play.m3u8" : "Storage unavailable"}
         </p>
       )}
       <video
@@ -4260,7 +4219,7 @@ function HlsPlayer({
         muted
         controls
       />
-      {levels.length > 1 && (
+      {levels.length > 1 && !usingStorageMirrorCandidate && (
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-zinc-500 text-[10px]">Quality:</span>
           <button
@@ -4293,7 +4252,7 @@ function HlsPlayer({
         </div>
       )}
       {sourceStage === "unavailable" && (
-        <p className="text-[10px] text-amber-300">No compatible Storage rendition is ready for this recording.</p>
+        <p className="text-[10px] text-amber-300">{storagePlaybackMessage(locale)}</p>
       )}
       {!usingStorageMirrorCandidate && sourceStage !== "checking" && [
         ...(uhdAvailable ? ["4k" as const] : []),

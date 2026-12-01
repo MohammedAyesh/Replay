@@ -38,8 +38,6 @@ import {
 } from "../lib/publicFootage";
 import {
   BUNNY_CDN_HOSTNAME,
-  getBunnyPlaybackUrl,
-  getBunnyProxiedPlaybackUrl,
   getBunnyProxiedThumbnailUrl,
   isBunnyConfigured,
   isBunnyStorageConfigured,
@@ -51,14 +49,12 @@ import { ensureRoomForRequest, randomToken } from "../lib/matchRooms";
 import { loadCommerce } from "../lib/commerce";
 import {
   hasStoragePlaylist,
-  hasUhdPlaylist,
   isStreamlessStorageVideoUrl,
   normalizeUhdVideoGuid,
-  streamlessStoragePlaylistUrl,
+  storagePlaybackMasterPlaylistUrl,
   storageRenditionPlaylistUrl,
   storagePlaybackProxyUrl,
   storageThumbnailProxyUrl,
-  uhdPlaybackUrl,
 } from "../lib/uhdPlayback";
 
 const router: IRouter = Router();
@@ -77,7 +73,7 @@ async function requireAdmin(req: Parameters<typeof getLocalUserId>[0]): Promise<
   return userId;
 }
 
-function toAdminRecording(
+async function toAdminRecording(
   r: typeof recordingsTable.$inferSelect,
   fieldName: string | null,
   hasTrackingBundle = false,
@@ -96,6 +92,7 @@ function toAdminRecording(
   } | null = null,
 ) {
   const videoId = extractBunnyVideoId(r.videoUrl);
+  const playbackUrl = await storagePlaybackMasterPlaylistUrl(r.videoUrl);
   const thumbnailUrl = isStreamlessStorageVideoUrl(r.videoUrl)
     ? videoId && isBunnyStorageConfigured() ? storageThumbnailProxyUrl(videoId) : null
     : videoId && isBunnyConfigured() ? getBunnyProxiedThumbnailUrl(videoId) : null;
@@ -107,7 +104,7 @@ function toAdminRecording(
     timeSlot: r.timeSlot,
     duration: r.duration,
     score: r.score ?? null,
-    videoUrl: r.videoUrl,
+    videoUrl: playbackUrl,
     thumbnailUrl,
     isVisible: r.isVisible,
     fieldName,
@@ -257,10 +254,9 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
     );
   }
 
-  const response: Array<ReturnType<typeof toAdminRecording> & {
+  const response: Array<Awaited<ReturnType<typeof toAdminRecording>> & {
     uhdPlaybackUrl: string | null;
     hasUhdPlayback: boolean;
-    has8kPlayback: boolean;
     ownerBookingTitle: string | null;
     matchRoom: { code: string; url: string } | null;
   }> = [];
@@ -269,11 +265,10 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
       recording, fieldName, hasTrackingBundle, trackingManifest,
     }) => {
       const videoId = extractBunnyVideoId(recording.videoUrl ?? "");
-      const streamlessStorage = isStreamlessStorageVideoUrl(recording.videoUrl);
-      const [hasUhdPlayback, has8kPlayback] = videoId
+      const [hasUhdPlayback, playbackUrl] = videoId
         ? await Promise.all([
-          hasUhdPlaylist(videoId),
-          streamlessStorage ? hasStoragePlaylist(videoId, "8k") : Promise.resolve(false),
+          hasStoragePlaylist(videoId, "play"),
+          storagePlaybackMasterPlaylistUrl(recording.videoUrl),
         ])
         : [false, false];
       const recordingWindow = recordingTimeWindow(recording);
@@ -286,10 +281,9 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
         })
         : undefined;
       return {
-        ...toAdminRecording(recording, fieldName ?? null, hasTrackingBundle !== null, trackingManifest),
-        uhdPlaybackUrl: uhdPlaybackUrl(videoId),
+        ...await toAdminRecording(recording, fieldName ?? null, hasTrackingBundle !== null, trackingManifest),
+        uhdPlaybackUrl: typeof playbackUrl === "string" ? playbackUrl : null,
         hasUhdPlayback,
-        has8kPlayback,
         ownerBookingTitle: videoId ? ownerTitlesByVideoId.get(videoId.toLowerCase()) ?? null : null,
         matchRoom: matchRoom ? { code: matchRoom.code, url: `/m/${matchRoom.code}` } : null,
       };
@@ -693,7 +687,7 @@ router.get("/admin/owner-recordings", async (req, res): Promise<void> => {
     if (!/^s-[a-f0-9]{32}$/i.test(request.shareToken ?? "")) return [];
     const videoId = normalizeUhdVideoGuid(request.videoId);
     if (!videoId) return [];
-    const playbackUrl = await streamlessStoragePlaylistUrl(storageRenditionPlaylistUrl(videoId, "h264"));
+    const playbackUrl = storageRenditionPlaylistUrl(videoId, "play");
     return [{
       id: request.id,
       fieldId: request.fieldId,
@@ -859,7 +853,7 @@ router.post("/admin/recordings", async (req, res): Promise<void> => {
     })
     .returning();
 
-  res.status(201).json(toAdminRecording(recording, field.name, false));
+  res.status(201).json(await toAdminRecording(recording, field.name, false));
 });
 
 router.get("/recordings/:id", async (req, res): Promise<void> => {
@@ -896,7 +890,7 @@ router.get("/recordings/:id", async (req, res): Promise<void> => {
       timeSlot: recording.timeSlot,
       duration: recording.duration,
       score: recording.score ?? null,
-      videoUrl: recording.videoUrl,
+      videoUrl: await storagePlaybackMasterPlaylistUrl(recording.videoUrl),
       highlightMoment: recording.highlightMoment ?? null,
       fieldName: field?.name ?? null,
     })
@@ -986,7 +980,9 @@ router.get("/demo/media", async (req, res): Promise<void> => {
     let videoId = preferredVideoId ?? null;
     if (isStreamlessStorageVideoUrl(source)) {
       videoId ??= extractBunnyVideoId(source);
-      const directUrl = await streamlessStoragePlaylistUrl(source);
+      const directUrl = videoId && isBunnyStorageConfigured()
+        ? storageRenditionPlaylistUrl(videoId, "play")
+        : null;
       return {
         src: directUrl ?? "",
         rawSrc: directUrl ?? "",
