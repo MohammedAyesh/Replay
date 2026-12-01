@@ -30,6 +30,7 @@ import { ensureRoomForRequest } from "../lib/matchRooms";
 
 const TAG = `admin_match_${Date.now()}`;
 const VIDEO_ID = "00000000-0000-4000-8000-000000000111";
+const REPLACEMENT_VIDEO_ID = "00000000-0000-4000-8000-000000000222";
 const auth = (userId: number) => ({ "x-test-user": String(userId) });
 const body = {
   startLocal: "2026-11-30 23:00",
@@ -65,6 +66,18 @@ async function createMatch(recordingId: number, data = body) {
     .post(`/api/admin/recordings/${recordingId}/make-match`)
     .set(auth(adminId))
     .send(data);
+}
+
+async function linkRecording(
+  recordingId: number,
+  footageRequestId: number,
+  confirmReplace = false,
+  userId = adminId,
+) {
+  return request(app)
+    .post(`/api/admin/recordings/${recordingId}/link-match`)
+    .set(auth(userId))
+    .send({ footageRequestId, confirmReplace });
 }
 
 beforeAll(async () => {
@@ -231,6 +244,71 @@ describe("admin make-match from an existing recording", () => {
     });
   });
 
+  it("lists eligible matches, requires replacement confirmation, and links the selected recording", async () => {
+    const oldRecording = await seedRecording();
+    const created = await createMatch(oldRecording.id);
+    expect(created.status).toBe(201);
+
+    const selectedRecording = await seedRecording(
+      `https://vz-test.b-cdn.net/${REPLACEMENT_VIDEO_ID}/playlist.m3u8`,
+    );
+    const options = await request(app)
+      .get(`/api/admin/recordings/${selectedRecording.id}/match-options`)
+      .set(auth(adminId))
+      .expect(200);
+    expect(options.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        footageRequestId: created.body.requestId,
+        matchCode: created.body.matchCode,
+        status: "ready",
+        hasVideo: true,
+        currentVideoId: VIDEO_ID,
+      }),
+    ]));
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const unconfirmed = await linkRecording(selectedRecording.id, created.body.requestId);
+    expect(unconfirmed.status).toBe(409);
+    expect(unconfirmed.body.error).toContain("Confirm");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const replaced = await linkRecording(selectedRecording.id, created.body.requestId, true);
+    expect(replaced.status).toBe(200);
+    expect(replaced.body).toMatchObject({
+      recordingId: selectedRecording.id,
+      footageRequestId: created.body.requestId,
+      matchCode: created.body.matchCode,
+      matchUrl: `/m/${created.body.matchCode}`,
+      replacedExistingVideo: true,
+      idempotent: false,
+      analysisQueued: false,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    const [saved] = await db.select().from(footageRequestsTable)
+      .where(eq(footageRequestsTable.id, created.body.requestId));
+    expect(saved).toMatchObject({
+      videoId: REPLACEMENT_VIDEO_ID,
+      status: "ready",
+      amountFils: 0,
+      billableHours: 2,
+    });
+    expect(saved.readyAt).toBeInstanceOf(Date);
+
+    const listFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Media lookup disabled in test"));
+    const list = await request(app).get("/api/admin/recordings").set(auth(adminId));
+    listFetch.mockRestore();
+    expect(list.status).toBe(200);
+    expect(list.body.find((item: { id: number }) => item.id === selectedRecording.id)).toMatchObject({
+      matchRoom: { code: created.body.matchCode },
+    });
+
+    const retry = await linkRecording(selectedRecording.id, created.body.requestId);
+    expect(retry.status).toBe(200);
+    expect(retry.body).toMatchObject({ idempotent: true, replacedExistingVideo: false });
+  });
+
   it("refuses an overlapping active booking and returns its room code", async () => {
     const recording = await seedRecording();
     const [booking] = await db.insert(footageRequestsTable).values({
@@ -271,6 +349,8 @@ describe("admin make-match from an existing recording", () => {
       .set(auth(memberId))
       .send(body);
     expect(forbidden.status).toBe(403);
+    const forbiddenLink = await linkRecording(recording.id, 1, true, memberId);
+    expect(forbiddenLink.status).toBe(403);
   });
 
   it("queues one normal analysis job only when the field setting is enabled", async () => {

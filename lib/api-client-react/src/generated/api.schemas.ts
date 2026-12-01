@@ -1430,6 +1430,43 @@ export interface AdminRecordingMatchResponse {
   idempotent: boolean;
 }
 
+export type AdminRecordingMatchOptionStatus = typeof AdminRecordingMatchOptionStatus[keyof typeof AdminRecordingMatchOptionStatus];
+
+
+export const AdminRecordingMatchOptionStatus = {
+  ready: 'ready',
+  partial: 'partial',
+  failed: 'failed',
+} as const;
+
+export interface AdminRecordingMatchOption {
+  footageRequestId: number;
+  matchCode: string;
+  startLocal: string;
+  endLocal: string;
+  status: AdminRecordingMatchOptionStatus;
+  hasVideo: boolean;
+  /** @nullable */
+  currentVideoId: string | null;
+}
+
+export interface AdminRecordingLinkInput {
+  /** @minimum 1 */
+  footageRequestId: number;
+  /** Explicitly confirm replacing different footage already on the match. */
+  confirmReplace: boolean;
+}
+
+export interface AdminRecordingLinkResponse {
+  recordingId: number;
+  footageRequestId: number;
+  matchCode: string;
+  matchUrl: string;
+  replacedExistingVideo: boolean;
+  idempotent: boolean;
+  analysisQueued: boolean;
+}
+
 export interface PublicProfile {
   id: number;
   name: string;

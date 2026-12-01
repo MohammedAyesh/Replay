@@ -105,7 +105,10 @@ import type {
   AdminMatchWindowBody,
   AdminMatchWindowResponse,
   AdminOwnerRecording,
+  AdminRecordingLinkInput,
+  AdminRecordingLinkResponse,
   AdminRecordingMatchInput,
+  AdminRecordingMatchOption,
   AdminRecordingMatchResponse,
   AdminRecordingPlayerMetricsResponse,
   AdminReviewerSignInLinksInput,
@@ -3980,6 +3983,154 @@ export const useCreateAdminRecordingMatch = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getCreateAdminRecordingMatchMutationOptions(options));
+    }
+
+export const getGetAdminRecordingMatchOptionsUrl = (id: number,) => {
+
+
+
+
+  return `/api/admin/recordings/${id}/match-options`
+}
+
+/**
+ * @summary List existing same-field matches that fit inside a recording
+ */
+export const getAdminRecordingMatchOptions = async (id: number, options?: RequestInit): Promise<AdminRecordingMatchOption[]> => {
+
+  return customFetch<AdminRecordingMatchOption[]>(getGetAdminRecordingMatchOptionsUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminRecordingMatchOptionsQueryKey = (id: number,) => {
+    return [
+    `/api/admin/recordings/${id}/match-options`
+    ] as const;
+    }
+
+
+export const getGetAdminRecordingMatchOptionsQueryOptions = <TData = Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>, TError = ErrorType<void>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminRecordingMatchOptionsQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>> = ({ signal }) => getAdminRecordingMatchOptions(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminRecordingMatchOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>>
+export type GetAdminRecordingMatchOptionsQueryError = ErrorType<void>
+
+
+/**
+ * @summary List existing same-field matches that fit inside a recording
+ */
+
+export function useGetAdminRecordingMatchOptions<TData = Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>, TError = ErrorType<void>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminRecordingMatchOptions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminRecordingMatchOptionsQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLinkAdminRecordingToMatchUrl = (id: number,) => {
+
+
+
+
+  return `/api/admin/recordings/${id}/link-match`
+}
+
+/**
+ * @summary Link a recording to an existing match room without pulling footage
+ */
+export const linkAdminRecordingToMatch = async (id: number,
+    adminRecordingLinkInput: AdminRecordingLinkInput, options?: RequestInit): Promise<AdminRecordingLinkResponse> => {
+
+  return customFetch<AdminRecordingLinkResponse>(getLinkAdminRecordingToMatchUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(adminRecordingLinkInput)
+  }
+);}
+
+
+
+
+export const getLinkAdminRecordingToMatchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAdminRecordingToMatch>>, TError,{id: number;data: BodyType<AdminRecordingLinkInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkAdminRecordingToMatch>>, TError,{id: number;data: BodyType<AdminRecordingLinkInput>}, TContext> => {
+
+const mutationKey = ['linkAdminRecordingToMatch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkAdminRecordingToMatch>>, {id: number;data: BodyType<AdminRecordingLinkInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  linkAdminRecordingToMatch(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkAdminRecordingToMatchMutationResult = NonNullable<Awaited<ReturnType<typeof linkAdminRecordingToMatch>>>
+    export type LinkAdminRecordingToMatchMutationBody = BodyType<AdminRecordingLinkInput>
+    export type LinkAdminRecordingToMatchMutationError = ErrorType<void>
+
+    /**
+ * @summary Link a recording to an existing match room without pulling footage
+ */
+export const useLinkAdminRecordingToMatch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAdminRecordingToMatch>>, TError,{id: number;data: BodyType<AdminRecordingLinkInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof linkAdminRecordingToMatch>>,
+        TError,
+        {id: number;data: BodyType<AdminRecordingLinkInput>},
+        TContext
+      > => {
+      return useMutation(getLinkAdminRecordingToMatchMutationOptions(options));
     }
 
 export const getListAdminOwnerRecordingsUrl = () => {

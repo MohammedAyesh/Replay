@@ -1216,6 +1216,57 @@ export const CreateAdminRecordingMatchResponse = zod.object({
 
 
 /**
+ * @summary List existing same-field matches that fit inside a recording
+ */
+
+
+
+export const GetAdminRecordingMatchOptionsParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+export const GetAdminRecordingMatchOptionsResponseItem = zod.object({
+  "footageRequestId": zod.number(),
+  "matchCode": zod.string(),
+  "startLocal": zod.string(),
+  "endLocal": zod.string(),
+  "status": zod.enum(['ready', 'partial', 'failed']),
+  "hasVideo": zod.boolean(),
+  "currentVideoId": zod.string().nullable()
+})
+export const GetAdminRecordingMatchOptionsResponse = zod.array(GetAdminRecordingMatchOptionsResponseItem)
+
+
+/**
+ * @summary Link a recording to an existing match room without pulling footage
+ */
+
+
+
+export const LinkAdminRecordingToMatchParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+
+
+
+export const LinkAdminRecordingToMatchBody = zod.object({
+  "footageRequestId": zod.number().min(1),
+  "confirmReplace": zod.boolean().describe('Explicitly confirm replacing different footage already on the match.')
+})
+
+export const LinkAdminRecordingToMatchResponse = zod.object({
+  "recordingId": zod.number(),
+  "footageRequestId": zod.number(),
+  "matchCode": zod.string(),
+  "matchUrl": zod.string(),
+  "replacedExistingVideo": zod.boolean(),
+  "idempotent": zod.boolean(),
+  "analysisQueued": zod.boolean()
+})
+
+
+/**
  * @summary List ready streamless owner recordings for admins
  */
 export const ListAdminOwnerRecordingsResponseItem = zod.object({

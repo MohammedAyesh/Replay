@@ -79,6 +79,9 @@ import {
   getGetFieldRecordingsQueryKey,
   getGetRecordingViewersQueryKey,
   useGetRecordingViewers,
+  getGetAdminRecordingMatchOptionsQueryKey,
+  useGetAdminRecordingMatchOptions,
+  useLinkAdminRecordingToMatch,
   type RecordingViewer,
   getListBannersQueryKey,
   getListAdminCameraSetupCamerasQueryKey,
@@ -91,7 +94,9 @@ import {
   useListAdminCameraSetupCameras,
   type AcademyMemberRole,
   type AdminOwnerRecording,
+  type AdminRecordingMatchOption,
   type AdminRecordingMatchResponse,
+  type AdminRecordingLinkResponse,
 } from "@workspace/api-client-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -6563,6 +6568,149 @@ function MakeRecordingMatchAction({
   );
 }
 
+function LinkRecordingToMatchAction({
+  recording,
+  onLinked,
+}: {
+  recording: AdminRecording;
+  onLinked: (recordingId: number, result: AdminRecordingLinkResponse) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [selectedRequestId, setSelectedRequestId] = useState("");
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [error, setError] = useState("");
+  const optionsQuery = useGetAdminRecordingMatchOptions(recording.id, {
+    query: {
+      enabled: open,
+      queryKey: getGetAdminRecordingMatchOptionsQueryKey(recording.id),
+    },
+  });
+  const linkMutation = useLinkAdminRecordingToMatch();
+  const options = optionsQuery.data ?? [];
+  const selected = options.find((option) => String(option.footageRequestId) === selectedRequestId);
+  const videoId = bunnyGuidFromRecordingUrl(recording.videoUrl) ?? "";
+  const replacing = Boolean(selected?.currentVideoId && selected.currentVideoId !== videoId);
+
+  const begin = () => {
+    setSelectedRequestId("");
+    setConfirmReplace(false);
+    setError("");
+    setOpen(true);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selected || linkMutation.isPending || (replacing && !confirmReplace)) return;
+    setError("");
+    try {
+      const result = await linkMutation.mutateAsync({
+        id: recording.id,
+        data: {
+          footageRequestId: selected.footageRequestId,
+          confirmReplace,
+        },
+      });
+      await onLinked(recording.id, result);
+      setOpen(false);
+    } catch (cause) {
+      setError(adminRequestErrorMessage(cause, "Could not link this recording to the match."));
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={begin}
+        className="mt-2 ms-2 inline-flex items-center gap-1.5 rounded-lg border border-sky-800/60 bg-sky-950/30 px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-950/60"
+        data-testid={`link-recording-to-match-${recording.id}`}
+      >
+        <LinkIcon className="h-3.5 w-3.5" /> Link recording
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-zinc-800 bg-zinc-950 text-white sm:max-w-md">
+          <DialogHeader className="text-left">
+            <DialogTitle>Link recording to an existing match</DialogTitle>
+            <DialogDescription>
+              Choose a same-field match whose full booking window fits inside this recording. No camera pull will be started.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submit} className="space-y-4">
+            <label className="block space-y-1.5 text-xs text-zinc-400">
+              <span className="block">Match room</span>
+              <select
+                value={selectedRequestId}
+                onChange={(event) => {
+                  setSelectedRequestId(event.target.value);
+                  setConfirmReplace(false);
+                  setError("");
+                }}
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm text-white"
+                data-testid={`select-match-room-${recording.id}`}
+                disabled={optionsQuery.isLoading || options.length === 0}
+              >
+                <option value="">Choose a match</option>
+                {options.map((option) => (
+                  <option key={option.footageRequestId} value={option.footageRequestId}>
+                    {`Match ${option.matchCode} · ${option.startLocal}–${option.endLocal} · ${option.status}`}
+                    {option.hasVideo ? " · has footage" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {optionsQuery.isLoading ? (
+              <p className="flex items-center gap-2 text-xs text-zinc-400" data-testid={`match-options-loading-${recording.id}`}>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading matches…
+              </p>
+            ) : optionsQuery.isError ? (
+              <p role="alert" className="text-xs text-red-300" data-testid={`match-options-error-${recording.id}`}>
+                Could not load eligible matches. Close and try again.
+              </p>
+            ) : options.length === 0 ? (
+              <p className="text-xs text-zinc-400" data-testid={`match-options-empty-${recording.id}`}>
+                No completed match window on this field fits fully inside the recording.
+              </p>
+            ) : null}
+            {replacing && selected && (
+              <div className="space-y-2 rounded-lg border border-amber-800/70 bg-amber-950/30 p-3 text-xs text-amber-200">
+                <p>
+                  Match {selected.matchCode} already has footage ({selected.currentVideoId?.slice(-8)}). Linking this recording will replace it.
+                </p>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={confirmReplace}
+                    onChange={(event) => setConfirmReplace(event.target.checked)}
+                    className="mt-0.5 accent-amber-400"
+                    data-testid={`confirm-replace-match-video-${recording.id}`}
+                  />
+                  <span>I understand this replaces the match’s current footage.</span>
+                </label>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300" data-testid={`link-match-error-${recording.id}`}>
+                {error}
+              </p>
+            )}
+            <DialogFooter>
+              <button
+                type="submit"
+                disabled={!selected || linkMutation.isPending || (replacing && !confirmReplace)}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-black disabled:cursor-not-allowed disabled:opacity-50"
+                data-testid={`confirm-link-recording-match-${recording.id}`}
+              >
+                {linkMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {linkMutation.isPending ? "Linking…" : replacing ? "Replace and link" : "Link recording"}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function ReplaceVideoAction({
   recording,
   onApplied,
@@ -6834,7 +6982,7 @@ function StreamlessRecordingPreview({
 }
 
 function FieldScheduleSection({
-  fieldId, fieldName, recordings, schedules, onSchedulesChange, onVisibilityChange, onVideoReplaced, onTitleChanged, onMatchCreated,
+  fieldId, fieldName, recordings, schedules, onSchedulesChange, onVisibilityChange, onVideoReplaced, onTitleChanged, onMatchCreated, onMatchLinked,
   showSchedule, showRecordingControls,
 }: {
   fieldId: number;
@@ -6846,6 +6994,7 @@ function FieldScheduleSection({
   onVideoReplaced: (recordingId: number, videoUrl: string) => void;
   onTitleChanged: (recordingId: number, title: string) => void;
   onMatchCreated: (recordingId: number, result: AdminRecordingMatchResponse) => Promise<void>;
+  onMatchLinked: (recordingId: number, result: AdminRecordingLinkResponse) => Promise<void>;
   showSchedule: boolean;
   showRecordingControls: boolean;
 }) {
@@ -6939,6 +7088,7 @@ function FieldScheduleSection({
               )}
               <TrackingBundleUpload recording={recording} onVisibilityChange={onVisibilityChange} />
               <MakeRecordingMatchAction recording={recording} onCreated={onMatchCreated} />
+              <LinkRecordingToMatchAction recording={recording} onLinked={onMatchLinked} />
               {!isStreamlessStorageUrl(recording.videoUrl) && (
                 <ReplaceVideoAction recording={recording} onApplied={onVideoReplaced} />
               )}
@@ -7283,6 +7433,20 @@ function RecordingsTab({ view = "all" }: { view?: "all" | "owner" | "schedule" }
     }
   };
 
+  const updateRecordingMatchLink = async (recordingId: number, result: AdminRecordingLinkResponse) => {
+    const recording = recordings.find((item) => item.id === recordingId);
+    setRecordings((current) => current.map((item) => item.id === recordingId
+      ? { ...item, isVisible: true, matchRoom: { code: result.matchCode, url: result.matchUrl } }
+      : item));
+    if (recording) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetFieldQueryKey(recording.fieldId) }),
+        queryClient.invalidateQueries({ queryKey: getGetFieldVideosQueryKey(recording.fieldId) }),
+        queryClient.invalidateQueries({ queryKey: getGetFieldRecordingsQueryKey(recording.fieldId) }),
+      ]);
+    }
+  };
+
   const fieldGroups = useMemo(() => {
     const map = new Map<number, { fieldId: number; fieldName: string; recordings: AdminRecording[] }>(
       fields.map((field) => [
@@ -7380,6 +7544,7 @@ function RecordingsTab({ view = "all" }: { view?: "all" | "owner" | "schedule" }
               onVideoReplaced={updateRecordingVideo}
               onTitleChanged={updateRecordingTitle}
               onMatchCreated={updateRecordingMatch}
+              onMatchLinked={updateRecordingMatchLink}
               onSchedulesChange={(updated) =>
                 setSchedules((prev) => [
                   ...prev.filter((s) => s.fieldId !== fieldId),

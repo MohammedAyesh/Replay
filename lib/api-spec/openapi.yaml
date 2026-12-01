@@ -1324,6 +1324,72 @@ paths:
         "409":
           description: The window overlaps an existing booking or the recording has no video
 
+  /admin/recordings/{id}/match-options:
+    get:
+      operationId: getAdminRecordingMatchOptions
+      tags: [recordings]
+      summary: List existing same-field matches that fit inside a recording
+      security:
+        - clerkSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Existing match rooms the recording can be linked to
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminRecordingMatchOption"
+        "403":
+          description: Admin access required
+        "404":
+          description: Recording not found
+        "409":
+          description: Recording has no video or usable window
+
+  /admin/recordings/{id}/link-match:
+    post:
+      operationId: linkAdminRecordingToMatch
+      tags: [recordings]
+      summary: Link a recording to an existing match room without pulling footage
+      security:
+        - clerkSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRecordingLinkInput"
+      responses:
+        "200":
+          description: Recording linked to the existing match room
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRecordingLinkResponse"
+        "400":
+          description: Invalid match selection
+        "403":
+          description: Admin access required
+        "404":
+          description: Recording or match not found
+        "409":
+          description: Match cannot be linked or replacement confirmation is required
+
   /admin/owner-recordings:
     get:
       operationId: listAdminOwnerRecordings
@@ -7936,6 +8002,56 @@ components:
         analysisQueued:
           type: boolean
         idempotent:
+          type: boolean
+
+    AdminRecordingMatchOption:
+      type: object
+      required: [footageRequestId, matchCode, startLocal, endLocal, status, hasVideo, currentVideoId]
+      properties:
+        footageRequestId:
+          type: integer
+        matchCode:
+          type: string
+        startLocal:
+          type: string
+        endLocal:
+          type: string
+        status:
+          type: string
+          enum: [ready, partial, failed]
+        hasVideo:
+          type: boolean
+        currentVideoId:
+          type: ["string", "null"]
+
+    AdminRecordingLinkInput:
+      type: object
+      required: [footageRequestId, confirmReplace]
+      properties:
+        footageRequestId:
+          type: integer
+          minimum: 1
+        confirmReplace:
+          type: boolean
+          description: Explicitly confirm replacing different footage already on the match.
+
+    AdminRecordingLinkResponse:
+      type: object
+      required: [recordingId, footageRequestId, matchCode, matchUrl, replacedExistingVideo, idempotent, analysisQueued]
+      properties:
+        recordingId:
+          type: integer
+        footageRequestId:
+          type: integer
+        matchCode:
+          type: string
+        matchUrl:
+          type: string
+        replacedExistingVideo:
+          type: boolean
+        idempotent:
+          type: boolean
+        analysisQueued:
           type: boolean
 
     PublicProfile:

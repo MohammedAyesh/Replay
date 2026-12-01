@@ -17,6 +17,11 @@ import {
   CreateAdminRecordingMatchBody,
   CreateAdminRecordingMatchParams,
   CreateAdminRecordingMatchResponse,
+  GetAdminRecordingMatchOptionsParams,
+  GetAdminRecordingMatchOptionsResponse,
+  LinkAdminRecordingToMatchBody,
+  LinkAdminRecordingToMatchParams,
+  LinkAdminRecordingToMatchResponse,
   ListAdminOwnerRecordingsResponse,
   GetRecordingParams,
   GetRecordingResponse,
@@ -272,8 +277,9 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
         ])
         : [false, false];
       const recordingWindow = recordingTimeWindow(recording);
+      const fieldRooms = roomsByField.get(recording.fieldId) ?? [];
       const matchRoom = recordingWindow
-        ? (roomsByField.get(recording.fieldId) ?? []).find((room) => {
+        ? fieldRooms.find((room) => {
           const startMs = ammanLocalToEpoch(room.startLocal);
           const endMs = ammanLocalToEpoch(room.endLocal);
           return startMs != null && endMs != null && windowsOverlap(recordingWindow, { startMs, endMs });
@@ -290,6 +296,217 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
     }));
     response.push(...batch);
   }
+  res.json(response);
+});
+
+router.get("/admin/recordings/:id/match-options", async (req, res): Promise<void> => {
+  const adminId = await requireAdmin(req);
+  if (!adminId) { res.status(403).json({ error: "Forbidden" }); return; }
+
+  const params = GetAdminRecordingMatchOptionsParams.safeParse(req.params);
+  if (!params.success) { res.status(400).json({ error: "Invalid recording id" }); return; }
+  const [recording] = await db.select().from(recordingsTable)
+    .where(eq(recordingsTable.id, params.data.id))
+    .limit(1);
+  if (!recording) { res.status(404).json({ error: "Recording not found" }); return; }
+  if (!extractBunnyVideoId(recording.videoUrl ?? "")) {
+    res.status(409).json({ error: "This recording has no video to link." });
+    return;
+  }
+  const recordingWindow = recordingTimeWindow(recording);
+  if (!recordingWindow) {
+    res.status(409).json({ error: "The recording's start time or duration is unavailable." });
+    return;
+  }
+
+  const matches = await db.select({
+    id: footageRequestsTable.id,
+    startLocal: footageRequestsTable.startLocal,
+    endLocal: footageRequestsTable.endLocal,
+    status: footageRequestsTable.status,
+    videoId: footageRequestsTable.videoId,
+    matchCode: matchRoomsTable.code,
+  }).from(matchRoomsTable)
+    .innerJoin(footageRequestsTable, eq(matchRoomsTable.footageRequestId, footageRequestsTable.id))
+    .where(and(
+      eq(matchRoomsTable.fieldId, recording.fieldId),
+      isNull(footageRequestsTable.academyId),
+      inArray(footageRequestsTable.status, ["ready", "partial", "failed"]),
+    ))
+    .orderBy(asc(footageRequestsTable.startLocal), asc(matchRoomsTable.code));
+  const options = matches.flatMap((match) => {
+    const startMs = ammanLocalToEpoch(match.startLocal);
+    const endMs = ammanLocalToEpoch(match.endLocal);
+    if (
+      startMs == null
+      || endMs == null
+      || startMs < recordingWindow.startMs
+      || endMs > recordingWindow.endMs
+    ) return [];
+    return [{
+      footageRequestId: match.id,
+      matchCode: match.matchCode,
+      startLocal: match.startLocal,
+      endLocal: match.endLocal,
+      status: match.status,
+      hasVideo: Boolean(match.videoId),
+      currentVideoId: match.videoId,
+    }];
+  });
+  res.json(GetAdminRecordingMatchOptionsResponse.parse(options));
+});
+
+router.post("/admin/recordings/:id/link-match", async (req, res): Promise<void> => {
+  const adminId = await requireAdmin(req);
+  if (!adminId) { res.status(403).json({ error: "Forbidden" }); return; }
+
+  const params = LinkAdminRecordingToMatchParams.safeParse(req.params);
+  const body = LinkAdminRecordingToMatchBody.safeParse(req.body);
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: "Invalid recording match selection" });
+    return;
+  }
+
+  const [recording] = await db.select().from(recordingsTable)
+    .where(eq(recordingsTable.id, params.data.id))
+    .limit(1);
+  if (!recording) { res.status(404).json({ error: "Recording not found" }); return; }
+  const videoId = extractBunnyVideoId(recording.videoUrl ?? "");
+  if (!videoId) {
+    res.status(409).json({ error: "This recording has no video to link." });
+    return;
+  }
+  const recordingWindow = recordingTimeWindow(recording);
+  if (!recordingWindow) {
+    res.status(409).json({ error: "The recording's start time or duration is unavailable." });
+    return;
+  }
+
+  const now = new Date();
+  const isStorage = isStreamlessStorageVideoUrl(recording.videoUrl);
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOKING_LOCK_NAMESPACE}, ${recording.fieldId})`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${SOURCE_RECORDING_LOCK_NAMESPACE}, ${recording.id})`);
+
+    const [match] = await tx.select({
+      id: footageRequestsTable.id,
+      fieldId: footageRequestsTable.fieldId,
+      academyId: footageRequestsTable.academyId,
+      startLocal: footageRequestsTable.startLocal,
+      endLocal: footageRequestsTable.endLocal,
+      requestedSeconds: footageRequestsTable.requestedSeconds,
+      status: footageRequestsTable.status,
+      videoId: footageRequestsTable.videoId,
+      shareToken: footageRequestsTable.shareToken,
+      shareExpiresAt: footageRequestsTable.shareExpiresAt,
+      shareRevoked: footageRequestsTable.shareRevoked,
+    }).from(footageRequestsTable)
+      .where(eq(footageRequestsTable.id, body.data.footageRequestId))
+      .for("update")
+      .limit(1);
+    if (!match) return { kind: "missing-match" as const };
+    const [room] = await tx.select({
+      code: matchRoomsTable.code,
+      fieldId: matchRoomsTable.fieldId,
+    }).from(matchRoomsTable)
+      .where(eq(matchRoomsTable.footageRequestId, match.id))
+      .limit(1);
+    if (!room) return { kind: "missing-match" as const };
+    if (match.fieldId !== recording.fieldId || room.fieldId !== recording.fieldId || match.academyId !== null) {
+      return { kind: "wrong-field" as const };
+    }
+    if (!["ready", "partial", "failed"].includes(match.status)) {
+      return { kind: "still-processing" as const };
+    }
+
+    const matchStart = ammanLocalToEpoch(match.startLocal);
+    const matchEnd = ammanLocalToEpoch(match.endLocal);
+    if (
+      matchStart == null
+      || matchEnd == null
+      || matchStart < recordingWindow.startMs
+      || matchEnd > recordingWindow.endMs
+    ) return { kind: "window-mismatch" as const };
+
+    const idempotent = match.videoId === videoId
+      && match.status === "ready"
+      && !match.shareRevoked;
+    const replacedExistingVideo = Boolean(match.videoId && match.videoId !== videoId);
+    if (replacedExistingVideo && !body.data.confirmReplace) {
+      return { kind: "confirmation-required" as const, matchCode: room.code };
+    }
+
+    if (!idempotent) {
+      const shareIsCurrent = Boolean(
+        match.shareToken
+        && !match.shareRevoked
+        && match.shareExpiresAt
+        && match.shareExpiresAt > now,
+      );
+      await tx.update(footageRequestsTable)
+        .set({
+          status: "ready",
+          progress: 100,
+          message: replacedExistingVideo ? "Match footage replaced by an admin." : "Recording linked by an admin.",
+          videoId,
+          deliveredSeconds: match.requestedSeconds,
+          readyAt: now,
+          shareToken: shareIsCurrent ? match.shareToken : `${isStorage ? "s-" : ""}${randomToken(16)}`,
+          shareExpiresAt: shareIsCurrent ? match.shareExpiresAt : new Date(now.getTime() + OWNER_SHARE_LIFETIME_MS),
+          shareRevoked: false,
+          updatedAt: now,
+        })
+        .where(eq(footageRequestsTable.id, match.id));
+    }
+    await tx.update(recordingsTable)
+      .set({ isVisible: true })
+      .where(eq(recordingsTable.id, recording.id));
+
+    return {
+      kind: "linked" as const,
+      requestId: match.id,
+      matchCode: room.code,
+      idempotent,
+      replacedExistingVideo,
+    };
+  });
+
+  if (result.kind === "missing-match") {
+    res.status(404).json({ error: "Match room not found" });
+    return;
+  }
+  if (result.kind === "wrong-field") {
+    res.status(409).json({ error: "Choose a match for this recording's field." });
+    return;
+  }
+  if (result.kind === "still-processing") {
+    res.status(409).json({ error: "The match footage is still processing. Wait for it to finish before linking." });
+    return;
+  }
+  if (result.kind === "window-mismatch") {
+    res.status(409).json({ error: "The match window must fit fully inside the recording." });
+    return;
+  }
+  if (result.kind === "confirmation-required") {
+    res.status(409).json({
+      error: `Match ${result.matchCode} already has footage. Confirm that you want to replace it.`,
+      matchCode: result.matchCode,
+    });
+    return;
+  }
+
+  const analysisQueued = result.idempotent
+    ? false
+    : await queueAnalysisForManualMatch(recording.id, recording.fieldId, adminId);
+  const response = LinkAdminRecordingToMatchResponse.parse({
+    recordingId: recording.id,
+    footageRequestId: result.requestId,
+    matchCode: result.matchCode,
+    matchUrl: `/m/${result.matchCode}`,
+    replacedExistingVideo: result.replacedExistingVideo,
+    idempotent: result.idempotent,
+    analysisQueued,
+  });
   res.json(response);
 });
 
