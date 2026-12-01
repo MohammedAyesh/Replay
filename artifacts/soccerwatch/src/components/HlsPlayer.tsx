@@ -294,6 +294,10 @@ export const HlsPlayer = forwardRef<HTMLVideoElement, HlsPlayerProps>(
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
+          if (recordedPlayback.usingStorage) {
+            recordedPlayback.handleHlsFatal(data, () => hls.recoverMediaError());
+            return;
+          }
           if (fallbackFromStorage()) return;
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             if (onManifestFailure?.("fatal HLS network error")) {

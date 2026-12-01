@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 const STREAM_RECORDING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STORAGE_PULL_ZONE = "https://replayjo.b-cdn.net";
@@ -21,6 +21,7 @@ type AvailabilityEntry = {
 
 const availabilityCache = new Map<string, AvailabilityEntry>();
 const failedPlaybackUntil = new Map<string, number>();
+const sessionFallbacks = new Map<string, number>();
 
 function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   cache.delete(key);
@@ -168,9 +169,134 @@ export function markStorageMirrorPlaybackFailed(candidate: StorageMirrorCandidat
   remember(availabilityCache, candidate.key, { available: false, expiresAt });
 }
 
+export function isStorageFallbackRemembered(candidate: StorageMirrorCandidate): boolean {
+  return sessionFallbacks.has(candidate.key);
+}
+
+export type PlaybackSnapshot = {
+  currentTime: number;
+  paused: boolean;
+  playbackRate: number;
+};
+
+type RecoveryVideo = Pick<
+  HTMLVideoElement,
+  "currentTime" | "paused" | "playbackRate" | "addEventListener" | "removeEventListener"
+>;
+
+/** Recovers one damaged interval, then switches to Bunny Stream if it fails again. */
+export class StorageFallbackRecovery {
+  private recoveryAt: number | null = null;
+  private recoveryStartTime = 0;
+  private waitingTimer: ReturnType<typeof setTimeout> | null = null;
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+
+  private readonly onWaiting = () => {
+    if (this.disposed || this.waitingTimer || this.video.paused) return;
+    this.waitingTimer = setTimeout(() => {
+      this.waitingTimer = null;
+      if (!this.disposed && !this.video.paused) this.fail("stalled-over-8s", { event: "waiting/stalled" });
+    }, 8_000);
+  };
+  private readonly onProgress = () => {
+    if (this.waitingTimer) clearTimeout(this.waitingTimer);
+    this.waitingTimer = null;
+  };
+
+  constructor(
+    private readonly video: RecoveryVideo,
+    private readonly candidate: StorageMirrorCandidate,
+    private readonly onFallback: (snapshot: PlaybackSnapshot, reason: string, details: unknown) => void,
+    private readonly now: () => number = Date.now,
+  ) {
+    video.addEventListener("waiting", this.onWaiting);
+    video.addEventListener("stalled", this.onWaiting);
+    video.addEventListener("playing", this.onProgress);
+    video.addEventListener("timeupdate", this.onProgress);
+  }
+
+  handleFatal(details: unknown, recoverMediaError?: () => void): void {
+    this.fail("fatal-hls", details, recoverMediaError);
+  }
+
+  private fail(reason: string, details: unknown, recoverMediaError?: () => void): void {
+    if (this.disposed || isStorageFallbackRemembered(this.candidate)) return;
+    if (!recoverMediaError) {
+      this.switchToStream(reason, details);
+      return;
+    }
+    const at = this.now();
+    if (this.recoveryAt != null && at - this.recoveryAt <= 30_000) {
+      this.switchToStream(reason, details);
+      return;
+    }
+    this.clearRecoveryTimer();
+    this.recoveryAt = at;
+    this.recoveryStartTime = Number.isFinite(this.video.currentTime) ? this.video.currentTime : 0;
+    try {
+      recoverMediaError();
+    } catch (error) {
+      this.switchToStream("media-recovery-threw", { error, original: details });
+      return;
+    }
+    this.recoveryTimer = setTimeout(() => {
+      if (this.disposed || this.recoveryAt !== at) return;
+      const progressed = Number.isFinite(this.video.currentTime)
+        && this.video.currentTime > this.recoveryStartTime + 0.25;
+      if (this.video.paused || progressed) {
+        this.recoveryAt = null;
+        this.recoveryTimer = null;
+        return;
+      }
+      this.switchToStream("media-recovery-no-progress", details);
+    }, 30_000);
+  }
+
+  private switchToStream(reason: string, details: unknown): void {
+    if (this.disposed || isStorageFallbackRemembered(this.candidate)) return;
+    const currentTime = Number.isFinite(this.video.currentTime) ? this.video.currentTime : 0;
+    const snapshot: PlaybackSnapshot = {
+      currentTime,
+      paused: this.video.paused,
+      playbackRate: Number.isFinite(this.video.playbackRate) && this.video.playbackRate > 0
+        ? this.video.playbackRate : 1,
+    };
+    remember(sessionFallbacks, this.candidate.key, this.now());
+    console.warn("[storage-fallback]", {
+      videoId: this.candidate.videoId ?? this.candidate.key,
+      time: currentTime,
+      reason,
+      error: details,
+    });
+    this.onFallback(snapshot, reason, details);
+    this.dispose();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.waitingTimer) clearTimeout(this.waitingTimer);
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+    this.waitingTimer = null;
+    this.recoveryTimer = null;
+    this.video.removeEventListener("waiting", this.onWaiting);
+    this.video.removeEventListener("stalled", this.onWaiting);
+    this.video.removeEventListener("playing", this.onProgress);
+    this.video.removeEventListener("timeupdate", this.onProgress);
+  }
+
+  private clearRecoveryTimer(): void {
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+    this.recoveryTimer = null;
+    this.recoveryAt = null;
+  }
+}
+
 export function resetStorageMirrorCachesForTests(): void {
   availabilityCache.clear();
   failedPlaybackUntil.clear();
+  sessionFallbacks.clear();
 }
 
 type PlaybackSelection = {
@@ -179,6 +305,7 @@ type PlaybackSelection = {
   candidate: StorageMirrorCandidate | null;
   checking: boolean;
   usingStorage: boolean;
+  fallback: boolean;
 };
 
 export function chooseRecordingPlaybackSource(options: {
@@ -201,8 +328,9 @@ export function useStorageMirrorPlayback(
   candidate: StorageMirrorCandidate | null;
   checking: boolean;
   usingStorage: boolean;
-  sourceLabel: "Storage original (HEVC)" | "Bunny Stream" | null;
-  fallbackToStream: () => void;
+  sourceLabel: "Storage original (HEVC)" | "Bunny Stream" | "Bunny Stream (fallback)" | null;
+  fallbackToStream: (reason?: string, details?: unknown) => void;
+  handleHlsFatal: (details: unknown, recoverMediaError?: () => void) => void;
 } {
   const candidate = useMemo(
     () => enabled ? storageMirrorCandidateForUrl(originalUrl) : null,
@@ -214,7 +342,10 @@ export function useStorageMirrorPlayback(
     candidate: null,
     checking: Boolean(candidate),
     usingStorage: false,
+    fallback: false,
   }));
+  const recoveryRef = useRef<StorageFallbackRecovery | null>(null);
+  const restoreSnapshotRef = useRef<{ snapshot: PlaybackSnapshot; oldCurrentSrc: string } | null>(null);
   const current = selection.originalUrl === originalUrl
     ? selection
     : {
@@ -223,15 +354,24 @@ export function useStorageMirrorPlayback(
       candidate,
       checking: Boolean(candidate),
       usingStorage: false,
+      fallback: false,
     };
 
   useEffect(() => {
     if (!candidate) {
-      setSelection({ originalUrl, url: originalUrl, candidate: null, checking: false, usingStorage: false });
+      setSelection({ originalUrl, url: originalUrl, candidate: null, checking: false, usingStorage: false, fallback: false });
       return;
     }
     let active = true;
-    setSelection({ originalUrl, url: originalUrl, candidate, checking: true, usingStorage: false });
+    setSelection({ originalUrl, url: originalUrl, candidate, checking: true, usingStorage: false, fallback: false });
+    if (isStorageFallbackRemembered(candidate)) {
+      setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false, fallback: true });
+      console.info("[RecordingPlayback] Source selected", {
+        videoId: candidate.videoId ?? undefined,
+        source: "Bunny Stream (fallback)",
+      });
+      return () => { active = false; };
+    }
     const video = videoRef.current;
     const hevcSupported = Boolean(video && supportsHevcPlayback(video));
     if (!hevcSupported) {
@@ -239,7 +379,7 @@ export function useStorageMirrorPlayback(
         videoId: candidate.videoId ?? undefined,
         source: "Bunny Stream",
       });
-      setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false });
+      setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false, fallback: false });
       return () => { active = false; };
     }
     void isStorageMirrorPlaylistAvailable(candidate).then((playlistAvailable) => {
@@ -250,21 +390,94 @@ export function useStorageMirrorPlayback(
         videoId: candidate.videoId ?? undefined,
         source: usingStorage ? "Storage original (HEVC)" : "Bunny Stream",
       });
-      setSelection({ originalUrl, url: choice.url, candidate, checking: false, usingStorage });
+      setSelection({ originalUrl, url: choice.url, candidate, checking: false, usingStorage, fallback: false });
     });
     return () => { active = false; };
   }, [candidate, originalUrl, videoRef]);
 
-  const fallbackToStream = useCallback(() => {
-    if (candidate) markStorageMirrorPlaybackFailed(candidate);
-    setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false });
+  const fallbackToStream = useCallback((reason = "player-error", details: unknown = null) => {
+    const video = videoRef.current;
+    const snapshot: PlaybackSnapshot = {
+      currentTime: video && Number.isFinite(video.currentTime) ? video.currentTime : 0,
+      paused: video?.paused ?? true,
+      playbackRate: video && Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1,
+    };
     if (candidate) {
-      console.info("[RecordingPlayback] Source selected", {
-        videoId: candidate.videoId ?? undefined,
-        source: "Bunny Stream",
-      });
+      markStorageMirrorPlaybackFailed(candidate);
+      remember(sessionFallbacks, candidate.key, Date.now());
+      if (video) restoreSnapshotRef.current = { snapshot, oldCurrentSrc: video.currentSrc };
+      console.warn("[storage-fallback]", { videoId: candidate.videoId ?? candidate.key, time: snapshot.currentTime, reason, error: details });
+      console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
     }
-  }, [candidate, originalUrl]);
+    setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false, fallback: Boolean(candidate) });
+  }, [candidate, originalUrl, videoRef]);
+
+  const handleHlsFatal = useCallback((details: unknown, recoverMediaError?: () => void) => {
+    recoveryRef.current?.handleFatal(details, recoverMediaError);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!selection.usingStorage || !candidate || !video) {
+      recoveryRef.current?.dispose();
+      recoveryRef.current = null;
+      return;
+    }
+    const recovery = new StorageFallbackRecovery(video, candidate, (snapshot, reason, details) => {
+      restoreSnapshotRef.current = { snapshot, oldCurrentSrc: video.currentSrc };
+      markStorageMirrorPlaybackFailed(candidate);
+      remember(sessionFallbacks, candidate.key, Date.now());
+      console.info("[RecordingPlayback] Source selected", { videoId: candidate.videoId ?? undefined, source: "Bunny Stream (fallback)" });
+      setSelection({ originalUrl, url: originalUrl, candidate, checking: false, usingStorage: false, fallback: true });
+    });
+    recoveryRef.current = recovery;
+    return () => {
+      recovery.dispose();
+      if (recoveryRef.current === recovery) recoveryRef.current = null;
+    };
+  }, [candidate, originalUrl, selection.usingStorage, videoRef]);
+
+  useEffect(() => {
+    const restore = restoreSnapshotRef.current;
+    const video = videoRef.current;
+    if (!restore || selection.usingStorage || selection.checking || !video) return;
+    let sourceChanged = false;
+    let completed = false;
+    let seekListener: (() => void) | null = null;
+    const cleanup = () => {
+      video.removeEventListener("emptied", markSourceChanged);
+      video.removeEventListener("loadstart", markSourceChanged);
+      video.removeEventListener("loadedmetadata", onMetadata);
+      if (seekListener) video.removeEventListener("seeked", seekListener);
+    };
+    const markSourceChanged = () => { sourceChanged = true; };
+    const finish = () => {
+      if (completed) return;
+      completed = true;
+      video.playbackRate = restore.snapshot.playbackRate;
+      if (restore.snapshot.paused) video.pause();
+      else void video.play().catch(() => undefined);
+      restoreSnapshotRef.current = null;
+      cleanup();
+    };
+    const onMetadata = () => {
+      if (!sourceChanged && video.currentSrc === restore.oldCurrentSrc) return;
+      const target = Math.max(0, restore.snapshot.currentTime);
+      video.playbackRate = restore.snapshot.playbackRate;
+      video.currentTime = Number.isFinite(video.duration) && video.duration > 0
+        ? Math.min(target, Math.max(0, video.duration - 0.05))
+        : target;
+      if (Math.abs(video.currentTime - target) < 0.2) window.requestAnimationFrame(finish);
+      else {
+        seekListener = finish;
+        video.addEventListener("seeked", seekListener, { once: true });
+      }
+    };
+    video.addEventListener("emptied", markSourceChanged);
+    video.addEventListener("loadstart", markSourceChanged);
+    video.addEventListener("loadedmetadata", onMetadata);
+    return cleanup;
+  }, [selection.checking, selection.usingStorage, selection.url, videoRef]);
 
   return {
     url: current.url,
@@ -272,8 +485,9 @@ export function useStorageMirrorPlayback(
     checking: current.checking,
     usingStorage: current.usingStorage,
     sourceLabel: current.candidate && !current.checking
-      ? current.usingStorage ? "Storage original (HEVC)" : "Bunny Stream"
+      ? current.usingStorage ? "Storage original (HEVC)" : current.fallback ? "Bunny Stream (fallback)" : "Bunny Stream"
       : null,
     fallbackToStream,
+    handleHlsFatal,
   };
 }

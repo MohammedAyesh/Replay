@@ -110,6 +110,10 @@ export const ReelVideo = memo(function ReelVideo({
             status: data.response?.code ?? null,
             details: data.details,
           });
+          if (data.fatal && recordedPlayback.usingStorage) {
+            recordedPlayback.handleHlsFatal(data, () => hls?.recoverMediaError());
+            return;
+          }
           if (data.fatal && fallbackFromStorage()) return;
           if (data.fatal && !gone) report.current?.(card.id, "failed");
         });
