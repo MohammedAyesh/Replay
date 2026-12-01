@@ -14,6 +14,8 @@ describe("Admin URL redirects", () => {
 
   it("redirects each old flat tab path to its new section", () => {
     expect(getLegacyAdminRedirect("/admin/live")).toBe("/admin/cameras/live");
+    expect(getLegacyAdminRedirect("/admin/matches")).toBe("/admin/matches");
+    expect(getLegacyAdminRedirect("/admin?tab=matches")).toBe("/admin/matches");
     expect(getLegacyAdminRedirect("/admin/recordings")).toBe("/admin/recordings/all");
     expect(getLegacyAdminRedirect("/admin/field-consoles")).toBe("/admin/fields-and-owners/field-consoles");
     expect(getLegacyAdminRedirect("/admin/claim-disputes")).toBe("/admin/to-do");

@@ -9,6 +9,7 @@ export const ADMIN_LEGACY_PATHS: Record<string, string> = {
   banners: "/admin/clips-and-content/banners",
   academies: "/admin/people/academies",
   live: "/admin/cameras/live",
+  matches: "/admin/matches",
   recordings: "/admin/recordings/all",
   var: "/admin/cameras/var",
   "stat-payments": "/admin/to-do",

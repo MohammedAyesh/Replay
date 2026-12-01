@@ -8549,6 +8549,7 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
       { id: "live", path: "/admin/cameras/live", labelKey: "live", render: () => <LiveTab view="live" /> },
       { id: "var", path: "/admin/cameras/var", labelKey: "var", render: () => <AdminVarTab /> },
       { id: "schedule", path: "/admin/cameras/schedule", labelKey: "schedule", render: () => <LiveTab view="schedule" /> },
+      { id: "matches", path: "/admin/matches", labelKey: "matches", render: () => <MatchesTab /> },
       { id: "pull", path: "/admin/cameras/pull-footage", labelKey: "pullFootage", render: () => <LiveTab view="pull" /> },
     ],
   },
