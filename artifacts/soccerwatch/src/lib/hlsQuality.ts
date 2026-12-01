@@ -163,3 +163,64 @@ export function capPlaybackQuality(hls: Hls, maxWidth = PLAYBACK_MAX_WIDTH): () 
     hls.off(Hls.Events.DESTROYING, cancel);
   };
 }
+
+/**
+ * Storage recordings expose a 720p H.264 level first and a 4K HEVC level
+ * second. Start at level zero; hls.js may climb only when its measured
+ * bandwidth estimate can sustain the higher level. Small screens are capped
+ * at 720p regardless of the measured connection.
+ */
+export function configureStorageRecordingHls(hls: Hls, video: HTMLVideoElement): () => void {
+  let disposed = false;
+  hls.startLevel = 0;
+
+  const screenAllows4k = () => typeof window !== "undefined"
+    && window.innerWidth >= 1280
+    && window.innerHeight >= 720;
+
+  const applyCap = () => {
+    if (disposed || !hls.levels.length) return;
+    const max720Index = Math.max(
+      0,
+      ...hls.levels.map((level, index) => (level.height ?? 0) <= 720 ? index : -1),
+    );
+    const highestIndex = hls.levels.length - 1;
+    const cap = screenAllows4k() ? highestIndex : max720Index;
+    hls.autoLevelCapping = cap;
+    if (!screenAllows4k() && (hls.currentLevel < 0 || hls.currentLevel > max720Index)) {
+      hls.currentLevel = max720Index;
+    }
+  };
+
+  const onLevelSwitched = (_event: string, data: { level: number }) => {
+    if (disposed) return;
+    const level = hls.levels[data.level];
+    if (!level || (level.height ?? 0) <= 720) {
+      applyCap();
+      return;
+    }
+    const measured = hls.bandwidthEstimate;
+    const required = (level.bitrate ?? 0) * 1.25;
+    if (!screenAllows4k() || !Number.isFinite(measured) || !Number.isFinite(required) || measured < required) {
+      const max720Index = Math.max(
+        0,
+        ...hls.levels.map((candidate, index) => (candidate.height ?? 0) <= 720 ? index : -1),
+      );
+      hls.autoLevelCapping = max720Index;
+      hls.currentLevel = max720Index;
+    }
+  };
+
+  hls.on(Hls.Events.MANIFEST_PARSED, applyCap);
+  hls.on(Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
+  window.addEventListener("resize", applyCap);
+  applyCap();
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    hls.off(Hls.Events.MANIFEST_PARSED, applyCap);
+    hls.off(Hls.Events.LEVEL_SWITCHED, onLevelSwitched);
+    window.removeEventListener("resize", applyCap);
+  };
+}
