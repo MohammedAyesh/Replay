@@ -1398,6 +1398,38 @@ export interface RecordingViewer {
   lastViewedAt: string;
 }
 
+export interface AdminRecordingMatchInput {
+  /**
+     * Start in Amman local time, snapped to a five-minute boundary.
+     * @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$
+     */
+  startLocal: string;
+  /**
+     * End in Amman local time, snapped to a five-minute boundary.
+     * @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$
+     */
+  endLocal: string;
+  /**
+     * Amount billed to the field owner, in JOD.
+     * @minimum 0
+     * @maximum 100000
+     */
+  priceJod: number;
+}
+
+export interface AdminRecordingMatchResponse {
+  recordingId: number;
+  requestId: number;
+  matchCode: string;
+  matchUrl: string;
+  startLocal: string;
+  endLocal: string;
+  /** @minimum 0 */
+  amountFils: number;
+  analysisQueued: boolean;
+  idempotent: boolean;
+}
+
 export interface PublicProfile {
   id: number;
   name: string;

@@ -176,7 +176,7 @@ function localTimeEpoch(value: string): number {
  * (academy matches). vps1 rents a GPU (~$0.25/h) from VAR open to VAR close and
  * publishes the view privately to Bunny. Only meaningful for a future window.
  */
-export async function startCameraJob(row: FootageRequest, cameraId: string, options: { pan?: boolean } = {}): Promise<void> {
+export async function startCameraJob(row: FootageRequest, cameraId: string, options: { pan?: boolean } = {}): Promise<boolean> {
   const endMs = localTimeEpoch(row.endLocal);
   const future = Number.isFinite(endMs) && endMs > ammanNowWallEpoch();
   const title = buildOwnerFootageTitle(cameraId, row.id, row.startLocal);
@@ -220,7 +220,7 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
           .set({ status: "failed", message: "The camera pull could not be started — not charged", updatedAt: new Date() })
           .where(eq(footageRequestsTable.id, row.id));
       }
-      return;
+      return false;
     }
     if (!result) throw new Error("Camera dispatch returned no result");
     const jobId = responseJobId(result.body);
@@ -234,20 +234,24 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
           eq(footageRequestsTable.id, row.id),
           inArray(footageRequestsTable.status, ACTIVE_REQUEST_STATUSES),
         ));
-      return;
+      return false;
     }
     const remoteStatus = bodyString(result.body, "status", "state");
     const status = remoteStatus
       ? mappedStatus(result.body)
       : (future ? "scheduled" : "queued");
+    const immediateCompletionRefresh = status === "ready" || status === "partial";
     await db.update(footageRequestsTable)
       .set({
         vpsJobId: jobId,
-        status,
+        // A finished job still needs the normal owner completion path to write
+        // its video, share link, billing, recording, and downstream attachments.
+        status: immediateCompletionRefresh ? "queued" : status,
         message: null,
         updatedAt: new Date(),
       })
       .where(eq(footageRequestsTable.id, row.id));
+    return immediateCompletionRefresh;
   } catch (error) {
     logger.error({ requestId: row.id, error }, "Failed to queue footage request");
     await db.update(footageRequestsTable)
@@ -260,6 +264,7 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
         eq(footageRequestsTable.id, row.id),
         inArray(footageRequestsTable.status, ACTIVE_REQUEST_STATUSES),
       ));
+    return false;
   }
 }
 

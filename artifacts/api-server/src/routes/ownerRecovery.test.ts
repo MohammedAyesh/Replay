@@ -7,6 +7,7 @@ import { inArray } from "drizzle-orm";
 const h = vi.hoisted(() => ({
   queueAnalysis: vi.fn(async () => ({ queued: true, jobId: 1, recordingId: 1 })),
   attachAcademy: vi.fn(async () => {}),
+  ensureRecording: vi.fn(async () => 1),
 }));
 
 vi.mock("../lib/clerkUserBridge", () => ({
@@ -14,6 +15,7 @@ vi.mock("../lib/clerkUserBridge", () => ({
   unauthenticatedResponse: vi.fn(),
 }));
 vi.mock("../lib/liveAnalysis", () => ({
+  ensureRecordingForVideo: h.ensureRecording,
   liveAnalysisEnabled: vi.fn(async () => true),
   queueLiveAnalysisForBooking: h.queueAnalysis,
 }));
@@ -121,6 +123,7 @@ beforeEach(() => {
   pollCounts.clear();
   h.queueAnalysis.mockClear();
   h.attachAcademy.mockClear();
+  h.ensureRecording.mockClear();
   vi.mocked(getLocalUserRecord).mockResolvedValue({
     id: adminId,
     isGuest: false,
@@ -193,6 +196,33 @@ describe("failed owner footage recovery", () => {
     expect(completed.shareToken).toMatch(/^[0-9a-f]{32}$/);
     expect(h.queueAnalysis).toHaveBeenCalledTimes(1);
     expect(h.attachAcademy).toHaveBeenCalledTimes(1);
+  });
+
+  it("repairs a ready row without readyAt through the periodic sync", async () => {
+    const row = await createFailedRequest({ status: "ready", message: null });
+    const videoId = "stuck-ready-recovery-video";
+    replyFor(row.vpsJobId!, {
+      body: { status: "done", message: "ready", videoId, durationSeconds: 7200 },
+    });
+
+    await runOwnerStatusSync();
+
+    const [completed] = await db.select().from(footageRequestsTable)
+      .where(inArray(footageRequestsTable.id, [row.id]));
+    expect(completed).toMatchObject({
+      status: "ready",
+      videoId,
+      billableHours: 2,
+      amountFils: 2000,
+    });
+    expect(completed.readyAt).toBeInstanceOf(Date);
+    expect(completed.shareToken).toMatch(/^[0-9a-f]{32}$/);
+    expect(h.ensureRecording).toHaveBeenCalledTimes(1);
+    expect(h.queueAnalysis).toHaveBeenCalledTimes(1);
+    expect(pollCounts.get(row.vpsJobId!)).toBe(1);
+
+    await runOwnerStatusSync();
+    expect(pollCounts.get(row.vpsJobId!)).toBe(1);
   });
 
   it("recovers a streamless result without handing it to Stream analysis", async () => {

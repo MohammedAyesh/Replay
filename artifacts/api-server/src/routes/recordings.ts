@@ -1,10 +1,12 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import {
   db,
+  analysisJobsTable,
   clipsTable,
   fieldsTable,
   footageRequestsTable,
+  matchRoomsTable,
   recordingsTable,
   recordingViewsTable,
   recordingTrackingBundlesTable,
@@ -12,6 +14,9 @@ import {
   usersTable,
 } from "@workspace/db";
 import {
+  CreateAdminRecordingMatchBody,
+  CreateAdminRecordingMatchParams,
+  CreateAdminRecordingMatchResponse,
   ListAdminOwnerRecordingsResponse,
   GetRecordingParams,
   GetRecordingResponse,
@@ -34,7 +39,11 @@ import {
   isBunnyConfigured,
   isBunnyStorageConfigured,
 } from "../lib/bunny";
-import { courtFromCamera } from "../lib/liveAnalysis";
+import { computeBillableHours } from "../lib/footageBilling";
+import { courtFromCamera, liveAnalysisEnabled } from "../lib/liveAnalysis";
+import { durationToSeconds } from "../lib/analysisJobs";
+import { ensureRoomForRequest, randomToken } from "../lib/matchRooms";
+import { loadCommerce } from "../lib/commerce";
 import {
   hasStoragePlaylist,
   hasUhdPlaylist,
@@ -48,6 +57,12 @@ import {
 } from "../lib/uhdPlayback";
 
 const router: IRouter = Router();
+const AMMAN_UTC_OFFSET_MS = 3 * 60 * 60 * 1000;
+const BOOKING_LOCK_NAMESPACE = 7742;
+const SOURCE_RECORDING_LOCK_NAMESPACE = 7743;
+const ANALYSIS_RECORDING_LOCK_NAMESPACE = 7744;
+const MATCH_OVERLAP_STATUSES = ["awaiting_payment", "queued", "scheduled", "recording", "running", "ready", "partial"];
+const OWNER_SHARE_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
 
 async function requireAdmin(req: Parameters<typeof getLocalUserId>[0]): Promise<number | null> {
   const userId = await getLocalUserId(req);
@@ -104,6 +119,79 @@ function toAdminRecording(
   };
 }
 
+type TimeWindow = { startMs: number; endMs: number };
+
+function storedRecordingDurationSeconds(value: string): number | null {
+  const clock = durationToSeconds(value);
+  if (clock != null) return clock;
+  const minutes = /^(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)$/i.exec(value.trim());
+  if (minutes) return Math.round(Number(minutes[1]) * 60);
+  const hours = /^(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)(?:\s+(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes))?$/i.exec(value.trim());
+  if (hours) return Math.round(Number(hours[1]) * 3600 + Number(hours[2] ?? 0) * 60);
+  return null;
+}
+
+function ammanLocalToEpoch(value: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59) return null;
+  const local = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (
+    local.getUTCFullYear() !== year
+    || local.getUTCMonth() !== month - 1
+    || local.getUTCDate() !== day
+    || local.getUTCHours() !== hour
+    || local.getUTCMinutes() !== minute
+  ) return null;
+  return local.getTime() - AMMAN_UTC_OFFSET_MS;
+}
+
+function recordingTimeWindow(recording: Pick<typeof recordingsTable.$inferSelect, "date" | "timeSlot" | "duration">): TimeWindow | null {
+  const time = /^(\d{1,2}):(\d{2})/.exec(recording.timeSlot);
+  const durationSeconds = storedRecordingDurationSeconds(recording.duration);
+  if (!time || durationSeconds == null || durationSeconds <= 0) return null;
+  const hour = Number(time[1]);
+  const minute = Number(time[2]);
+  if (hour > 23 || minute > 59) return null;
+  const startMs = ammanLocalToEpoch(`${recording.date} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
+  if (startMs == null) return null;
+  return { startMs, endMs: startMs + durationSeconds * 1000 };
+}
+
+function windowsOverlap(a: TimeWindow, b: TimeWindow): boolean {
+  return a.startMs < b.endMs && b.startMs < a.endMs;
+}
+
+async function queueAnalysisForManualMatch(recordingId: number, fieldId: number, adminId: number): Promise<boolean> {
+  if (!(await liveAnalysisEnabled(fieldId))) return false;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${ANALYSIS_RECORDING_LOCK_NAMESPACE}, ${recordingId})`);
+    const [existing] = await tx.select({ status: analysisJobsTable.status })
+      .from(analysisJobsTable)
+      .where(and(
+        eq(analysisJobsTable.recordingId, recordingId),
+        notInArray(analysisJobsTable.status, ["failed", "cancelled"]),
+      ))
+      .orderBy(desc(analysisJobsTable.createdAt))
+      .limit(1);
+    if (existing) return existing.status !== "succeeded";
+    await tx.insert(analysisJobsTable).values({
+      recordingId,
+      sourceRecordingIds: [recordingId],
+      matchStartSeconds: 0,
+      params: {},
+      createdBy: adminId,
+    });
+    return true;
+  });
+}
+
 // ─── Admin: recordings ─────────────────────────────────────────────────────────
 // Backs the "link a field video" flow in the admin Academies tab: an admin
 // picks a Bunny video already surfaced for a field and this turns it into a
@@ -141,6 +229,20 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
       inArray(footageRequestsTable.status, ["ready", "partial"]),
       isNotNull(footageRequestsTable.videoId),
     ));
+  const roomsWithRequests = await db.select({
+    fieldId: footageRequestsTable.fieldId,
+    startLocal: footageRequestsTable.startLocal,
+    endLocal: footageRequestsTable.endLocal,
+    code: matchRoomsTable.code,
+  }).from(matchRoomsTable)
+    .innerJoin(footageRequestsTable, eq(matchRoomsTable.footageRequestId, footageRequestsTable.id))
+    .orderBy(asc(footageRequestsTable.startLocal), asc(matchRoomsTable.code));
+  const roomsByField = new Map<number, typeof roomsWithRequests>();
+  for (const room of roomsWithRequests) {
+    const fieldRooms = roomsByField.get(room.fieldId) ?? [];
+    fieldRooms.push(room);
+    roomsByField.set(room.fieldId, fieldRooms);
+  }
   const ownerTitlesByVideoId = new Map<string, string>();
   for (const ownerRequest of ownerRequests) {
     if (!/^s-[a-f0-9]{32}$/i.test(ownerRequest.shareToken ?? "") || !ownerRequest.videoId) continue;
@@ -155,6 +257,7 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
     hasUhdPlayback: boolean;
     has8kPlayback: boolean;
     ownerBookingTitle: string | null;
+    matchRoom: { code: string; url: string } | null;
   }> = [];
   for (let offset = 0; offset < rows.length; offset += 8) {
     const batch = await Promise.all(rows.slice(offset, offset + 8).map(async ({
@@ -168,17 +271,187 @@ router.get("/admin/recordings", async (req, res): Promise<void> => {
           streamlessStorage ? hasStoragePlaylist(videoId, "8k") : Promise.resolve(false),
         ])
         : [false, false];
+      const recordingWindow = recordingTimeWindow(recording);
+      const matchRoom = recordingWindow
+        ? (roomsByField.get(recording.fieldId) ?? []).find((room) => {
+          const startMs = ammanLocalToEpoch(room.startLocal);
+          const endMs = ammanLocalToEpoch(room.endLocal);
+          return startMs != null && endMs != null && windowsOverlap(recordingWindow, { startMs, endMs });
+        })
+        : undefined;
       return {
         ...toAdminRecording(recording, fieldName ?? null, hasTrackingBundle !== null, trackingManifest),
         uhdPlaybackUrl: uhdPlaybackUrl(videoId),
         hasUhdPlayback,
         has8kPlayback,
         ownerBookingTitle: videoId ? ownerTitlesByVideoId.get(videoId.toLowerCase()) ?? null : null,
+        matchRoom: matchRoom ? { code: matchRoom.code, url: `/m/${matchRoom.code}` } : null,
       };
     }));
     response.push(...batch);
   }
   res.json(response);
+});
+
+router.post("/admin/recordings/:id/make-match", async (req, res): Promise<void> => {
+  const adminId = await requireAdmin(req);
+  if (!adminId) { res.status(403).json({ error: "Forbidden" }); return; }
+
+  const params = CreateAdminRecordingMatchParams.safeParse(req.params);
+  const body = CreateAdminRecordingMatchBody.safeParse(req.body);
+  if (!params.success || !body.success) {
+    res.status(400).json({ error: "Invalid recording match details" });
+    return;
+  }
+
+  const [joined] = await db.select({
+    recording: recordingsTable,
+    field: fieldsTable,
+  }).from(recordingsTable)
+    .innerJoin(fieldsTable, eq(recordingsTable.fieldId, fieldsTable.id))
+    .where(eq(recordingsTable.id, params.data.id))
+    .limit(1);
+  if (!joined) { res.status(404).json({ error: "Recording not found" }); return; }
+
+  const videoId = extractBunnyVideoId(joined.recording.videoUrl ?? "");
+  if (!videoId) {
+    res.status(409).json({ error: "This recording has no video to add to a match." });
+    return;
+  }
+  const recordingWindow = recordingTimeWindow(joined.recording);
+  if (!recordingWindow) {
+    res.status(400).json({ error: "The recording's start time or duration is unavailable." });
+    return;
+  }
+
+  const startLocal = body.data.startLocal;
+  const endLocal = body.data.endLocal;
+  const startMs = ammanLocalToEpoch(startLocal);
+  const endMs = ammanLocalToEpoch(endLocal);
+  if (
+    startMs == null
+    || endMs == null
+    || startMs >= endMs
+    || startMs < recordingWindow.startMs
+    || endMs > recordingWindow.endMs
+    || Number(startLocal.slice(-2)) % 5 !== 0
+    || Number(endLocal.slice(-2)) % 5 !== 0
+  ) {
+    res.status(400).json({ error: "Choose a five-minute window fully inside the recording." });
+    return;
+  }
+
+  const requestedSeconds = Math.round((endMs - startMs) / 1000);
+  const amountFils = Math.round(body.data.priceJod * 1000);
+  if (!Number.isSafeInteger(amountFils) || amountFils < 0) {
+    res.status(400).json({ error: "Enter a valid price in JOD." });
+    return;
+  }
+
+  const startWindow = { startMs, endMs };
+  const now = new Date();
+  const commerce = await loadCommerce({ fieldId: joined.recording.fieldId });
+  const isStorage = isStreamlessStorageVideoUrl(joined.recording.videoUrl);
+  const shareToken = `${isStorage ? "s-" : ""}${randomToken(16)}`;
+  const shareExpiresAt = new Date(now.getTime() + OWNER_SHARE_LIFETIME_MS);
+
+  const result = await db.transaction(async (tx) => {
+    // Share the field lock with existing booking writers, then serialize retries
+    // for this recording so the same recording/window always resolves to one row.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOKING_LOCK_NAMESPACE}, ${joined.recording.fieldId})`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${SOURCE_RECORDING_LOCK_NAMESPACE}, ${joined.recording.id})`);
+
+    const [existing] = await tx.select().from(footageRequestsTable).where(and(
+      eq(footageRequestsTable.sourceRecordingId, joined.recording.id),
+      eq(footageRequestsTable.startLocal, startLocal),
+      eq(footageRequestsTable.endLocal, endLocal),
+    )).limit(1);
+    if (existing) {
+      await tx.update(recordingsTable)
+        .set({ isVisible: true })
+        .where(eq(recordingsTable.id, joined.recording.id));
+      return { kind: "existing" as const, request: existing };
+    }
+
+    const activeRequests = await tx.select({
+      request: footageRequestsTable,
+    }).from(footageRequestsTable)
+      .where(and(
+        eq(footageRequestsTable.fieldId, joined.recording.fieldId),
+        inArray(footageRequestsTable.status, MATCH_OVERLAP_STATUSES),
+      ));
+    const overlapping = activeRequests.find(({ request }) => {
+      const requestStart = ammanLocalToEpoch(request.startLocal);
+      const requestEnd = ammanLocalToEpoch(request.endLocal);
+      return requestStart != null
+        && requestEnd != null
+        && windowsOverlap(startWindow, { startMs: requestStart, endMs: requestEnd });
+    });
+    if (overlapping) {
+      return { kind: "overlap" as const, request: overlapping.request };
+    }
+
+    const billableHours = computeBillableHours("done", requestedSeconds);
+    const [request] = await tx.insert(footageRequestsTable).values({
+      fieldId: joined.recording.fieldId,
+      academyId: null,
+      cameraId: joined.field.cameraId ?? joined.recording.court,
+      requestedBy: adminId,
+      sourceRecordingId: joined.recording.id,
+      startLocal,
+      endLocal,
+      requestedSeconds,
+      status: "ready",
+      progress: 100,
+      message: "Match created from an existing recording.",
+      vpsJobId: null,
+      varState: null,
+      videoId,
+      deliveredSeconds: requestedSeconds,
+      rateFils: commerce.ownerFootageFilsPerHour,
+      billableHours,
+      amountFils,
+      shareToken,
+      shareExpiresAt,
+      shareRevoked: false,
+      readyAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }).returning();
+    await tx.update(recordingsTable)
+      .set({ isVisible: true })
+      .where(eq(recordingsTable.id, joined.recording.id));
+    return { kind: "created" as const, request };
+  });
+
+  if (result.kind === "overlap") {
+    const room = await ensureRoomForRequest(result.request);
+    res.status(409).json({
+      error: `This window overlaps an existing booking (match ${room.code}).`,
+      matchCode: room.code,
+      matchUrl: `/m/${room.code}`,
+    });
+    return;
+  }
+
+  const room = await ensureRoomForRequest(result.request);
+  const analysisQueued = await queueAnalysisForManualMatch(
+    joined.recording.id,
+    joined.recording.fieldId,
+    adminId,
+  );
+  const response = CreateAdminRecordingMatchResponse.parse({
+    recordingId: joined.recording.id,
+    requestId: result.request.id,
+    matchCode: room.code,
+    matchUrl: `/m/${room.code}`,
+    startLocal,
+    endLocal,
+    amountFils: result.request.amountFils,
+    analysisQueued,
+    idempotent: result.kind === "existing",
+  });
+  res.status(result.kind === "existing" ? 200 : 201).json(response);
 });
 
 router.get("/admin/owner-recordings", async (req, res): Promise<void> => {

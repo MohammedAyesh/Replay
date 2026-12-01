@@ -105,6 +105,8 @@ import type {
   AdminMatchWindowBody,
   AdminMatchWindowResponse,
   AdminOwnerRecording,
+  AdminRecordingMatchInput,
+  AdminRecordingMatchResponse,
   AdminRecordingPlayerMetricsResponse,
   AdminReviewerSignInLinksInput,
   AdminTrackingBundlePatchBody,
@@ -3908,6 +3910,77 @@ export function useGetRecordingViewers<TData = Awaited<ReturnType<typeof getReco
 
 
 
+
+export const getCreateAdminRecordingMatchUrl = (id: number,) => {
+
+
+
+
+  return `/api/admin/recordings/${id}/make-match`
+}
+
+/**
+ * @summary Create a match room from an existing recording without pulling footage
+ */
+export const createAdminRecordingMatch = async (id: number,
+    adminRecordingMatchInput: AdminRecordingMatchInput, options?: RequestInit): Promise<AdminRecordingMatchResponse> => {
+
+  return customFetch<AdminRecordingMatchResponse>(getCreateAdminRecordingMatchUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(adminRecordingMatchInput)
+  }
+);}
+
+
+
+
+export const getCreateAdminRecordingMatchMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminRecordingMatch>>, TError,{id: number;data: BodyType<AdminRecordingMatchInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAdminRecordingMatch>>, TError,{id: number;data: BodyType<AdminRecordingMatchInput>}, TContext> => {
+
+const mutationKey = ['createAdminRecordingMatch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAdminRecordingMatch>>, {id: number;data: BodyType<AdminRecordingMatchInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  createAdminRecordingMatch(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAdminRecordingMatchMutationResult = NonNullable<Awaited<ReturnType<typeof createAdminRecordingMatch>>>
+    export type CreateAdminRecordingMatchMutationBody = BodyType<AdminRecordingMatchInput>
+    export type CreateAdminRecordingMatchMutationError = ErrorType<void>
+
+    /**
+ * @summary Create a match room from an existing recording without pulling footage
+ */
+export const useCreateAdminRecordingMatch = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdminRecordingMatch>>, TError,{id: number;data: BodyType<AdminRecordingMatchInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createAdminRecordingMatch>>,
+        TError,
+        {id: number;data: BodyType<AdminRecordingMatchInput>},
+        TContext
+      > => {
+      return useMutation(getCreateAdminRecordingMatchMutationOptions(options));
+    }
 
 export const getListAdminOwnerRecordingsUrl = () => {
 

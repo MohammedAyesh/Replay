@@ -37,6 +37,7 @@ const GUID_REUSE_ADMIN = "3f3e3d3c-3b3a-4938-8736-353433323130";
 const GUID_TRAINING = "4f4e4d4c-4b4a-4948-8746-454443424140";
 const GUID_ACADEMY_MATCH = "5f5e5d5c-5b5a-4958-8756-555453525150";
 const GUID_STREAMLESS = "6f6e5d4c-3b2a-4968-8766-656463626160";
+const GUID_ADOPTED = "7f7e6d5c-4b3a-4978-8776-757463626160";
 let userId: number;
 let adminId: number;
 let fieldId: number;
@@ -51,6 +52,7 @@ let streamlessJobs = new Set<string>();
 let streamFetches: string[] = [];
 let realFetch: typeof fetch;
 let recordPosts: string[] = [];
+let postResponse: Record<string, unknown> | null = null;
 let gapPullPosts: string[] = [];
 let gapCoverageSeconds = 0;
 let gapAvailabilityHasHour = false;
@@ -169,7 +171,7 @@ beforeAll(async () => {
     }
     if (url.includes("/record-hq/") && init?.method === "POST") {
       recordPosts.push(url);
-      return new Response(JSON.stringify({ status: "scheduled", jobId: `posted-${recordPosts.length}` }),
+      return new Response(JSON.stringify(postResponse ?? { status: "scheduled", jobId: `posted-${recordPosts.length}` }),
         { status: 200, headers: { "content-type": "application/json" } });
     }
     const m = /\/record-hq\/[^/]+\/([^/?]+)/.exec(url);
@@ -188,6 +190,7 @@ beforeEach(() => {
   streamlessJobs = new Set();
   streamFetches = [];
   recordPosts = [];
+  postResponse = null;
   gapPullPosts = [];
   gapCoverageSeconds = 0;
   gapAvailabilityHasHour = false;
@@ -199,7 +202,7 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
-  for (const guid of [GUID_ON, GUID_OFF, GUID_TRAINING, GUID_ACADEMY_MATCH, GUID_STREAMLESS]) {
+  for (const guid of [GUID_ON, GUID_OFF, GUID_TRAINING, GUID_ACADEMY_MATCH, GUID_STREAMLESS, GUID_ADOPTED]) {
     const { recs } = await jobsFor(guid);
     if (recs.length) {
       await db.delete(analysisJobsTable).where(inArray(analysisJobsTable.recordingId, recs.map((r) => r.id)));
@@ -339,6 +342,39 @@ describe("analysing bookings during the match", () => {
     expect(recordPosts[0]).not.toContain("live=1");
     expect(new URL(recordPosts[0]!, "https://control.test").searchParams.get("ref"))
       .toBe(`fr-${row.id}`);
+  });
+
+  it("completes an already-finished dispatch through the owner refresh path", async () => {
+    await setLive(true);
+    const jobId = `adopted-${TAG}`;
+    const initial = await booking(`initial-${TAG}`);
+    await db.update(footageRequestsTable)
+      .set({ rateFils: 1250, status: "queued" })
+      .where(eq(footageRequestsTable.id, initial.id));
+    const [row] = await db.select().from(footageRequestsTable)
+      .where(eq(footageRequestsTable.id, initial.id));
+    postResponse = { status: "done", jobId, videoId: GUID_ADOPTED, durationSeconds: 3600 };
+    videoForJob.set(jobId, GUID_ADOPTED);
+
+    await startOwnerCameraJob(row, "cam1");
+
+    const [completed] = await db.select().from(footageRequestsTable)
+      .where(eq(footageRequestsTable.id, row.id));
+    expect(completed).toMatchObject({
+      status: "ready",
+      vpsJobId: jobId,
+      videoId: GUID_ADOPTED,
+      billableHours: 1,
+      amountFils: 1250,
+    });
+    expect(completed.readyAt).toBeInstanceOf(Date);
+    expect(completed.shareToken).toMatch(/^[0-9a-f]{32}$/);
+    expect(completed.shareExpiresAt?.getTime()).toBeGreaterThan(Date.now());
+    const { recs, jobs } = await jobsFor(GUID_ADOPTED);
+    expect(recs).toHaveLength(1);
+    expect(recs[0]).toMatchObject({ fieldId, court: "cam1", isVisible: true });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].params).toMatchObject({ liveJob: jobId, footageRequestId: row.id });
   });
 
   it("does not ask for analysis when the setting is off on a regular field", async () => {

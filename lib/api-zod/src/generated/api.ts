@@ -1175,6 +1175,47 @@ export const GetRecordingViewersResponse = zod.array(GetRecordingViewersResponse
 
 
 /**
+ * @summary Create a match room from an existing recording without pulling footage
+ */
+
+
+
+export const CreateAdminRecordingMatchParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+export const createAdminRecordingMatchBodyStartLocalRegExp = new RegExp('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$');
+export const createAdminRecordingMatchBodyEndLocalRegExp = new RegExp('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$');
+export const createAdminRecordingMatchBodyPriceJodMin = 0;
+export const createAdminRecordingMatchBodyPriceJodMax = 100000;
+export const createAdminRecordingMatchBodyPriceJodMultipleOf = 0.001;
+
+
+
+export const CreateAdminRecordingMatchBody = zod.object({
+  "startLocal": zod.string().regex(createAdminRecordingMatchBodyStartLocalRegExp).describe('Start in Amman local time, snapped to a five-minute boundary.'),
+  "endLocal": zod.string().regex(createAdminRecordingMatchBodyEndLocalRegExp).describe('End in Amman local time, snapped to a five-minute boundary.'),
+  "priceJod": zod.number().min(createAdminRecordingMatchBodyPriceJodMin).max(createAdminRecordingMatchBodyPriceJodMax).multipleOf(createAdminRecordingMatchBodyPriceJodMultipleOf).describe('Amount billed to the field owner, in JOD.')
+})
+
+export const createAdminRecordingMatchResponseAmountFilsMin = 0;
+
+
+
+export const CreateAdminRecordingMatchResponse = zod.object({
+  "recordingId": zod.number(),
+  "requestId": zod.number(),
+  "matchCode": zod.string(),
+  "matchUrl": zod.string(),
+  "startLocal": zod.string(),
+  "endLocal": zod.string(),
+  "amountFils": zod.number().min(createAdminRecordingMatchResponseAmountFilsMin),
+  "analysisQueued": zod.boolean(),
+  "idempotent": zod.boolean()
+})
+
+
+/**
  * @summary List ready streamless owner recordings for admins
  */
 export const ListAdminOwnerRecordingsResponseItem = zod.object({

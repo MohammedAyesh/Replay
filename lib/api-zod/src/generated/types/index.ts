@@ -151,6 +151,8 @@ export * from './adminMatchWindowBody';
 export * from './adminMatchWindowResponse';
 export * from './adminOwnerRecording';
 export * from './adminPlayerMetrics';
+export * from './adminRecordingMatchInput';
+export * from './adminRecordingMatchResponse';
 export * from './adminRecordingPlayerMetricsResponse';
 export * from './adminReviewerSignInLinksByEmail';
 export * from './adminReviewerSignInLinksById';

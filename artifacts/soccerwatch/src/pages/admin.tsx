@@ -39,6 +39,15 @@ import { useAdminReports } from "@/lib/safety-api";
 import { useLocale, useTranslation } from "@/i18n";
 import { TrackingAlignmentCheck } from "@/components/TrackingAlignmentCheck";
 import { cn } from "@/lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { getAdminRecordingMatchWindow } from "@/lib/admin-recording-match-window";
 import { parseFormatCVideoTitle } from "@workspace/api-zod";
 import SettingsTab from "@/components/admin/SettingsTab";
 import DemoLeadsTab from "@/components/admin/DemoLeadsTab";
@@ -82,6 +91,7 @@ import {
   useListAdminCameraSetupCameras,
   type AcademyMemberRole,
   type AdminOwnerRecording,
+  type AdminRecordingMatchResponse,
 } from "@workspace/api-client-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -333,6 +343,7 @@ interface AdminRecording {
   trackingVideoStartSeconds?: number | null;
   hasIdentityMap?: boolean;
   identityMapMatchesBundle?: boolean;
+  matchRoom?: { code: string; url: string } | null;
 }
 
 interface VideoReplacementChange {
@@ -6366,6 +6377,192 @@ function TrackingBundleUpload({
   );
 }
 
+function MakeRecordingMatchAction({
+  recording,
+  onCreated,
+}: {
+  recording: AdminRecording;
+  onCreated: (recordingId: number, result: AdminRecordingMatchResponse) => Promise<void>;
+}) {
+  const bounds = useMemo(
+    () => getAdminRecordingMatchWindow(recording.date, recording.timeSlot, recording.duration),
+    [recording.date, recording.timeSlot, recording.duration],
+  );
+  const [open, setOpen] = useState(false);
+  const [startLocal, setStartLocal] = useState("");
+  const [endLocal, setEndLocal] = useState("");
+  const [priceJod, setPriceJod] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [conflictCode, setConflictCode] = useState<string | null>(null);
+
+  const priceValue = priceJod.trim() === "" ? Number.NaN : Number(priceJod);
+  const priceMilli = priceValue * 1000;
+  const validPrice = Number.isFinite(priceValue)
+    && priceValue >= 0
+    && priceValue <= 100000
+    && Math.abs(priceMilli - Math.round(priceMilli)) < 1e-7;
+  const validWindow = Boolean(
+    bounds
+    && startLocal
+    && endLocal
+    && startLocal.slice(-2) && endLocal.slice(-2)
+    && Number(startLocal.slice(-2)) % 5 === 0
+    && Number(endLocal.slice(-2)) % 5 === 0
+    && startLocal < endLocal
+    && startLocal >= bounds.min
+    && endLocal <= bounds.max,
+  );
+
+  const begin = () => {
+    setError("");
+    setConflictCode(null);
+    setStartLocal(bounds?.start ?? "");
+    setEndLocal(bounds?.end ?? "");
+    setPriceJod("0");
+    setOpen(true);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!validWindow || !validPrice || busy) return;
+    setBusy(true);
+    setError("");
+    setConflictCode(null);
+    try {
+      const result = await apiFetch(`/admin/recordings/${recording.id}/make-match`, {
+        method: "POST",
+        body: JSON.stringify({
+          startLocal: startLocal.replace("T", " "),
+          endLocal: endLocal.replace("T", " "),
+          priceJod: priceValue,
+        }),
+      }) as AdminRecordingMatchResponse;
+      await onCreated(recording.id, result);
+      setOpen(false);
+    } catch (cause) {
+      const message = adminRequestErrorMessage(cause, "Could not create the match room.");
+      const match = /match ([A-Z0-9]+)/i.exec(message);
+      setConflictCode(match?.[1] ?? null);
+      setError(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (recording.matchRoom) {
+    return (
+      <a
+        href={recording.matchRoom.url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-950/60"
+        data-testid={`recording-match-link-${recording.id}`}
+      >
+        Match {recording.matchRoom.code} <ExternalLink className="h-3 w-3" />
+      </a>
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={begin}
+        disabled={!bounds}
+        title={bounds ? undefined : "The recording start time or duration is unavailable"}
+        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+        data-testid={`make-recording-match-${recording.id}`}
+      >
+        <Plus className="h-3.5 w-3.5" /> Make a match
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto border-zinc-800 bg-zinc-950 text-white sm:max-w-md">
+          <DialogHeader className="text-left">
+            <DialogTitle>Make a match from this recording</DialogTitle>
+            <DialogDescription>
+              This creates a match room from the existing video. It will not request another camera pull.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submit} className="space-y-4">
+            <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm">
+              <span className="text-zinc-500">Field</span>
+              <span className="ml-2 font-medium text-zinc-100">
+                {recording.fieldName || `Field ${recording.fieldId}`}
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1.5 text-xs text-zinc-400">
+                <span className="block">Start · Amman time</span>
+                <input
+                  type="datetime-local"
+                  step={300}
+                  min={bounds?.min}
+                  max={bounds?.max}
+                  value={startLocal}
+                  onChange={(event) => setStartLocal(event.target.value)}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-xs text-white"
+                  required
+                />
+              </label>
+              <label className="space-y-1.5 text-xs text-zinc-400">
+                <span className="block">End · Amman time</span>
+                <input
+                  type="datetime-local"
+                  step={300}
+                  min={bounds?.min}
+                  max={bounds?.max}
+                  value={endLocal}
+                  onChange={(event) => setEndLocal(event.target.value)}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-xs text-white"
+                  required
+                />
+              </label>
+            </div>
+            <label className="block space-y-1.5 text-xs text-zinc-400">
+              <span className="block">Price charged to the field owner · JOD</span>
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                step={0.001}
+                value={priceJod}
+                onChange={(event) => setPriceJod(event.target.value)}
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white"
+                required
+              />
+            </label>
+            <p className="text-[11px] text-zinc-500">
+              The time must stay inside the recording and use five-minute increments. The default price is 0 JOD.
+            </p>
+            {error && (
+              <div role="alert" className="rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+                <p>{error}</p>
+                {conflictCode && (
+                  <a className="mt-1 inline-flex items-center gap-1 underline" href={`/m/${conflictCode}`} target="_blank" rel="noreferrer">
+                    Open overlapping match {conflictCode} <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            )}
+            <DialogFooter>
+              <button
+                type="submit"
+                disabled={busy || !validWindow || !validPrice}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-black disabled:cursor-not-allowed disabled:opacity-50"
+                data-testid={`confirm-recording-match-${recording.id}`}
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {busy ? "Creating…" : "Create match"}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function ReplaceVideoAction({
   recording,
   onApplied,
@@ -6637,7 +6834,7 @@ function StreamlessRecordingPreview({
 }
 
 function FieldScheduleSection({
-  fieldId, fieldName, recordings, schedules, onSchedulesChange, onVisibilityChange, onVideoReplaced, onTitleChanged,
+  fieldId, fieldName, recordings, schedules, onSchedulesChange, onVisibilityChange, onVideoReplaced, onTitleChanged, onMatchCreated,
   showSchedule, showRecordingControls,
 }: {
   fieldId: number;
@@ -6648,6 +6845,7 @@ function FieldScheduleSection({
   onVisibilityChange: (recordingId: number, isVisible: boolean) => Promise<void>;
   onVideoReplaced: (recordingId: number, videoUrl: string) => void;
   onTitleChanged: (recordingId: number, title: string) => void;
+  onMatchCreated: (recordingId: number, result: AdminRecordingMatchResponse) => Promise<void>;
   showSchedule: boolean;
   showRecordingControls: boolean;
 }) {
@@ -6740,6 +6938,7 @@ function FieldScheduleSection({
                 />
               )}
               <TrackingBundleUpload recording={recording} onVisibilityChange={onVisibilityChange} />
+              <MakeRecordingMatchAction recording={recording} onCreated={onMatchCreated} />
               {!isStreamlessStorageUrl(recording.videoUrl) && (
                 <ReplaceVideoAction recording={recording} onApplied={onVideoReplaced} />
               )}
@@ -7070,6 +7269,20 @@ function RecordingsTab({ view = "all" }: { view?: "all" | "owner" | "schedule" }
     ));
   };
 
+  const updateRecordingMatch = async (recordingId: number, result: AdminRecordingMatchResponse) => {
+    const recording = recordings.find((item) => item.id === recordingId);
+    setRecordings((current) => current.map((item) => item.id === recordingId
+      ? { ...item, isVisible: true, matchRoom: { code: result.matchCode, url: result.matchUrl } }
+      : item));
+    if (recording) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetFieldQueryKey(recording.fieldId) }),
+        queryClient.invalidateQueries({ queryKey: getGetFieldVideosQueryKey(recording.fieldId) }),
+        queryClient.invalidateQueries({ queryKey: getGetFieldRecordingsQueryKey(recording.fieldId) }),
+      ]);
+    }
+  };
+
   const fieldGroups = useMemo(() => {
     const map = new Map<number, { fieldId: number; fieldName: string; recordings: AdminRecording[] }>(
       fields.map((field) => [
@@ -7166,6 +7379,7 @@ function RecordingsTab({ view = "all" }: { view?: "all" | "owner" | "schedule" }
               onVisibilityChange={updateRecordingVisibility}
               onVideoReplaced={updateRecordingVideo}
               onTitleChanged={updateRecordingTitle}
+              onMatchCreated={updateRecordingMatch}
               onSchedulesChange={(updated) =>
                 setSchedules((prev) => [
                   ...prev.filter((s) => s.fieldId !== fieldId),

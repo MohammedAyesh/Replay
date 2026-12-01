@@ -1282,6 +1282,48 @@ paths:
         "404":
           description: Recording not found
 
+  /admin/recordings/{id}/make-match:
+    post:
+      operationId: createAdminRecordingMatch
+      tags: [recordings]
+      summary: Create a match room from an existing recording without pulling footage
+      security:
+        - clerkSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRecordingMatchInput"
+      responses:
+        "200":
+          description: Existing match returned for an idempotent retry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRecordingMatchResponse"
+        "201":
+          description: Match room created from the existing recording
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRecordingMatchResponse"
+        "400":
+          description: Invalid price or a time window outside the recording
+        "403":
+          description: Admin access required
+        "404":
+          description: Recording not found
+        "409":
+          description: The window overlaps an existing booking or the recording has no video
+
   /admin/owner-recordings:
     get:
       operationId: listAdminOwnerRecordings
@@ -7852,6 +7894,49 @@ components:
         lastViewedAt:
           type: string
           format: date-time
+
+    AdminRecordingMatchInput:
+      type: object
+      required: [startLocal, endLocal, priceJod]
+      properties:
+        startLocal:
+          type: string
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$"
+          description: Start in Amman local time, snapped to a five-minute boundary.
+        endLocal:
+          type: string
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$"
+          description: End in Amman local time, snapped to a five-minute boundary.
+        priceJod:
+          type: number
+          minimum: 0
+          maximum: 100000
+          multipleOf: 0.001
+          description: Amount billed to the field owner, in JOD.
+
+    AdminRecordingMatchResponse:
+      type: object
+      required: [recordingId, requestId, matchCode, matchUrl, startLocal, endLocal, amountFils, analysisQueued, idempotent]
+      properties:
+        recordingId:
+          type: integer
+        requestId:
+          type: integer
+        matchCode:
+          type: string
+        matchUrl:
+          type: string
+        startLocal:
+          type: string
+        endLocal:
+          type: string
+        amountFils:
+          type: integer
+          minimum: 0
+        analysisQueued:
+          type: boolean
+        idempotent:
+          type: boolean
 
     PublicProfile:
       type: object

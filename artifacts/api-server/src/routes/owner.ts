@@ -674,6 +674,26 @@ async function completeRequest(
   const videoId = bodyString(body, "videoId", "video_id") ?? row.videoId;
   const streamless = bodyBoolean(body, "streamless") === true;
 
+  const recoveringUnfinishedReady = row.readyAt === null
+    && row.academyId === null
+    && Boolean(row.vpsJobId)
+    && (row.status === "ready" || row.status === "partial");
+  const completionCondition = recoveringUnfinishedReady
+    ? and(
+      eq(footageRequestsTable.id, row.id),
+      eq(footageRequestsTable.status, row.status),
+      isNull(footageRequestsTable.readyAt),
+      isNotNull(footageRequestsTable.vpsJobId),
+      isNull(footageRequestsTable.academyId),
+    )
+    : and(
+      eq(footageRequestsTable.id, row.id),
+      inArray(
+        footageRequestsTable.status,
+        allowFailed ? [...ACTIVE_REQUEST_STATUSES, "failed"] : ACTIVE_REQUEST_STATUSES,
+      ),
+    );
+
   const completed = await db.update(footageRequestsTable)
     .set({
       status,
@@ -689,13 +709,8 @@ async function completeRequest(
       amountFils: computeAmountFils(billableHours, row.rateFils),
       updatedAt: now,
     })
-    .where(and(
-      eq(footageRequestsTable.id, row.id),
-      inArray(
-        footageRequestsTable.status,
-        allowFailed ? [...ACTIVE_REQUEST_STATUSES, "failed"] : ACTIVE_REQUEST_STATUSES,
-      ),
-    )).returning({ id: footageRequestsTable.id });
+    .where(completionCondition)
+    .returning({ id: footageRequestsTable.id });
 
   if (completed.length === 0) return false;
 
@@ -883,12 +898,22 @@ export async function runOwnerStatusSync(): Promise<void> {
   syncInProgress = true;
   try {
     const now = Date.now();
-    const [rows, failedRows] = await Promise.all([
+    const [rows, unfinishedReadyRows, failedRows] = await Promise.all([
       db
         .select({ request: footageRequestsTable, camera: fieldsTable.cameraId })
         .from(footageRequestsTable)
         .innerJoin(fieldsTable, eq(fieldsTable.id, footageRequestsTable.fieldId))
         .where(inArray(footageRequestsTable.status, ACTIVE_REQUEST_STATUSES)),
+      db
+        .select({ request: footageRequestsTable, camera: fieldsTable.cameraId })
+        .from(footageRequestsTable)
+        .innerJoin(fieldsTable, eq(fieldsTable.id, footageRequestsTable.fieldId))
+        .where(and(
+          inArray(footageRequestsTable.status, ["ready", "partial"]),
+          isNull(footageRequestsTable.readyAt),
+          isNotNull(footageRequestsTable.vpsJobId),
+          isNull(footageRequestsTable.academyId),
+        )),
       db
         .select({ request: footageRequestsTable, camera: fieldsTable.cameraId })
         .from(footageRequestsTable)
@@ -903,6 +928,9 @@ export async function runOwnerStatusSync(): Promise<void> {
     await Promise.allSettled(
       [
         ...rows
+          .filter(({ camera }) => Boolean(camera))
+          .map(({ request, camera }) => refreshOwnerRequest(request, camera!, now)),
+        ...unfinishedReadyRows
           .filter(({ camera }) => Boolean(camera))
           .map(({ request, camera }) => refreshOwnerRequest(request, camera!, now)),
         ...failedRows
@@ -1382,7 +1410,18 @@ router.get("/owner/fields/:fieldId/availability/:date", async (req, res): Promis
  * (never charged).
  */
 export async function startCameraJob(row: FootageRequest, cameraId: string): Promise<void> {
-  await dispatchFootageJob(row, cameraId);
+  const needsCompletionRefresh = await dispatchFootageJob(row, cameraId);
+  if (!needsCompletionRefresh) return;
+
+  const [dispatched] = await db.select().from(footageRequestsTable)
+    .where(eq(footageRequestsTable.id, row.id));
+  if (!dispatched?.vpsJobId) return;
+  try {
+    await refreshOwnerRequest(dispatched, cameraId);
+  } catch (error) {
+    // The queued row is still picked up by the 60-second status sync.
+    logger.warn({ requestId: row.id, error }, "Immediate footage completion refresh failed");
+  }
 }
 
 router.post("/owner/fields/:fieldId/requests", async (req, res): Promise<void> => {
