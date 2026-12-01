@@ -165,7 +165,7 @@ function ReviewPanel({ setup, onBack }: { setup: KitSetup; onBack: () => void })
       </header>
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-line bg-raised" style={{ aspectRatio: "3840 / 1080" }}>
+          <div className="overflow-hidden rounded-2xl border border-line bg-raised" style={{ aspectRatio: "32 / 9" }}>
             {cal?.overlayUrl ? <img src={cal.overlayUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xs text-muted-text"><Ruler className="me-2 h-4 w-4" />{setup.hasModel ? "" : r.notYet}</div>}
           </div>
           {(cal?.warnings?.length ?? 0) > 0 && (

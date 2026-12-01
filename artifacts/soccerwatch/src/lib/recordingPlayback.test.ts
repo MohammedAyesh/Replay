@@ -90,4 +90,20 @@ describe("recording Storage mirror playback", () => {
     await expect(isStorageMirrorPlaylistAvailable(candidate, fetcher as typeof fetch)).resolves.toBe(false);
     expect(fetcher).toHaveBeenCalledOnce();
   });
+
+  it("caches a missing playlist and falls back to the Stream URL", async () => {
+    const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
+    const stream = `https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`;
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    const available = await isStorageMirrorPlaylistAvailable(candidate, fetcher as typeof fetch);
+    await expect(isStorageMirrorPlaylistAvailable(candidate, fetcher as typeof fetch)).resolves.toBe(false);
+    expect(available).toBe(false);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(chooseRecordingPlaybackSource({
+      originalUrl: stream,
+      candidate,
+      hevcSupported: true,
+      playlistAvailable: available,
+    })).toEqual({ url: stream, source: "stream" });
+  });
 });

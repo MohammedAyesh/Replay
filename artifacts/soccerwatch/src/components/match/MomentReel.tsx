@@ -226,7 +226,7 @@ export function MomentReel({ room, startCards, onClose }: { room: MatchRoom; sta
                 card={card}
                 depth={k}
                 copy={copy}
-                srcAspect={rec && rec.srcW > 0 && rec.srcH > 0 ? rec.srcW / rec.srcH : 3840 / 1080}
+                srcAspect={rec && rec.srcW > 0 && rec.srcH > 0 ? rec.srcW / rec.srcH : 32 / 9}
                 active={k === 0}
                 clip={k <= 1 ? clips[card.id] ?? { status: "loading" } : null}
                 videoState={videoState[card.id] ?? "loading"}

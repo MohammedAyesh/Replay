@@ -99,7 +99,7 @@ function applyFrame(el: HTMLElement, f: Frame) {
 const OUT = OUT_ASPECT["16:9"];
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 1;
-/** 1280x720 out of a 3840x1080 panorama: a 180px player renders ~3x taller. */
+/** Dimensionless 32:9 source zoom; unchanged between 3840x1080 and 4096x1152. */
 const FOLLOW_ZOOM = 0.667;
 const EASE = 0.14;
 const CONTROLS_HIDE_MS = 4000;

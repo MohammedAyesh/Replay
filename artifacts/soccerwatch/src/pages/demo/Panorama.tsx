@@ -10,7 +10,7 @@ type Tab = "look" | "moments" | "clip" | "var";
 type View = { w: number; cx: number; cy: number };
 
 const PLAYER_ID = "panorama";
-const DEFAULT_SRC_ASPECT = 3840 / 1080;
+const DEFAULT_SRC_ASPECT = 32 / 9;
 const MIN_W = 0.07;
 
 /** Largest frame width for an output shape: the whole pitch for wide, full height for vertical. */

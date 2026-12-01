@@ -366,7 +366,7 @@ function ClipScreen({ clip, index, slideHeight }: { clip: FeedClip; index: numbe
 
     function handleVideoError() {
       if (activeUsesStorage && primary) {
-        resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+        resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
         didSeek = false;
         loadActualSrc(primary, false);
         return;

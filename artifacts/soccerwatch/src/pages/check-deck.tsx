@@ -181,7 +181,7 @@ export default function CheckDeckPage() {
 
   const youCount = cards.filter((c) => c.kind === "you").length;
   const goalCount = cards.length - youCount;
-  const srcAspect = deck.srcW > 0 && deck.srcH > 0 ? deck.srcW / deck.srcH : 3840 / 1080;
+  const srcAspect = deck.srcW > 0 && deck.srcH > 0 ? deck.srcW / deck.srcH : 32 / 9;
   const url = deck.videoUrl ?? "";
 
   // the stack: the active card, the one peeking behind it, and one more loading out of sight

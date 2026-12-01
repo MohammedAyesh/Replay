@@ -123,7 +123,7 @@ export function LiveBroadcast({ match, report, copy }: {
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      const srcAspect = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 3840 / 1080;
+      const srcAspect = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 32 / 9;
       const w = FRAME_W;
       const h = (w * srcAspect) / OUT_ASPECT;
       const target = ballAtTime(path, video.currentTime + 0.6);

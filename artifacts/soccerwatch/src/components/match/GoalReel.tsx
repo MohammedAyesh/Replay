@@ -225,7 +225,7 @@ export function GoalReel({ room, names, colors, onClose }: {
                 copy={copy}
                 names={names}
                 colors={colors}
-                srcAspect={rec && rec.srcW > 0 && rec.srcH > 0 ? rec.srcW / rec.srcH : 3840 / 1080}
+                srcAspect={rec && rec.srcW > 0 && rec.srcH > 0 ? rec.srcW / rec.srcH : 32 / 9}
                 active={k === 0}
                 clip={k <= 1 ? clips[card.id] ?? { status: "loading" } : null}
                 videoState={videoState[card.id] ?? "loading"}

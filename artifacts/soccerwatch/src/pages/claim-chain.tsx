@@ -397,7 +397,7 @@ export default function ClaimChainPage() {
    * Claim a track as yourself at the current frame.
    *
    * Both ways in land here: tapping the picture, and picking the number drawn
-   * on the box. On a laptop the boxes in a 3840-wide panorama are a few pixels
+   * on the box. On a laptop the boxes in a 32:9 panorama are a few pixels
    * across and a mouse is not a finger, so the number is the usable target --
    * and it is already on screen, so choosing one is the same act, not a new
    * concept.

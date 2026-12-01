@@ -22,7 +22,7 @@ export type CropKeyframe = { t: number; x: number; y: number; w: number; h: numb
 export type Frame = { x: number; y: number; w: number; h: number };
 
 /** Fallback source aspect (Reolink Duo 3 stitched panorama) until metadata loads. */
-export const DEFAULT_SRC_ASPECT = 3840 / 1080;
+export const DEFAULT_SRC_ASPECT = 32 / 9;
 
 export const OUT_ASPECT: Record<AspectRatio, number> = {
   "16:9": 16 / 9,
@@ -38,7 +38,7 @@ export function frameHeight(w: number, srcAspect: number, outAspect: number): nu
 /**
  * Width (fraction of source width) at which the frame exactly fills the source
  * height — i.e. zoom 1.0, the tightest framing with no black bars.
- * 16:9 over a 3840x1080 source -> 0.5. 9:16 -> ~0.158.
+ * 16:9 over a 32:9 source -> 0.5. 9:16 -> ~0.158.
  */
 export function baseWidth(srcAspect: number, outAspect: number): number {
   if (!(srcAspect > 0)) return 1;

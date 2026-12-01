@@ -188,24 +188,24 @@ function PlayerScreen({ clip }: { clip: Clip }) {
       if (disposed) return;
       activeUsesStorage = usingStorage;
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
+      video!.pause();
+      video!.removeAttribute("src");
+      video!.load();
       if (sourceUrl.includes(".m3u8")) {
         if (Hls.isSupported()) {
           const hls = new Hls({ enableWorker: false });
           capPlaybackQuality(hls);
           hlsRef.current = hls;
           hls.loadSource(sourceUrl);
-          hls.attachMedia(video);
+          hls.attachMedia(video!);
           hls.on(Hls.Events.MANIFEST_PARSED, seekToStartAndPlay);
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (!data.fatal) return;
             if (activeUsesStorage) {
-              resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+              resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
               didSeek = false;
               console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
-              loadActualSource(src, false);
+              loadActualSource(src!, false);
               return;
             }
             switch (data.type) {
@@ -218,19 +218,19 @@ function PlayerScreen({ clip }: { clip: Clip }) {
               default:
                 hls.destroy();
                 if (hlsRef.current === hls) hlsRef.current = null;
-                video.dispatchEvent(new Event("error"));
+                video!.dispatchEvent(new Event("error"));
             }
           });
-        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-          video.src = sourceUrl;
+        } else if (video!.canPlayType("application/vnd.apple.mpegurl")) {
+          video!.src = sourceUrl;
         }
       } else {
-        video.src = sourceUrl;
+        video!.src = sourceUrl;
       }
     }
     const onVideoError = () => {
       if (!activeUsesStorage) return;
-      resumePosition = Number.isFinite(video.currentTime) ? video.currentTime : null;
+      resumePosition = Number.isFinite(video!.currentTime) ? video!.currentTime : null;
       didSeek = false;
       console.info("[RecordingPlayback] Source selected", { source: "Bunny Stream" });
       loadActualSource(src, false);

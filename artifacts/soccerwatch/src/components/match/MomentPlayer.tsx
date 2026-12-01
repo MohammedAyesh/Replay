@@ -172,7 +172,7 @@ function Stage({ code, footage, moments, index, onPrev, onNext, onClose }: {
   const vMax = piece.to + piece.shift;
   const momentV = moment.at + piece.shift;
   const startV = momentStart(piece, moment.at, footage.lead);
-  const srcAspect = piece.srcW > 0 && piece.srcH > 0 ? piece.srcW / piece.srcH : 3840 / 1080;
+  const srcAspect = piece.srcW > 0 && piece.srcH > 0 ? piece.srcW / piece.srcH : 32 / 9;
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);

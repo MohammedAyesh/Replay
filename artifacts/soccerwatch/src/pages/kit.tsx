@@ -610,7 +610,7 @@ function ViewStep({ setup }: { setup: KitSetup }) {
       <Back label={c.back} onClick={() => cancel.mutate({}, { onSuccess: () => setLocation("/kit") })} />
       <Title title={c.view.title} sub={c.view.sub} />
       {live ? <KitLivePreview kitId={setup.kitId} className="mt-4" /> : <>
-      <div className="relative mt-4 overflow-hidden rounded-2xl border border-line bg-raised" style={{ aspectRatio: "3840 / 1080" }}>
+      <div className="relative mt-4 overflow-hidden rounded-2xl border border-line bg-raised" style={{ aspectRatio: "32 / 9" }}>
         {shot.state === "ok" && <img src={shot.url} alt="" className="h-full w-full object-cover" />}
         {shot.state === "loading" && <div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-text" /></div>}
         {(shot.state === "none" || shot.state === "failed") && <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted-text"><Video className="me-2 h-4 w-4 shrink-0" />{shot.state === "none" ? c.view.noPreview : c.view.failed}</div>}
@@ -796,7 +796,7 @@ export function KitWatchPage() {
             </button>
           ))}
         </div>
-        <div className="mt-3 overflow-hidden rounded-2xl border border-line bg-black" style={{ aspectRatio: "3840 / 1080" }}>
+        <div className="mt-3 overflow-hidden rounded-2xl border border-line bg-black" style={{ aspectRatio: "32 / 9" }}>
           {src && <video ref={videoRef} key={src} src={src} controls playsInline preload="metadata" className="h-full w-full" onError={() => setVideoError(true)} />}
         </div>
         {videoError && <p className="mt-2 text-xs text-[#FF5A3C]">{quality === "main" ? c.watch.noHigh : c.watch.cantReach}</p>}

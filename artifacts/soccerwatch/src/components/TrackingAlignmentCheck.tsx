@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
+import {
+  isStorageMirrorPlaylistAvailable,
+  markStorageMirrorPlaybackFailed,
+  storageMirrorCandidateForUrl,
+  supportsHevcPlayback,
+} from "@/lib/recordingPlayback";
+import { sourceCoordinateScale } from "@/lib/videoGeometry";
 
 /**
  * admin.tsx keeps its apiFetch private, and this component is only ever mounted
@@ -55,7 +62,7 @@ type Manifest = {
 };
 
 const SHOT_W = 460;          // css px per thumbnail
-const CROP_W = 1280;         // source px shown - a 3x zoom on a 3840-wide frame
+const CROP_W = 1280;         // one-third of the 32:9 source width, scaled to natural video pixels
 const CROP_H = 720;
 
 function boxAt(track: Track, frame: number, tolerance: number): Box | null {
@@ -142,6 +149,10 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
         const { manifest } = claim;
         const videoStart = manifest.videoStartSeconds ?? 0;
         const url = claim.recording.videoUrl;
+        const mirror = storageMirrorCandidateForUrl(url);
+        const useMirror = Boolean(
+          mirror && supportsHevcPlayback(video) && await isStorageMirrorPlaylistAvailable(mirror),
+        );
 
         setStatus(`Loading video · tracking starts ${videoStart}s in`);
         const attachSource = (source: string, resumeAt = 0) => new Promise<void>((resolve, reject) => {
@@ -190,7 +201,19 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
           }
         });
         if (/\/api\/hls-proxy\//.test(url)) throw new Error("API-relayed playback is disabled for this preview");
-        await attachSource(url);
+        const selectedUrl = useMirror && mirror ? mirror.url : url;
+        console.info("[RecordingPlayback] Source selected", {
+          videoId: mirror?.videoId ?? undefined,
+          source: useMirror ? "Storage original (HEVC)" : "Bunny Stream",
+        });
+        try {
+          await attachSource(selectedUrl);
+        } catch (error) {
+          if (!useMirror || !mirror) throw error;
+          markStorageMirrorPlaybackFailed(mirror);
+          console.info("[RecordingPlayback] Source selected", { videoId: mirror.videoId ?? undefined, source: "Bunny Stream" });
+          await attachSource(url);
+        }
         if (cancelled) return;
 
         const results: Array<{ name: string; seconds: number; drawn: number }> = [];
@@ -222,8 +245,12 @@ export function TrackingAlignmentCheck({ recordingId }: { recordingId: number })
           // empty corner would prove nothing either way
           const cx = boxes.length ? median(boxes.map((b) => b.x + b.w / 2)) : manifest.width / 2;
           const cy = boxes.length ? median(boxes.map((b) => b.y + b.h / 2)) : manifest.height / 2;
-          const scaleX = video.videoWidth / manifest.width;
-          const scaleY = video.videoHeight / manifest.height;
+          const { x: scaleX, y: scaleY } = sourceCoordinateScale(
+            video.videoWidth,
+            video.videoHeight,
+            manifest.width,
+            manifest.height,
+          );
           const cropWidth = Math.round(CROP_W * scaleX);
           const cropHeight = Math.round(CROP_H * scaleY);
           const sx = Math.max(0, Math.min(video.videoWidth - cropWidth, cx * scaleX - cropWidth / 2));
