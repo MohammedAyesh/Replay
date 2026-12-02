@@ -83,6 +83,26 @@ describe("Storage-only recording playback", () => {
     expect(fetcher).toHaveBeenCalledWith(candidate.url, expect.objectContaining({ method: "HEAD" }));
   });
 
+  it("uses same-origin credentials when a share playlist redirects to the Storage CDN", async () => {
+    const candidate = storageMirrorCandidateForUrl(`/w/${"a".repeat(32)}/manifest.m3u8`)!;
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 405 }))
+      .mockResolvedValueOnce(new Response(null, { status: 206 }));
+
+    await expect(isStorageMirrorPlaylistAvailable(candidate, fetcher as typeof fetch)).resolves.toBe(true);
+
+    expect(fetcher).toHaveBeenNthCalledWith(1, candidate.url, expect.objectContaining({
+      method: "HEAD",
+      credentials: "same-origin",
+      redirect: "follow",
+    }));
+    expect(fetcher).toHaveBeenNthCalledWith(2, candidate.url, expect.objectContaining({
+      method: "GET",
+      credentials: "same-origin",
+      redirect: "follow",
+    }));
+  });
+
   it("recovers, swaps audio and recovers, then reloads Storage at the same time", () => {
     const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
     const video = fakeVideo();

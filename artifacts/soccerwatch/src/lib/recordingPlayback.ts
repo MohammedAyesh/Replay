@@ -130,13 +130,12 @@ export async function isStorageMirrorPlaylistAvailable(
   const request = (async () => {
     let response: Response | null = null;
     try {
-      const url = new URL(candidate.url, typeof window === "undefined" ? "https://replayjo.com" : window.location.origin);
-      const sameOrigin = url.origin === (typeof window === "undefined" ? "https://replayjo.com" : window.location.origin);
       response = await fetcher(candidate.url, {
         method: "HEAD",
         mode: "cors",
-        credentials: sameOrigin ? "include" : "omit",
+        credentials: "same-origin",
         cache: "no-store",
+        redirect: "follow",
         signal: AbortSignal.timeout(8_000),
       });
       if (response.status === 405 || response.status === 501) {
@@ -144,8 +143,9 @@ export async function isStorageMirrorPlaylistAvailable(
         response = await fetcher(candidate.url, {
           method: "GET",
           mode: "cors",
-          credentials: sameOrigin ? "include" : "omit",
+          credentials: "same-origin",
           cache: "no-store",
+          redirect: "follow",
           headers: { Range: "bytes=0-0" },
           signal: AbortSignal.timeout(8_000),
         });
