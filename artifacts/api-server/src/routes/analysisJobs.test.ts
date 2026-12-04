@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 import express, { type Express } from "express";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 import {
@@ -193,6 +193,10 @@ beforeEach(async () => {
   await db.delete(recordingTrackingBundlesTable)
     .where(inArray(recordingTrackingBundlesTable.recordingId, [recA, recB, recNoVideo]));
   await db.delete(analysisJobsTable).where(inArray(analysisJobsTable.recordingId, [recA, recB, recNoVideo]));
+  // The queue is shared with every test file in the run. Jobs other files left waiting must not
+  // be "the oldest waiting job" these tests claim: hold them back (not deleted).
+  await db.update(analysisJobsTable).set({ notBefore: new Date("2999-01-01T00:00:00Z") })
+    .where(and(eq(analysisJobsTable.status, "queued"), notInArray(analysisJobsTable.recordingId, [recA, recB, recNoVideo])));
   await db.delete(analysisWorkersTable)
     .where(inArray(analysisWorkersTable.id, ["w1", "w2", "w0", "w3", "w4", "w5", "w6", "w7"]));
   if (roomRequestIds.length) {

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import express, { type Express, type Request } from "express";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, gt, inArray, like, sql } from "drizzle-orm";
 import {
   academiesTable,
   academyMembersTable,
@@ -117,7 +117,17 @@ function model(length: number, width: number) {
   };
 }
 
+/** Where this file's rows start, so afterAll removes only the analysis jobs it made. */
+let firstKitId = 0;
+let firstRecordingId = 0;
+let firstAnalysisJobId = 0;
+const maxId = async (table: typeof cameraKitsTable | typeof recordingsTable | typeof analysisJobsTable) =>
+  Number((await db.execute(sql`SELECT COALESCE(MAX(id), 0) AS m FROM ${table}`)).rows[0]?.m ?? 0);
+
 beforeAll(async () => {
+  firstKitId = await maxId(cameraKitsTable);
+  firstRecordingId = await maxId(recordingsTable);
+  firstAnalysisJobId = await maxId(analysisJobsTable);
   app = express();
   app.use(express.json({ limit: "5mb" }));
   app.use("/api", kitsRouter);
@@ -142,6 +152,17 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Games here queue analysis jobs; the queue is shared by the whole run (analysisJobs.test.ts
+  // claims "the oldest waiting job"), so remove every job made on this file's kit recordings.
+  const kitFieldIds = (await db.select({ fieldId: cameraKitsTable.fieldId }).from(cameraKitsTable).where(gt(cameraKitsTable.id, firstKitId)))
+    .flatMap((kit) => kit.fieldId == null ? [] : [kit.fieldId]);
+  if (kitFieldIds.length) {
+    const recordingIds = (await db.select({ id: recordingsTable.id }).from(recordingsTable)
+      .where(and(gt(recordingsTable.id, firstRecordingId), inArray(recordingsTable.fieldId, kitFieldIds)))).map((row) => row.id);
+    if (recordingIds.length) {
+      await db.delete(analysisJobsTable).where(and(gt(analysisJobsTable.id, firstAnalysisJobId), inArray(analysisJobsTable.recordingId, recordingIds)));
+    }
+  }
   // The settings table is shared by the whole run; leave no rule behind.
   await db.delete(settingsRulesTable).where(and(eq(settingsRulesTable.key, "labs.portableCameras"), eq(settingsRulesTable.scopeId, academyId)));
   invalidateSettingsCache();
