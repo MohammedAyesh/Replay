@@ -1,5 +1,7 @@
 import os, subprocess, uuid, json, glob, time
+from typing import Optional
 from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
 
 KEY = ""
 for line in open('/opt/replay/env'):
@@ -24,6 +26,28 @@ class _DropExportClipOk(_logging.Filter):
 
 
 _logging.getLogger("uvicorn.access").addFilter(_DropExportClipOk())
+
+
+import re as _re_redact
+
+
+class _RedactStreamKey(_logging.Filter):
+    """2026-12-04: a customer's RTMP stream key sent as ?stream_key= must not reach the journal."""
+    _KEY = _re_redact.compile(r"(stream_key=)[^&\s\"']*")
+
+    def filter(self, record):
+        try:
+            if isinstance(record.args, tuple):
+                record.args = tuple(self._KEY.sub(r"\1REDACTED", a) if isinstance(a, str) else a
+                                    for a in record.args)
+            if isinstance(record.msg, str) and "stream_key=" in record.msg:
+                record.msg = self._KEY.sub(r"\1REDACTED", record.msg)
+        except Exception:
+            pass
+        return True
+
+
+_logging.getLogger("uvicorn.access").addFilter(_RedactStreamKey())
 
 
 def _audit(event, **kw):
@@ -1034,8 +1058,6 @@ def _rtmp_pid_alive(cam):
         return None
 
 
-@app.post("/live/rtmp/start/{cam}")
-
 def _pan_live_edge_time(cam):
     """Return UTC epoch of the last EXT-X-PROGRAM-DATE-TIME tag in the pan playlist."""
     short = _short(cam)
@@ -1055,13 +1077,29 @@ def _pan_live_edge_time(cam):
         pass
     return None
 
-def rtmp_start(cam, rtmp_url: str, stream_key: str, x_api_key: str = Header(None)):
+
+class RtmpStartBody(BaseModel):
+    rtmp_url: Optional[str] = None
+    stream_key: Optional[str] = None
+
+
+# 2026-12-04: the decorator sat on _pan_live_edge_time (an unauthenticated route), so this was never served.
+# The key now comes in a JSON body {"rtmp_url", "stream_key"} so it stays out of the access log; the query
+# parameters still work for older callers (and are redacted from the access log, see _RedactStreamKey).
+@app.post("/live/rtmp/start/{cam}")
+def rtmp_start(cam, body: Optional[RtmpStartBody] = None, rtmp_url: Optional[str] = None,
+               stream_key: Optional[str] = None, x_api_key: str = Header(None)):
     """Start an RTMP relay from the live feed to an external platform.
 
     Picks the pan variant if its playlist is fresh (<30 s old), else the hevc
     variant.  The stream key is passed in-flight and is never written to disk.
     """
     auth(x_api_key)
+    if body is not None:
+        rtmp_url = body.rtmp_url or rtmp_url
+        stream_key = body.stream_key or stream_key
+    if not rtmp_url or not stream_key:
+        raise HTTPException(422, "rtmp_url and stream_key are required")
     if cam not in CAM_PORTS:
         raise HTTPException(404, "unknown camera")
     short = _short(cam)
