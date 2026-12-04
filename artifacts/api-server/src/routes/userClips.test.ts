@@ -420,11 +420,11 @@ describe("POST /api/user-clips", () => {
 
     const res = await request(app)
       .post("/api/user-clips")
-      .send({ ...SAMPLE_CLIP_BODY, startTime: 0.123456, endTime: 0.234567 });
+      .send({ ...SAMPLE_CLIP_BODY, startTime: 0.123456, endTime: 99.999999 });
 
     expect(res.status).toBe(201);
     expect(res.body.startTime).toBeCloseTo(0.123456, 5);
-    expect(res.body.endTime).toBeCloseTo(0.234567, 5);
+    expect(res.body.endTime).toBeCloseTo(99.999999, 5);
   });
 
   it("ignores userId in the request body and uses the session user", async () => {
@@ -737,28 +737,55 @@ describe("DELETE /api/user-clips/:id", () => {
 });
 
 describe("clip length limit on POST /api/user-clips", () => {
-  it("refuses a selection longer than the longest exportable clip, before saving it", async () => {
-    // The fixture recording is 30 minutes, so half of it is 900 s: over the 600 s default.
+  const longVideoId = `long-video-${TEST_TAG}`;
+  let longRecordingId: number;
+
+  beforeAll(async () => {
+    const [recording] = await db.insert(recordingsTable).values({
+      fieldId,
+      court: "1",
+      date: "2026-09-21",
+      timeSlot: "12:00",
+      duration: "02:00:00",
+      videoUrl: `https://cdn.test/${longVideoId}/playlist.m3u8`,
+      isVisible: true,
+    }).returning({ id: recordingsTable.id });
+    longRecordingId = recording.id;
+  });
+
+  afterAll(async () => {
+    await db.delete(userClipsTable).where(eq(userClipsTable.videoId, longVideoId));
+    if (longRecordingId) await db.delete(recordingsTable).where(eq(recordingsTable.id, longRecordingId));
+  });
+
+  it("refuses a selection longer than the export's 1800 s limit, before saving it", async () => {
+    // Half of a two-hour recording is 3600 s.
     const before = await db.select({ id: userClipsTable.id }).from(userClipsTable).where(eq(userClipsTable.userId, userAId));
     mockedGetLocalUserId.mockResolvedValueOnce(userAId);
     const res = await request(app)
       .post("/api/user-clips")
-      .send({ ...SAMPLE_CLIP_BODY, recordingId, startTime: 0, endTime: 0.5 });
+      .send({ ...SAMPLE_CLIP_BODY, videoId: longVideoId, recordingId: longRecordingId, startTime: 0, endTime: 0.5 });
 
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("clip_too_long");
-    expect(res.body.maxDurationSeconds).toBeGreaterThan(0);
+    expect(res.body.maxDurationSeconds).toBe(1800);
     const after = await db.select({ id: userClipsTable.id }).from(userClipsTable).where(eq(userClipsTable.userId, userAId));
     expect(after).toHaveLength(before.length);
   });
 
-  it("still saves a selection within the limit", async () => {
+  it("still saves 600–1800 s selections, which have always exported", async () => {
+    // 0.1–0.3 of two hours is 1440 s; half of the 30-minute fixture is 900 s.
     mockedGetLocalUserId.mockResolvedValueOnce(userAId);
-    const res = await request(app)
+    const atLimit = await request(app)
       .post("/api/user-clips")
-      .send({ ...SAMPLE_CLIP_BODY, recordingId, startTime: 0.1, endTime: 0.3 });
+      .send({ ...SAMPLE_CLIP_BODY, videoId: longVideoId, recordingId: longRecordingId, startTime: 0.1, endTime: 0.3 });
+    expect(atLimit.status).toBe(201);
 
-    expect(res.status).toBe(201);
+    mockedGetLocalUserId.mockResolvedValueOnce(userAId);
+    const fifteenMinutes = await request(app)
+      .post("/api/user-clips")
+      .send({ ...SAMPLE_CLIP_BODY, recordingId, startTime: 0, endTime: 0.5 });
+    expect(fifteenMinutes.status).toBe(201);
   });
 });
 

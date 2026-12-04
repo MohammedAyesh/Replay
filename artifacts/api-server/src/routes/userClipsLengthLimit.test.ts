@@ -1,5 +1,5 @@
 /**
- * An export longer than Admin → Settings "Longest exportable clip" is refused
+ * An export longer than the export's hard limit (MAX_CLIP_SECONDS, 1800 s) is refused
  * before any footage is buffered, is not handed on, and is not retried by the
  * missing-export backfill.
  */
@@ -53,13 +53,13 @@ beforeAll(async () => {
     isGuest: false,
   }).returning({ id: usersTable.id });
   userId = user.id;
-  // Half of a one-hour recording: 1800 s, far over the 600 s default.
+  // Three quarters of a one-hour recording: 2700 s, over the 1800 s export limit.
   const [clip] = await db.insert(userClipsTable).values({
     userId,
     videoId: "12345678-1234-4234-8234-123456789abc",
     title: `Whole half ${TAG}`,
     startTime: "0",
-    endTime: "0.5",
+    endTime: "0.75",
   }).returning({ id: userClipsTable.id });
   clipId = clip.id;
 });

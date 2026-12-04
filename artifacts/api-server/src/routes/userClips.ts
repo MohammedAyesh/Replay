@@ -57,7 +57,7 @@ import {
 } from "../lib/bunny";
 import { classifyPortfolioSourceError } from "../lib/portfolioPlayback";
 import { clipSettingsTable } from "@workspace/db";
-import { renderClip, cleanupTempFile, bufferRemoteClip, bufferCameraHlsClip } from "../lib/ffmpegExport";
+import { renderClip, cleanupTempFile, bufferRemoteClip, bufferCameraHlsClip, MAX_CLIP_SECONDS } from "../lib/ffmpegExport";
 import { cleanChoice, endScreenFor, endScreenOptions, planClipBranding } from "../lib/clipBranding/plan";
 import { MAX_CARD_STATS } from "../lib/clipBranding/types";
 import { PREVIEW_DIMS, renderPreviewPng } from "../lib/clipBranding/preview";
@@ -262,16 +262,14 @@ export function adminClipExportSnapshot(clipId: number): {
   };
 }
 
-/** Admin → Settings "Longest exportable clip" for this context (600 s when unreadable). */
-export async function clipMaxDurationSeconds(ctx: SettingsContext): Promise<number> {
-  try {
-    const value = Number(await getSettingValue<number>("clip.maxDurationSeconds", ctx));
-    return Number.isFinite(value) && value > 0 ? value : 600;
-  } catch (err) {
-    logger.warn({ err }, "Could not read clip.maxDurationSeconds; using 600 s");
-    return 600;
-  }
-}
+/**
+ * Clip length is checked early against the export's own hard limit
+ * (MAX_CLIP_SECONDS, 1800 s unless the env overrides it): the same limit
+ * renderClip has always enforced, just before any footage is buffered.
+ * Admin → Settings "clip.maxDurationSeconds" (default 600) is deliberately NOT
+ * enforced here, as before: clips of 600–1800 s have always exported, and
+ * enforcing it would break them.
+ */
 
 /**
  * An export that can never succeed as saved (selection longer than the limit,
@@ -985,15 +983,10 @@ async function runBackgroundExport(
           `Clip selection has no content after clamping to the ${totalDuration}s recording`,
         );
       }
-      // The length limit is checked before anything is buffered or encoded.
-      const maxClipSeconds = await clipMaxDurationSeconds({
-        userId: clip.userId,
-        academyId: clip.academyId,
-        fieldId: await fieldIdForClip(clipId),
-      });
-      if (clipDuration > maxClipSeconds) {
+      // renderClip's hard limit, checked before anything is buffered or encoded.
+      if (clipDuration > MAX_CLIP_SECONDS) {
         throw new PermanentClipExportError(
-          `Clip is ${Math.round(clipDuration)}s, longer than the ${maxClipSeconds}s export limit`,
+          `Clip is ${Math.round(clipDuration)}s, longer than the ${MAX_CLIP_SECONDS}s export limit`,
         );
       }
 
@@ -1972,14 +1965,12 @@ router.post("/user-clips", async (req, res): Promise<void> => {
   // before anything is buffered. 0 = unknown; the export re-checks against the
   // real playlist duration.
   let sourceDurationSec = ownerShare?.status === "ready" ? Number(ownerShare.requestedSeconds) || 0 : 0;
-  let sourceFieldId: number | null = ownerShare?.fieldId ?? null;
   if (!ownerShare && !videoId.startsWith("live:")) {
     if (recordingId != null) {
       const [recording] = await db.select({
         id: recordingsTable.id,
         videoUrl: recordingsTable.videoUrl,
         duration: recordingsTable.duration,
-        fieldId: recordingsTable.fieldId,
       }).from(recordingsTable).where(eq(recordingsTable.id, recordingId)).limit(1);
       if (!recording || extractBunnyVideoId(recording.videoUrl)?.toLowerCase() !== videoId.toLowerCase()) {
         res.status(400).json({ error: "recordingId does not match videoId" });
@@ -1987,13 +1978,11 @@ router.post("/user-clips", async (req, res): Promise<void> => {
       }
       sourceRecordingId = recording.id;
       sourceDurationSec = parseRecordingDuration(recording.duration);
-      sourceFieldId = recording.fieldId;
     } else {
       const possibleRecordings = await db.select({
         id: recordingsTable.id,
         videoUrl: recordingsTable.videoUrl,
         duration: recordingsTable.duration,
-        fieldId: recordingsTable.fieldId,
       }).from(recordingsTable).where(like(recordingsTable.videoUrl, `%${videoId}%`));
       const exactMatches = possibleRecordings.filter(
         (recording) => extractBunnyVideoId(recording.videoUrl)?.toLowerCase() === videoId.toLowerCase(),
@@ -2001,7 +1990,6 @@ router.post("/user-clips", async (req, res): Promise<void> => {
       if (exactMatches.length === 1) {
         sourceRecordingId = exactMatches[0].id;
         sourceDurationSec = parseRecordingDuration(exactMatches[0].duration);
-        sourceFieldId = exactMatches[0].fieldId;
       }
     }
   }
@@ -2031,7 +2019,7 @@ router.post("/user-clips", async (req, res): Promise<void> => {
   // startTime/endTime are fractions of the recording: the clip is that share of
   // the source's length. Refuse what the export would refuse, before the row exists.
   if (sourceDurationSec > 0) {
-    const maxSeconds = await clipMaxDurationSeconds({ userId, academyId: validAcademyId, fieldId: sourceFieldId });
+    const maxSeconds = MAX_CLIP_SECONDS;
     const { clipDuration } = normalizeExportWindow(startTime, endTime, sourceDurationSec);
     if (clipDuration > maxSeconds) {
       res.status(400).json({
