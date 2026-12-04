@@ -41,7 +41,7 @@ class FakeCam:
     def __init__(self, hardver, firmver, replay=False, files=None, identities=None, password="pw",
                  chunk_delay=0.0, refuse_names=False, drop_once=(), drop_always_from=None,
                  reboot_after_s=0.2, reboot_down_s=0.6, comes_back="new", never_reboot=False,
-                 devinfo_fail=False, detail=None):
+                 devinfo_fail=False, detail=None, uid="9527000TESTUID01"):
         self.hardver, self.firmver, self.replay = hardver, firmver, replay
         self.files = dict(files or {})
         self.identities = identities or {}
@@ -53,6 +53,10 @@ class FakeCam:
         self.reboot_after_s, self.reboot_down_s = reboot_after_s, reboot_down_s
         self.comes_back, self.never_reboot = comes_back, never_reboot
         self.devinfo_fail = devinfo_fail
+        self.uid = uid
+        self.autoupgrade = 1
+        self.wifi = {"freq": 1, "freqPolicy": 1, "password": "benchpass", "protocol": 3, "ssid": "Bench"}
+        self.http_writes = []
         self.detail = detail or hardver + "S38E1WF11000000"
         self.sessions = {}
         self.logins = 0
@@ -102,6 +106,19 @@ class FakeCam:
                 data = json.dumps(obj).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if cam.is_down():
+                    return self._drop()
+                q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+                if q.get("cmd") != "Snap" or q.get("token") not in cam.sessions:
+                    return self._send(cam.err("Snap", -6, "please login first"))
+                data = b"\xff\xd8\xff\xe0fake-jpeg" + bytes(64)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -181,6 +198,20 @@ class FakeCam:
                 return self.err(cmd, -4, "param error")
             return self.ok(cmd, {"DevInfo": {"hardVer": self.hardver, "firmVer": self.firmver, "detail": self.detail,
                                              "model": "Reolink Duo 3 WiFi", "itemNo": "W750", "name": "Fake"}})
+        if cmd == "GetP2p":
+            return self.ok(cmd, {"P2p": {"enable": 1, "uid": self.uid}})
+        if cmd == "GetAutoUpgrade":
+            return self.ok(cmd, {"AutoUpgrade": {"enable": self.autoupgrade}})
+        if cmd == "SetAutoUpgrade":
+            self.http_writes.append(cmd)
+            self.autoupgrade = json.loads(body)[0]["param"]["AutoUpgrade"]["enable"]
+            return self.ok(cmd)
+        if cmd == "GetWifi":
+            return self.ok(cmd, {"Wifi": dict(self.wifi)})
+        if cmd == "SetWifi":
+            self.http_writes.append(cmd)
+            self.wifi = dict(json.loads(body)[0]["param"]["Wifi"])
+            return self.ok(cmd)
         if cmd == "UpgradePrepare":
             self.prepare_calls += 1
             name = json.loads(body)[0]["param"]["fileName"]

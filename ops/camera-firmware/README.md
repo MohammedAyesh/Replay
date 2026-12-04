@@ -100,3 +100,48 @@ refuses and the flash aborts safely.
 `python3 -m unittest discover -s tests -v` (on vps1: `/opt/replay/venv/bin/python3`). A fake camera
 (`tests/fakecam.py`) simulates both boards, the name gate, the session pool, mid-upload drops, slow uploads against
 the budget, reboots, and coming back on the old firmware.
+
+## Bench provisioning (`provision.py`)
+
+After `flash` + `verify`, `provision.py` turns the camera into a sellable unit with no hand work. It runs **on
+vps1**, so the fleet SSH key and every secret stay there. The bench PC only forwards the camera's ports:
+
+```
+bench PC:  ssh -N -R 127.0.0.1:19022:<camera-ip>:22 -R 127.0.0.1:19080:<camera-ip>:80 root@169.58.73.17
+vps1:      python3 -I provision.py --ssh-port 19022 --http-port 19080 --fleet-key /root/.ssh/<fleet key> --dry-run
+           python3 -I provision.py --ssh-port 19022 --http-port 19080 --fleet-key /root/.ssh/<fleet key>
+```
+
+Steps, each checking the real state first (a rerun skips what is done and resumes after a crash):
+preflight (our device md5, boot hook, NT17, UID) → link number (camera's own `CAMN`, else the number reserved for
+this UID, else the next free ≥ 10 across camtun keys, reolink-cli aliases, kits.json and kitpass) → reserve
+`/etc/replay/kitpass/camN.json` (600: admin password, uid, Wi-Fi `Replay-<last 6 of UID>` + 12-char password,
+claim token) → camera `/mnt/para/replay/{tun.sh,tun_start.sh,tun.conf,tunhome/.ssh/known_hosts}` → camera's own
+key (dropbearkey on the camera) → keeper starts the link → `setup_camtun_vps1.sh camN "<pubkey>"` → auto-update off
+→ wait for the link → reolink-cli alias at `127.0.0.1:<base+9>` (`--password-stdin`) → kits.json
+`{"uid","user","via":"link","link":N,"passFile"}` → verify over the link (UID, JPEG snapshot, `vod search` or
+the shell's recording folder) → Wi-Fi (last; the camera leaves the bench network) → sticker (UID, Wi-Fi, QR
+`/kit?k=<token>`, a JSON line for the app).
+
+`--dry-run` reads everything and prints every command it would run. Links 1–3 (cam1–cam3) are never written; an
+existing alias or kits.json entry pointing elsewhere is never overwritten; a UID already in kits.json under another
+camera stops the run. There is no API endpoint: a bench camera is not yet a `camN`, and the run needs the bench
+PC's port forward.
+
+Not yet proven on a real unit: `SetWifi` on a Duo 3 (it may test-join the new SSID and refuse while it is absent),
+and the keeper created from scratch on a camera that has none (cam3's has camera tuning in it; a new unit gets only
+the link lines).
+
+## The fleet key (what the next pak must change; nothing rebuilt here)
+
+Pak 5000's `/mnt/app/replay_authorized_keys` is cam3's own key (`replay-cam3-access`, vps1 `/root/.ssh/cam3_access`).
+cam3 also accepts the shared `cam_access` key, through `/mnt/para/replay/extra_authorized_keys`, which its keeper
+adds. Every camera flashed with pak 5000 would accept cam3's key. The next NT17 pak (name ≥ 5001) must:
+1. carry exactly one line in `/mnt/app/replay_authorized_keys`: a new dedicated fleet key generated on vps1
+   (e.g. `/root/.ssh/replay_fleet`, ed25519), whose private half never leaves vps1. Not `cam_access` (a copy of
+   its private half is on the laptop in `replay-ops/.keytransfer/`, and cam1/cam2 share it), not `cam3_access`.
+   Use `no-agent-forwarding,no-X11-forwarding` options; do not rely on `from=` (dropbear support not checked).
+2. leave the hook unchanged otherwise (it copies that file to tmpfs `/root/.ssh/authorized_keys` at boot); no
+   `extra_authorized_keys` in the product.
+3. get a manifest entry with its sha256/size and `/mnt/app/replay_authorized_keys` md5 under `expected_files_md5`,
+   so `verify` proves the key that shipped. Rotating the fleet key means a reflash (the app squashfs is read-only).
