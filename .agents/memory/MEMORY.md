@@ -84,3 +84,4 @@
 - [Camera setup step migration](camera-setup-step-migration.md) — version persisted step keys when reordering steps whose meanings overlap with legacy keys.
 - [Pitch-model grid sentinels](pitch-model-grid-sentinels.md) — preserve the 65×193 grid's finite ±399 off-pitch markers; validate shape and the fixed ±400 domain.
 - [Storage-only recording playback](storage-only-playback.md) — full recordings use Storage play.m3u8; same-origin manifest redirects must use same-origin credentials to avoid leaking cookies to the CDN.
+- [Portable-camera recording path](portable-camera-recording-path.md) — Labs cameras use Replay's direct camera software for full-quality recordings; do not offer router or FTP setup.

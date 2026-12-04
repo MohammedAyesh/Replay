@@ -741,7 +741,7 @@ function AfterStep({ setup }: { setup: KitSetup }) {
   return (
     <Page ar={ar}>
       <Back label={c.back} href="/kit" />
-      <Title title={c.after.title} sub={`${setup.title || c.session.kinds[setup.kind]} · ${(c.locale === "ar" ? setup.pitchNameAr || setup.pitchName : setup.pitchName) ?? ""}`} />
+      <Title title={setup.status === "failed" ? c.after.failedTitle : c.after.title} sub={`${setup.title || c.session.kinds[setup.kind]} · ${(c.locale === "ar" ? setup.pitchNameAr || setup.pitchName : setup.pitchName) ?? ""}`} />
       <div className={cn("mt-5 flex items-center gap-3 rounded-2xl border px-4 py-3.5", good ? "border-turf/50 bg-turf/[0.08]" : bad ? "border-[#FF5A3C]/40 bg-[#FF5A3C]/[0.06]" : "border-line bg-surface")}>
         <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", good ? "bg-turf/15 text-turf" : bad ? "bg-[#FF5A3C]/15 text-[#FF5A3C]" : "bg-raised text-muted-text")}>
           {good ? <Check className="h-[18px] w-[18px]" /> : bad ? <AlertTriangle className="h-[18px] w-[18px]" /> : <Loader2 className="h-[18px] w-[18px] animate-spin" />}
