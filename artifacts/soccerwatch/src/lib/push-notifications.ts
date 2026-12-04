@@ -37,6 +37,50 @@ export function keyBytes(base64url: string): Uint8Array {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
+/** The academy whose route turned this device on (the DELETE route is per academy; the row is per person). */
+const PUSH_ACADEMY_KEY = "replay.push.academyId";
+
+function rememberPushAcademy(academyId: number): void {
+  try { localStorage.setItem(PUSH_ACADEMY_KEY, String(academyId)); } catch { /* storage can be disabled */ }
+}
+
+function rememberedPushAcademy(): number | null {
+  try {
+    const id = Number(localStorage.getItem(PUSH_ACADEMY_KEY));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function forgetPushAcademy(): void {
+  try { localStorage.removeItem(PUSH_ACADEMY_KEY); } catch { /* storage can be disabled */ }
+}
+
+/**
+ * Signing out or deleting the account: stop this device's chat notifications, so the next person
+ * on it doesn't get the last one's messages. Asks the server to forget the subscription (while the
+ * session still works) and unsubscribes the browser. Never throws, and never holds the caller up
+ * longer than `timeoutMs`: signing out must not depend on it.
+ */
+export async function stopPushOnThisDevice(timeoutMs = 1500): Promise<void> {
+  const work = (async () => {
+    if (typeof navigator === "undefined" || !navigator.serviceWorker?.getRegistrations) return;
+    const academyId = rememberedPushAcademy();
+    for (const reg of await navigator.serviceWorker.getRegistrations()) {
+      const sub = await reg.pushManager?.getSubscription().catch(() => null);
+      if (!sub) continue;
+      if (academyId !== null) {
+        await call(path(academyId), { method: "DELETE", body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => undefined);
+      }
+      await sub.unsubscribe().catch(() => false);
+    }
+  })().catch(() => undefined).finally(forgetPushAcademy);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+  clearTimeout(timer);
+}
+
 async function currentSubscription(): Promise<PushSubscription | null> {
   const reg = await siteServiceWorker();
   return reg ? reg.pushManager.getSubscription() : null;
@@ -83,6 +127,7 @@ export function useChatNotifications(academyId: number | null) {
       }
       sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) as BufferSource });
       await call(path(academyId), { method: "POST", body: JSON.stringify({ subscription: sub.toJSON() }) });
+      rememberPushAcademy(academyId);
       setState("on");
     } catch {
       setError("failed");
