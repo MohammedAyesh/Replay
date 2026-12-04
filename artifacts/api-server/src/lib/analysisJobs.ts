@@ -31,6 +31,31 @@ export const STALE_HEARTBEAT_MS = 15 * 60 * 1000;
  */
 export const MAX_ATTEMPTS = 3;
 
+/**
+ * How long a job waits after its worker payload could not be built (first retry; doubles after).
+ */
+export const CLAIM_PREPARE_BACKOFF_MS = 5 * 60 * 1000;
+
+export type ClaimPreparationOutcome =
+  | { action: "requeue"; notBefore: Date; error: string }
+  | { action: "fail"; error: string };
+
+/**
+ * A claimed job whose worker payload could not be built for a reason that is about the job
+ * (no playable rendition, a roster lookup that failed), not a dropped database connection.
+ * Restoring that claim exactly would hand the same oldest job to every claim after it and the
+ * jobs behind it would never run. So the attempt counts, the job waits behind the others, and
+ * at the attempt limit it fails - the same rule as a failure the worker reports.
+ */
+export function claimPreparationOutcome(attempts: number, reason: string, now: Date): ClaimPreparationOutcome {
+  const error = `Could not prepare this job for a worker: ${reason}`.slice(0, 2000);
+  if (attempts >= MAX_ATTEMPTS) {
+    return { action: "fail", error: `${error} Not retrying again after ${attempts} attempts.`.slice(0, 2000) };
+  }
+  const delay = CLAIM_PREPARE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1);
+  return { action: "requeue", notBefore: new Date(now.getTime() + delay), error };
+}
+
 /** How long since a ping before the console should call the workstation offline. */
 export const WORKER_OFFLINE_MS = 3 * 60 * 1000;
 

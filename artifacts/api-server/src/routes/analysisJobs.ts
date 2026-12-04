@@ -42,6 +42,7 @@ import {
   STALE_HEARTBEAT_MS,
   bunnyGuidFromUrl,
   canTransition,
+  claimPreparationOutcome,
   describeSource,
   describeSourceForWorker,
   isWorkerOnline,
@@ -432,11 +433,17 @@ async function sweepStaleJobs(now = new Date()): Promise<void> {
     })
     .from(analysisJobsTable)
     .where(inArray(analysisJobsTable.status, ["claimed", "running"]));
+  // Re-checked in each UPDATE: a worker that reports in between the read above and the write
+  // must keep its job.
+  const stillSilent = and(
+    inArray(analysisJobsTable.status, ["claimed", "running"]),
+    sql`COALESCE(${analysisJobsTable.heartbeatAt}, ${analysisJobsTable.claimedAt}) <= ${new Date(now.getTime() - STALE_HEARTBEAT_MS)}`,
+  );
   for (const job of held) {
     const decision = reclaimDecision(job, now);
     if (decision.action === "leave") continue;
     if (decision.action === "requeue") {
-      await db
+      const [requeued] = await db
         .update(analysisJobsTable)
         .set({
           status: "queued",
@@ -447,14 +454,16 @@ async function sweepStaleJobs(now = new Date()): Promise<void> {
           error: decision.reason,
           updatedAt: now,
         })
-        .where(and(eq(analysisJobsTable.id, job.id), inArray(analysisJobsTable.status, ["claimed", "running"])));
-      logger.warn({ jobId: job.id }, "Analysis job returned to the queue after a silent worker");
+        .where(and(eq(analysisJobsTable.id, job.id), stillSilent))
+        .returning({ id: analysisJobsTable.id });
+      if (requeued) logger.warn({ jobId: job.id }, "Analysis job returned to the queue after a silent worker");
     } else {
-      await db
+      const [failed] = await db
         .update(analysisJobsTable)
         .set({ status: "failed", error: decision.reason, finishedAt: now, updatedAt: now })
-        .where(and(eq(analysisJobsTable.id, job.id), inArray(analysisJobsTable.status, ["claimed", "running"])));
-      logger.error({ jobId: job.id }, "Analysis job failed after repeated silent workers");
+        .where(and(eq(analysisJobsTable.id, job.id), stillSilent))
+        .returning({ id: analysisJobsTable.id });
+      if (failed) logger.error({ jobId: job.id }, "Analysis job failed after repeated silent workers");
     }
   }
 }
@@ -800,11 +809,19 @@ async function adminSetStatus(
     res.status(409).json({ error: `An analysis job that is ${job.status} cannot be set to ${next}.` });
     return;
   }
+  // Only from the status checked above: a worker that finished or failed the job in between
+  // must not be overwritten.
   const [updated] = await db
     .update(analysisJobsTable)
     .set({ status: next, updatedAt: new Date(), ...extra })
-    .where(eq(analysisJobsTable.id, id))
+    .where(and(eq(analysisJobsTable.id, id), eq(analysisJobsTable.status, job.status)))
     .returning();
+  if (!updated) {
+    res.status(409).json({
+      error: `The analysis job changed while it was being set to ${next}. Reload and try again.`,
+    });
+    return;
+  }
   const [view] = await viewJobs([updated]);
   res.json(view);
 }
@@ -999,23 +1016,48 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
     });
   } catch (error) {
     if (claimed) {
+      // A dropped database connection says nothing about the job: put the claim back exactly.
+      // Anything else is about the job itself, and restoring it exactly would hand the same
+      // oldest job to every later claim and block the whole queue; that attempt counts instead.
+      const preparation = isTransientConnectionError(error)
+        ? null
+        : claimPreparationOutcome(
+          claimed.attempts,
+          error instanceof Error ? error.message : String(error),
+          now,
+        );
+      const restore = preparation === null
+        ? {
+            status: "queued" as const,
+            workerId: null,
+            attempts: sql`GREATEST(${analysisJobsTable.attempts} - 1, 0)`,
+            claimedAt: null,
+            startedAt: null,
+            heartbeatAt: null,
+            notBefore: claimed.previousNotBefore,
+            error: claimed.previousError,
+            updatedAt: claimed.previousUpdatedAt,
+          }
+        : preparation.action === "requeue"
+          ? {
+              status: "queued" as const,
+              workerId: null,
+              claimedAt: null,
+              startedAt: null,
+              heartbeatAt: null,
+              stage: null,
+              notBefore: preparation.notBefore,
+              error: preparation.error,
+              updatedAt: new Date(),
+            }
+          : { status: "failed" as const, error: preparation.error, finishedAt: new Date(), updatedAt: new Date() };
       let rollbackError: unknown;
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           await db.transaction(async (tx) => {
             await tx
               .update(analysisJobsTable)
-              .set({
-                status: "queued",
-                workerId: null,
-                attempts: sql`GREATEST(${analysisJobsTable.attempts} - 1, 0)`,
-                claimedAt: null,
-                startedAt: null,
-                heartbeatAt: null,
-                notBefore: claimed!.previousNotBefore,
-                error: claimed!.previousError,
-                updatedAt: claimed!.previousUpdatedAt,
-              })
+              .set(restore)
               .where(and(
                 eq(analysisJobsTable.id, claimed!.id),
                 eq(analysisJobsTable.status, "claimed"),
@@ -1044,6 +1086,14 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
           }
           break;
         }
+      }
+      if (preparation && !rollbackError) {
+        logger.warn(
+          { jobId: claimed.id, workerId, attempts: claimed.attempts, outcome: preparation.action },
+          preparation.action === "fail"
+            ? "Analysis job failed: its worker payload could not be built"
+            : "Analysis job put back with a delay: its worker payload could not be built",
+        );
       }
       const failure = rollbackError
         ? new AggregateError([error, rollbackError], "Claim response failed and job rollback could not be confirmed")
@@ -1255,8 +1305,26 @@ router.post("/worker/analysis/:id/heartbeat", async (req, res): Promise<void> =>
         heartbeatAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(analysisJobsTable.id, id))
+      .where(and(
+        eq(analysisJobsTable.id, id),
+        eq(analysisJobsTable.workerId, workerId),
+        inArray(analysisJobsTable.status, ["claimed", "running"]),
+      ))
       .returning();
+    if (!updated) {
+      // Cancelled, finished or reclaimed between the read above and this write: the same
+      // "stop" answer, and the job keeps the status it was given.
+      const [current] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, id));
+      const status = current?.status ?? job.status;
+      res.json({
+        job: { id, status },
+        stop: true,
+        reason: current && current.workerId !== workerId
+          ? "Another worker holds this job now."
+          : `The job is ${status}.`,
+      });
+      return;
+    }
     await db
       .update(analysisWorkersTable)
       .set({ lastSeenAt: new Date(), status: "busy", currentJobId: id })
@@ -1421,8 +1489,19 @@ router.post("/worker/analysis/:id/complete", async (req, res): Promise<void> => 
   const [updated] = await db
     .update(analysisJobsTable)
     .set({ status: "succeeded", progress: 100, stage: "done", finishedAt: now, heartbeatAt: now, updatedAt: now, error: null })
-    .where(eq(analysisJobsTable.id, id))
+    .where(and(
+      eq(analysisJobsTable.id, id),
+      eq(analysisJobsTable.workerId, workerId),
+      inArray(analysisJobsTable.status, ["claimed", "running"]),
+    ))
     .returning();
+  if (!updated) {
+    // Cancelled or reclaimed since the read above.
+    const current = await jobHeldBy(id, workerId);
+    if (!current) { res.status(404).json({ error: "This worker does not hold that job" }); return; }
+    res.status(409).json({ error: `A job that is ${current.status} cannot be completed.` });
+    return;
+  }
   await db
     .update(analysisWorkersTable)
     .set({ lastSeenAt: now, status: "idle", currentJobId: null })
@@ -1469,8 +1548,19 @@ router.post("/worker/analysis/:id/fail", async (req, res): Promise<void> => {
     .set(retry
       ? { status: "queued", workerId: null, claimedAt: null, heartbeatAt: null, stage: null, error: message, updatedAt: now, ...retryFields }
       : { status: "failed", error: message, finishedAt: now, updatedAt: now, ...retryFields })
-    .where(eq(analysisJobsTable.id, id))
+    .where(and(
+      eq(analysisJobsTable.id, id),
+      eq(analysisJobsTable.workerId, workerId),
+      inArray(analysisJobsTable.status, ACTIVE_STATUSES),
+    ))
     .returning();
+  if (!updated) {
+    // Cancelled, finished or reclaimed since the read above: report it as it is now.
+    const current = await jobHeldBy(id, workerId);
+    if (!current) { res.status(404).json({ error: "This worker does not hold that job" }); return; }
+    res.json({ ok: true, job: { id: current.id, status: current.status } });
+    return;
+  }
   await db
     .update(analysisWorkersTable)
     .set({ lastSeenAt: now, status: "idle", currentJobId: null })
