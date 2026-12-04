@@ -28,6 +28,7 @@ vi.mock("../lib/bunny", async (importOriginal) => ({
 
 import { deleteClerkUserAccount, getLocalAccountUserId } from "../lib/clerkUserBridge";
 import { DELETED_PLAYER_EMAIL } from "../lib/accountDeletion";
+import { logger } from "../lib/logger";
 
 const mockedDeleteClerkUser = vi.mocked(deleteClerkUserAccount);
 const mockedGetLocalAccountUserId = vi.mocked(getLocalAccountUserId);
@@ -106,21 +107,28 @@ describe("account deletion and academies", () => {
     expect(kept?.createdBy).toBe(placeholder.id);
   });
 
-  it("refuses to let the last owner of an academy delete their account", async () => {
+  it("lets the last owner of an academy delete their account, keeps the academy's announcements and warns", async () => {
     const owner = await createUser("last-owner");
     const academyId = await createAcademy("Last owner");
     await db.insert(academyMembersTable).values({ userId: owner, academyId, role: "owner" });
     await db.insert(academyAnnouncementsTable).values({ academyId, title: "Welcome", body: "Hello", createdBy: owner });
+    const warn = vi.spyOn(logger, "warn");
 
-    mockedGetLocalAccountUserId.mockResolvedValue(owner);
-    const response = await request(app).delete("/api/account").expect(409);
+    try {
+      mockedGetLocalAccountUserId.mockResolvedValue(owner);
+      await request(app).delete("/api/account").expect(200);
 
-    expect(response.body.reason).toBe("academy_owner");
-    expect(response.body.error).toMatch(/owner/i);
-    expect(mockedDeleteClerkUser).not.toHaveBeenCalled();
-    expect(await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.id, owner))).toHaveLength(1);
-    expect(await db.select({ id: academyAnnouncementsTable.id }).from(academyAnnouncementsTable)
-      .where(eq(academyAnnouncementsTable.academyId, academyId))).toHaveLength(1);
+      expect(mockedDeleteClerkUser).toHaveBeenCalledOnce();
+      expect(await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.id, owner))).toHaveLength(0);
+      expect(await db.select({ id: academyAnnouncementsTable.id }).from(academyAnnouncementsTable)
+        .where(eq(academyAnnouncementsTable.academyId, academyId))).toHaveLength(1);
+      const lastOwnerWarning = warn.mock.calls.find(([fields]) =>
+        Array.isArray((fields as { academies?: unknown }).academies));
+      expect(lastOwnerWarning?.[0]).toMatchObject({ userId: owner, academies: [{ id: academyId, name: `Last owner ${TAG}` }] });
+      expect(String(lastOwnerWarning?.[1])).toMatch(/last owner/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("lets an owner go when another owner keeps the academy", async () => {

@@ -1,8 +1,10 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { Readable } from "node:stream";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import {
   academyMembersTable,
+  academyPlayerGuardiansTable,
+  academyPlayersTable,
   db,
   fieldOwnersTable,
   userClipsTable,
@@ -16,7 +18,7 @@ import {
 } from "@workspace/api-zod";
 import { getLocalUserRecord, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { LIVE_CAMERA_UPSTREAM, liveCameraAlias, varCdnUrl } from "../lib/liveCameras";
-import { isPlaying, loadRoomByCode, matchPhase, matchWindow, normalizeCode, rosterFor } from "../lib/matchRooms";
+import { loadRoomByCode, matchPhase, matchWindow, normalizeCode, rosterFor } from "../lib/matchRooms";
 import { logger } from "../lib/logger";
 import { controlFetch, controlResponse } from "./contabo";
 import { pipeLiveSegment, rewriteLivePlaylist } from "../lib/liveHlsProxy";
@@ -136,10 +138,10 @@ const VAR_ACCESS_CACHE_MS = 30_000;
 const varAccessCache = new Map<string, number>();
 
 /**
- * The VAR feed is the match itself, so it gets the access the other VAR paths use
- * (early play, the owner's VAR): an academy session is for that academy's members;
- * any other booking for its captain, its "in" players, whoever booked it and the
- * field's owners. Admins always. A room code alone is not enough.
+ * The VAR feed is the match itself, so a room code alone is not enough. It is for
+ * the match's people: anyone on the room's roster (any RSVP), its captain, whoever
+ * booked it, the field's owners and admins; for an academy session also that
+ * academy's staff, its active players and their guardians.
  */
 async function canWatchMatchVar(ctx: MatchLiveContext, viewer: LiveViewer | null): Promise<boolean> {
   if (!viewer) return false;
@@ -148,28 +150,36 @@ async function canWatchMatchVar(ctx: MatchLiveContext, viewer: LiveViewer | null
   const cachedUntil = varAccessCache.get(key);
   if (cachedUntil !== undefined && cachedUntil > Date.now()) return true;
 
-  let allowed = false;
-  if (ctx.request.academyId !== null) {
-    if (!viewer.isGuest) {
-      const [member] = await db.select({ id: academyMembersTable.id }).from(academyMembersTable).where(and(
-        eq(academyMembersTable.academyId, ctx.request.academyId),
-        eq(academyMembersTable.userId, viewer.id),
-      )).limit(1);
-      allowed = Boolean(member);
-    }
-  } else if (ctx.room.captainUserId === viewer.id || ctx.request.requestedBy === viewer.id) {
-    allowed = true;
-  } else {
+  let allowed = ctx.room.captainUserId === viewer.id || ctx.request.requestedBy === viewer.id;
+  if (!allowed) {
     const roster = await rosterFor(ctx.room.id);
-    if (isPlaying(roster.find((player) => player.userId === viewer.id))) {
-      allowed = true;
-    } else {
-      const [owner] = await db.select({ id: fieldOwnersTable.id }).from(fieldOwnersTable).where(and(
-        eq(fieldOwnersTable.fieldId, ctx.room.fieldId),
-        eq(fieldOwnersTable.userId, viewer.id),
+    allowed = roster.some((player) => player.userId === viewer.id);
+  }
+  if (!allowed) {
+    const [owner] = await db.select({ id: fieldOwnersTable.id }).from(fieldOwnersTable).where(and(
+      eq(fieldOwnersTable.fieldId, ctx.room.fieldId),
+      eq(fieldOwnersTable.userId, viewer.id),
+    )).limit(1);
+    allowed = Boolean(owner);
+  }
+  const academyId = ctx.request.academyId;
+  if (!allowed && academyId !== null) {
+    const [member] = await db.select({ id: academyMembersTable.id }).from(academyMembersTable).where(and(
+      eq(academyMembersTable.academyId, academyId),
+      eq(academyMembersTable.userId, viewer.id),
+    )).limit(1);
+    allowed = Boolean(member);
+  }
+  if (!allowed && academyId !== null) {
+    // The academy's families: an active player's own account or a guardian of one.
+    const [family] = await db.select({ id: academyPlayersTable.id }).from(academyPlayersTable)
+      .leftJoin(academyPlayerGuardiansTable, eq(academyPlayerGuardiansTable.playerId, academyPlayersTable.id))
+      .where(and(
+        eq(academyPlayersTable.academyId, academyId),
+        eq(academyPlayersTable.isActive, true),
+        or(eq(academyPlayersTable.userId, viewer.id), eq(academyPlayerGuardiansTable.userId, viewer.id)),
       )).limit(1);
-      allowed = Boolean(owner);
-    }
+    allowed = Boolean(family);
   }
   if (allowed) {
     const now = Date.now();

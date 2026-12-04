@@ -5,6 +5,8 @@ import {
   db,
   academiesTable,
   academyMembersTable,
+  academyPlayerGuardiansTable,
+  academyPlayersTable,
   fieldsTable,
   footageRequestsTable,
   matchPlayersTable,
@@ -376,6 +378,8 @@ describe("match VAR is only for the match's people", () => {
   let strangerId: number;
   let playerId: number;
   let coachId: number;
+  let guardianId: number;
+  let pupilId: number;
   let academyId: number;
 
   function mockVps1() {
@@ -391,28 +395,40 @@ describe("match VAR is only for the match's people", () => {
     ));
   }
 
+  async function statusFor(viewerId: number): Promise<number> {
+    resetMatchLiveRateLimits();
+    return (await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(viewerId))).status;
+  }
+
   beforeAll(async () => {
     const rows = await db.insert(usersTable).values([
       { name: `Stranger ${TAG}`, email: `stranger_${TAG}@test.local`, isGuest: false, profileComplete: true },
       { name: `Player ${TAG}`, email: `player_${TAG}@test.local`, isGuest: false, profileComplete: true },
       { name: `Coach ${TAG}`, email: `coach_${TAG}@test.local`, isGuest: false, profileComplete: true },
+      { name: `Guardian ${TAG}`, email: `guardian_${TAG}@test.local`, isGuest: false, profileComplete: true },
+      { name: `Pupil ${TAG}`, email: `pupil_${TAG}@test.local`, isGuest: false, profileComplete: true },
     ]).returning({ id: usersTable.id });
-    [strangerId, playerId, coachId] = rows.map((row) => row.id);
+    [strangerId, playerId, coachId, guardianId, pupilId] = rows.map((row) => row.id);
     const [room] = await db.select({ id: matchRoomsTable.id }).from(matchRoomsTable)
       .where(eq(matchRoomsTable.footageRequestId, requestId));
+    // Not "in": the roster gives access whatever the RSVP.
     await db.insert(matchPlayersTable).values({
-      matchId: room.id, userId: playerId, displayName: "Player", inviteToken: `tok_${TAG}`, rsvp: "in",
+      matchId: room.id, userId: playerId, displayName: "Player", inviteToken: `tok_${TAG}`, rsvp: "maybe",
     });
     const [academy] = await db.insert(academiesTable).values({ name: `VAR academy ${TAG}`, fieldId })
       .returning({ id: academiesTable.id });
     academyId = academy.id;
     await db.insert(academyMembersTable).values({ userId: coachId, academyId, role: "coach" });
+    const [child] = await db.insert(academyPlayersTable).values({ academyId, name: "Child" })
+      .returning({ id: academyPlayersTable.id });
+    await db.insert(academyPlayerGuardiansTable).values({ playerId: child.id, userId: guardianId, addedBy: "owner" });
+    await db.insert(academyPlayersTable).values({ academyId, name: "Pupil", userId: pupilId });
   });
 
   afterAll(async () => {
     await db.update(footageRequestsTable).set({ academyId: null }).where(eq(footageRequestsTable.id, requestId));
     if (academyId) await db.delete(academiesTable).where(eq(academiesTable.id, academyId));
-    await db.delete(usersTable).where(inArray(usersTable.id, [strangerId, playerId, coachId]));
+    await db.delete(usersTable).where(inArray(usersTable.id, [strangerId, playerId, coachId, guardianId, pupilId]));
   });
 
   it("refuses the live status, playlist, segments and live clips to a signed-out or unrelated viewer", async () => {
@@ -436,21 +452,26 @@ describe("match VAR is only for the match's people", () => {
     expect(controlFetch).not.toHaveBeenCalled();
   });
 
-  it("serves an \"in\" player of the match", async () => {
+  it("serves anyone on the room's roster, whatever their RSVP", async () => {
     mockVps1();
     const res = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(playerId)).expect(200);
     expect(res.body.cdnUrl).toBe(cdnUrl);
     await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`).set("x-test-user", String(playerId)).expect(200);
   });
 
-  it("keeps an academy session to that academy's members", async () => {
+  it("serves an academy session to the academy's staff, players and guardians, and the room's roster", async () => {
     mockVps1();
     await db.update(footageRequestsTable).set({ academyId }).where(eq(footageRequestsTable.id, requestId));
     try {
-      expect((await request(app).get(`/api/matches/${matchCode}/live/status`)
-        .set("x-test-user", String(playerId))).status).toBe(403);
-      const coach = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(coachId)).expect(200);
-      expect(coach.body.cdnUrl).toBe(cdnUrl);
+      expect(await statusFor(strangerId)).toBe(403);
+      expect(await statusFor(coachId)).toBe(200);
+      expect(await statusFor(guardianId)).toBe(200);
+      expect(await statusFor(pupilId)).toBe(200);
+      expect(await statusFor(playerId)).toBe(200);
+      // Those links give nothing on another booking.
+      await db.update(footageRequestsTable).set({ academyId: null }).where(eq(footageRequestsTable.id, requestId));
+      expect(await statusFor(guardianId)).toBe(403);
+      expect(await statusFor(coachId)).toBe(403);
     } finally {
       await db.update(footageRequestsTable).set({ academyId: null }).where(eq(footageRequestsTable.id, requestId));
     }

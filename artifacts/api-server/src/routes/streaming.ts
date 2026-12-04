@@ -68,6 +68,7 @@ async function authorizeCamera(
   camValue: unknown,
   context: AccessContext,
   res: Response,
+  action: "start" | "stop",
 ): Promise<string | null> {
   const camera = parseLiveCamera(typeof camValue === "string" ? camValue : undefined);
   if (!camera) {
@@ -118,9 +119,10 @@ async function authorizeCamera(
       res.status(403).json({ error: "Camera does not belong to this match" });
       return null;
     }
-    // A match code controls the camera only for that match's own slot: never an
-    // old match's (someone else's booking is on the camera now) or a far-future one.
-    if (!isCurrentStreamingSlot(ctx.request)) {
+    // A match code starts a stream only in that match's own slot: never for an
+    // old match (someone else's booking is on the camera now) or a far-future one.
+    // Stopping stays possible after the window, so a stream that overran can be ended.
+    if (action === "start" && !isCurrentStreamingSlot(ctx.request)) {
       res.status(409).json({ error: "Streaming is only available during this match" });
       return null;
     }
@@ -274,7 +276,7 @@ router.post("/live/rtmp/start/:cam", async (req, res): Promise<void> => {
     return;
   }
 
-  const camera = await authorizeCamera(user, req.params.cam, { fieldId, matchCode }, res);
+  const camera = await authorizeCamera(user, req.params.cam, { fieldId, matchCode }, res, "start");
   if (!camera) return;
   if (missingControlConfig(res)) return;
 
@@ -311,7 +313,7 @@ router.post("/live/rtmp/stop/:cam", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid RTMP stop request" });
     return;
   }
-  const camera = await authorizeCamera(user, req.params.cam, parsed.data, res);
+  const camera = await authorizeCamera(user, req.params.cam, parsed.data, res, "stop");
   if (!camera) return;
   if (missingControlConfig(res)) return;
 

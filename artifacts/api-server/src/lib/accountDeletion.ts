@@ -1,6 +1,7 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
+  academiesTable,
   academyAnnouncementsTable,
   academyMembersTable,
   adClicksTable,
@@ -38,7 +39,6 @@ export type AccountDeletionResult =
   | { status: "active_footage"; activeFootageRequests: number }
   | { status: "admin" }
   | { status: "field_owner" }
-  | { status: "academy_owner" }
   | { status: "last_admin" }
   | { status: "clerk_failure" }
   | { status: "database_failure" };
@@ -94,6 +94,7 @@ async function deleteUserAccountNow(
     avatarPath: string | null;
   } | undefined;
   let activeRequests: { id: number }[];
+  let orphanedAcademies: Array<{ id: number; name: string }> = [];
 
   try {
     [user] = await db
@@ -121,24 +122,29 @@ async function deleteUserAccountNow(
         .where(eq(fieldOwnersTable.userId, userId))
         .limit(1);
       if (fieldOwnership) return { status: "field_owner" };
-      // An academy must keep an owner: the last one hands it on before leaving.
-      const ownedAcademies = await db
+    }
+
+    // Deleting an account is never blocked by academy ownership (there is no
+    // owner transfer yet), but an academy left without an owner is logged so an
+    // admin can assign one.
+    const ownedAcademies = await db
+      .select({ academyId: academyMembersTable.academyId, name: academiesTable.name })
+      .from(academyMembersTable)
+      .innerJoin(academiesTable, eq(academiesTable.id, academyMembersTable.academyId))
+      .where(and(eq(academyMembersTable.userId, userId), eq(academyMembersTable.role, "owner")));
+    if (ownedAcademies.length > 0) {
+      const otherOwners = await db
         .select({ academyId: academyMembersTable.academyId })
         .from(academyMembersTable)
-        .where(and(eq(academyMembersTable.userId, userId), eq(academyMembersTable.role, "owner")));
-      if (ownedAcademies.length > 0) {
-        const academyIds = [...new Set(ownedAcademies.map((row) => row.academyId))];
-        const otherOwners = await db
-          .select({ academyId: academyMembersTable.academyId })
-          .from(academyMembersTable)
-          .where(and(
-            inArray(academyMembersTable.academyId, academyIds),
-            eq(academyMembersTable.role, "owner"),
-            ne(academyMembersTable.userId, userId),
-          ));
-        const kept = new Set(otherOwners.map((row) => row.academyId));
-        if (academyIds.some((id) => !kept.has(id))) return { status: "academy_owner" };
-      }
+        .where(and(
+          inArray(academyMembersTable.academyId, ownedAcademies.map((row) => row.academyId)),
+          eq(academyMembersTable.role, "owner"),
+          ne(academyMembersTable.userId, userId),
+        ));
+      const kept = new Set(otherOwners.map((row) => row.academyId));
+      orphanedAcademies = ownedAcademies
+        .filter((row) => !kept.has(row.academyId))
+        .map((row) => ({ id: row.academyId, name: row.name }));
     }
 
     activeRequests = await db
@@ -381,6 +387,13 @@ async function deleteUserAccountNow(
     }
   });
 
+  if (orphanedAcademies.length > 0) {
+    logger.warn(
+      { userId, actor, academies: orphanedAcademies },
+      `Deleted account was the last owner of ${orphanedAcademies.map((a) => `academy ${a.id} "${a.name}"`).join(", ")}; an admin must assign a new owner`,
+    );
+  }
+
   return { status: "deleted" };
 }
 
@@ -431,14 +444,6 @@ export function accountDeletionHttpResponse(result: AccountDeletionResult): {
       return { statusCode: 403, body: { error: "Admins cannot delete their own account here", reason: "admin" } };
     case "field_owner":
       return { statusCode: 409, body: { error: "Field ownership must be transferred first", reason: "field_owner" } };
-    case "academy_owner":
-      return {
-        statusCode: 409,
-        body: {
-          error: "You are the only owner of an academy. Make someone else its owner before deleting your account.",
-          reason: "academy_owner",
-        },
-      };
     case "last_admin":
       return { statusCode: 409, body: { error: "The last active administrator cannot be deleted", reason: "last_admin" } };
     case "clerk_failure":

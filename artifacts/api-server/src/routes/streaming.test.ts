@@ -205,7 +205,7 @@ describe("RTMP streaming routes", () => {
     expect(timeoutMs).toBe(15_000);
   });
 
-  it("lets a captain start and stop the stream by match code only during that match's slot", async () => {
+  it("lets a captain start a stream by match code only in that match's slot, and stop it any time", async () => {
     mockControlFetch.mockResolvedValue(controlResult({ cam: "camera1", state: "starting" }));
     const captain = { id: 2, isAdmin: false, isGuest: false };
     const start = () => request(appFor(captain))
@@ -218,11 +218,12 @@ describe("RTMP streaming routes", () => {
     expect((await start()).status).toBe(200);
     expect(mockLoadRoomByCode).toHaveBeenCalledWith("ABC123");
 
-    // An old match: someone else's booking may be on the camera now.
+    // An old match: someone else's booking may be on the camera now, so no new
+    // stream; but a stream that overran the window can still be stopped.
     for (const phase of ["processing", "ready", "expired", "cancelled", "failed"]) {
       mockMatchPhase.mockReturnValue(phase);
       expect((await start()).status, phase).toBe(409);
-      expect((await stop()).status, phase).toBe(409);
+      expect((await stop()).status, phase).toBe(200);
     }
 
     // Upcoming: only shortly before kick-off.
@@ -233,7 +234,9 @@ describe("RTMP streaming routes", () => {
     expect((await start()).status).toBe(200);
     expect((await stop()).status).toBe(200);
 
-    expect(mockControlFetch).toHaveBeenCalledTimes(3);
+    // 2 starts and 6 stops reached vps1; the 6 refused starts did not.
+    expect(mockControlFetch).toHaveBeenCalledTimes(8);
+    expect(mockControlFetch.mock.calls.filter(([path]) => String(path).startsWith("/live/rtmp/start/"))).toHaveLength(2);
   });
 
   it("reports a third camera's stream status instead of failing on it", async () => {
