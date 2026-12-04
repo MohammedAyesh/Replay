@@ -184,6 +184,15 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
   if (setup.footageRequestId) {
     [request] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId));
   }
+  if (
+    request?.status === "cancelled" && setup.stoppedAt && setup.startLocal
+    && setup.endsAt && setup.stoppedAt.getTime() < setup.endsAt.getTime()
+  ) {
+    // Stopped early on the original booking (Stop couldn't confirm its cancel and kept it), and
+    // the cancel reached vps1 after all: pull the played part, as a successful Stop does.
+    const moved = await pullPlayedAfterLateCancel(setup, request, now);
+    if (moved) return moved;
+  }
   let next: CameraSetup["status"] | null = null;
   if (request?.status === "failed" || request?.status === "cancelled") next = "failed";
   else if (request && (request.status === "ready" || request.status === "partial")) next = statusAfterFootage(setup);
@@ -194,6 +203,69 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
     .where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.status, "recording")))
     .returning();
   return row ?? setup;
+}
+
+/**
+ * Stop couldn't confirm its cancel and kept the booking (stopSetupRecording), but vps1 did cancel
+ * it. Book the past-window pull for the played minutes (capped at the booked ones) and relink the
+ * game, exactly as a successful Stop does. Exactly once: the relink happens under a row lock and
+ * only while the game still points at the cancelled booking, so a second sync tick finds the new
+ * pull and does nothing. Returns null when there is nothing to pull from (no kit): the game fails.
+ */
+async function pullPlayedAfterLateCancel(setup: CameraSetup, cancelled: FootageRequest, now: Date): Promise<CameraSetup | null> {
+  const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, setup.kitId));
+  if (!kit || !setup.stoppedAt || !setup.startLocal) return null;
+  const start = wallMinutes(setup.startLocal);
+  const booked = setup.endLocal ? wallMinutes(setup.endLocal) - start : Number.NaN;
+  const played = Math.min(
+    wallMinutes(ammanLocal(setup.stoppedAt)) - start,
+    Number.isFinite(booked) && booked > 0 ? booked : Number.POSITIVE_INFINITY,
+  );
+  const stillOnCancelled = and(
+    eq(cameraSetupsTable.id, setup.id),
+    eq(cameraSetupsTable.status, "recording"),
+    eq(cameraSetupsTable.footageRequestId, cancelled.id),
+  );
+  if (!Number.isFinite(played) || played < MIN_RECORDING_MINUTES) {
+    // Too short to pull, as on Stop.
+    const [row] = await db.update(cameraSetupsTable).set({ status: "cancelled", updatedAt: now }).where(stillOnCancelled).returning();
+    return row ?? (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
+  }
+  const fieldId = await ensureKitField(kit);
+  const endLocal = wallFromMinutes(start + played);
+  const pull = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(cameraSetupsTable).where(stillOnCancelled).for("update");
+    if (!locked) return null; // another sync tick already moved it
+    const [queued] = await tx.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: kit.cameraId,
+      requestedBy: cancelled.requestedBy,
+      startLocal: setup.startLocal!,
+      endLocal,
+      requestedSeconds: played * 60,
+      rateFils: 0,
+      academyId: setup.academyId ?? null,
+      billableHours: 0,
+      amountFils: 0,
+      status: "queued",
+    }).returning();
+    // Link the pull first: the camera job reads the game's analyse choice through it.
+    await tx.update(cameraSetupsTable).set({ footageRequestId: queued.id, endLocal, endsAt: setup.stoppedAt, updatedAt: now })
+      .where(eq(cameraSetupsTable.id, setup.id));
+    return queued;
+  });
+  if (!pull) return (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
+  logger.info({ setupId: setup.id, cancelledRequestId: cancelled.id, pullRequestId: pull.id, played }, "Stopped game's booking was cancelled late; pulling the played part");
+  await startCameraJob(pull, kit.cameraId);
+  const [started] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+  const failed = !started || started.status === "failed";
+  const [row] = await db.update(cameraSetupsTable).set({
+    status: failed ? "failed" : "recording",
+    reviewNote: failed ? (started?.message ?? "The camera didn't answer.") : null,
+    updatedAt: now,
+  }).where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.footageRequestId, pull.id), eq(cameraSetupsTable.status, "recording")))
+    .returning();
+  return row ?? (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
 }
 
 /** The game (set-up) a footage request was made for, if any. */

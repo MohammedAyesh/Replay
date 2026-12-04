@@ -1046,6 +1046,77 @@ describe("Stop, measure again and the measuring queue", () => {
     expect(game.stoppedAt).toBeInstanceOf(Date);
   });
 
+  it("pulls the played part once when a Stop's timed-out cancel turns out to have worked, and keeps it private", async () => {
+    const { ensureKitField } = await import("../lib/cameraKits");
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const VIDEO = "efefefef-3333-4333-8333-333333333333";
+    const [personal] = await db.insert(cameraKitsTable).values({
+      name: `Late cancel kit ${tag}`, cameraId: "camera33", token: `stop-kit-l-${tag}`, ownerUserId: strangerId, claimedAt: at(-600),
+    }).returning();
+    const fieldId = await ensureKitField(personal);
+    const started = at(-20);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + 60);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId, cameraId: personal.cameraId, requestedBy: strangerId, startLocal, endLocal,
+      requestedSeconds: 3600, status: "recording", vpsJobId: `stop-job-l-${tag}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: personal.id, mastHeightM: 5, placeName: "Late park", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + 60 * 60_000), startLocal, endLocal, footageRequestId: booking.id,
+    }).returning();
+    const fieldRequests = async () => db.select().from(footageRequestsTable).where(eq(footageRequestsTable.fieldId, fieldId));
+
+    // The cancel times out: Stop answers normally and keeps the booking.
+    control.respond = (_path, opts) => {
+      if (opts.method === "DELETE") throw new Error("The operation was aborted due to timeout");
+      return undefined;
+    };
+    const stopped = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(strangerId)).expect(200);
+    expect(stopped.body.setup).toMatchObject({ status: "recording", footage: { id: booking.id } });
+
+    // vps1 did cancel it: the next refresh of the booking says so.
+    control.respond = (path, opts) => path === `/record-hq/camera33/${booking.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "cancelled", message: "Cancelled" } }
+      : undefined;
+    await refreshOwnerRequest((await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id)))[0], "camera33");
+    expect((await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id)))[0].status).toBe("cancelled");
+    control.respond = null;
+
+    // Several sync ticks, two at once: exactly one played-part pull is booked and started.
+    const before = control.calls.length;
+    await Promise.all([
+      request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200),
+      request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200),
+    ]);
+    const third = await request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200);
+    const pulls = (await fieldRequests()).filter((row) => row.id !== booking.id);
+    expect(pulls).toHaveLength(1);
+    const [pull] = pulls;
+    expect(pull).toMatchObject({ startLocal, requestedSeconds: 20 * 60, academyId: null });
+    expect(control.calls.slice(before).filter((c) => c.method === "POST" && c.path.startsWith("/record-hq/camera33"))).toHaveLength(1);
+    expect(third.body.setup).toMatchObject({ status: "recording", footage: { id: pull.id } });
+    const [game] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(game.endsAt?.getTime()).toBe(game.stoppedAt?.getTime());
+
+    // The pull lands as the game's private footage.
+    const [pullRow] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+    expect(pullRow.vpsJobId).toBeTruthy();
+    control.respond = (path, opts) => path === `/record-hq/camera33/${pullRow.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "done", videoId: VIDEO } }
+      : undefined;
+    await refreshOwnerRequest(pullRow, "camera33");
+    const [done] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+    expect(done).toMatchObject({ status: "ready", videoId: VIDEO, shareToken: null, shareRevoked: true });
+    const [recording] = await db.select().from(recordingsTable).where(like(recordingsTable.videoUrl, `%/${VIDEO}/%`));
+    expect(recording.isVisible).toBe(false);
+    const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
+    expect(await canViewRecording(asReq(strangerId), recording.id)).toBe(true);
+    expect(await canViewRecording(asReq(coachId), recording.id)).toBe(false);
+    const [finished] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(finished).toMatchObject({ status: "measuring", footageRequestId: pull.id });
+  });
+
   it("won't measure again a game that isn't analysed", async () => {
     const [game] = await db.insert(cameraSetupsTable).values({
       kitId: kit.id, academyId, mastHeightM: 5, placeName: "No analysis", status: "approved", analyse: false,
