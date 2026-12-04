@@ -22,9 +22,9 @@ mkdir -p "$STAGE/lenses"
 
 # source (in the repo) | staged name | md5 tested (LF)
 SRC=(
-  "portable-kit/kit_api.py|kit_api.py|ea13efd0269b7fba3b567a3e60f785d6"
-  "portable-kit/linkpull.py|linkpull.py|730d28609d933da0ad27d7edd2b4d3fe"
-  "vps1-pull/sdpull_cli_job.py|sdpull_cli_job.py|231d2ec79e1cc96459cc882c9159cf19"
+  "portable-kit/kit_api.py|kit_api.py|8358b7366c8c68f100d28ac0189e86bc"
+  "portable-kit/linkpull.py|linkpull.py|63eabba59fd683d9a65d30fa8ad5811f"
+  "vps1-pull/sdpull_cli_job.py|sdpull_cli_job.py|c04f6e0f6d7e0b8aa41125093de2c604"
   "vps1-pull/scheduled_pull.py|scheduled_pull.py|808d7801bf4ff2853fdda9680cf9bf30"
   "onboard/onboard_model.py|onboard_model.py|daa453d93c05adcc5146328ff5db1665"
   "onboard/pitch_fit.py|pitch_fit.py|812ba1a53539e497e4aeda7232be0053"

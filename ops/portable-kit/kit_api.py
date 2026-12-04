@@ -410,14 +410,50 @@ def _write_kits(fn):
         return out
 
 
+def _merge_kitpass(path, fields):
+    """Merge fields into a kitpass JSON (0600, atomic). provision.py keeps the camera's uid, link, Wi-Fi and claim
+    token in the same file: never write it from scratch."""
+    try:
+        cur = json.load(open(path))
+        if not isinstance(cur, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        cur = {}
+    except (OSError, ValueError):
+        raise HTTPException(500, "%s is unreadable: not overwriting it" % os.path.basename(path))
+    cur.update(fields)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cur, f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def _try_login(host, user, password):
+    """One login with these details, logged out at once. 409 when the camera refuses them; a camera that does not
+    answer is not a reason to refuse (it may be off), so that passes."""
+    try:
+        r = _call(host, "Login", {"User": {"Version": "0", "userName": user, "password": password}})
+    except Exception:
+        return False
+    if r.get("code") != 0:
+        raise HTTPException(409, "The camera refused that password.")
+    try:
+        _call(host, "Logout", {}, token=r["value"]["Token"]["name"])
+    except Exception:
+        pass
+    return True
+
+
 @router.post("/kit/{cam}/register")
 def kit_register(cam: str, body: dict = Body(...), x_api_key: str = Header(None)):
     """Remember a camera someone set up in the Reolink app: its UID and password.
 
     vps1 reaches it through Reolink's cloud by UID (kit_preview.py). The password goes to
-    /etc/replay/kitpass/<cam>.json (0600), never to kits.json, argv or a log. Replay's own
-    cameras (cam1-cam3) can't be overwritten from here. A camera already provisioned on a
-    Replay link stays on its link (2026-12-04): only its password changes, and only for its UID.
+    /etc/replay/kitpass/<cam>.json (0600), never to kits.json, argv or a log, MERGED into what is
+    there (provision.py keeps the uid, link, Wi-Fi and claim token in the same file). Where vps1 has
+    an HTTP route to the camera, the new password is tried with a login (logged out) before it is
+    saved. Replay's own cameras (cam1-cam3) can't be overwritten from here. A camera on a Replay
+    link (2026-12-04) keeps Replay's password: a password change for it is refused (409).
     """
     _auth(x_api_key)
     short = _short(cam)
@@ -436,6 +472,16 @@ def kit_register(cam: str, body: dict = Body(...), x_api_key: str = Header(None)
         raise HTTPException(400, "password")
     os.makedirs(KITPASS_DIR, mode=0o700, exist_ok=True)
     pass_file = os.path.join(KITPASS_DIR, short + ".json")
+    current = kit_entry(short)
+    if current.get("via") == "link":
+        if str(current.get("uid") or "").upper() != uid:
+            raise HTTPException(409, "This camera is connected to Replay with another ID.")
+        if password is not None:
+            raise HTTPException(409, "This camera runs Replay's software and uses Replay's password. "
+                                     "Its password can't be changed here.")
+    if password is not None and current.get("host"):
+        # a camera vps1 can reach over HTTP: try the new password before keeping it (one login, logged out)
+        _try_login(current["host"], user, password)
 
     def change(kits):
         for other, entry in kits.items():
@@ -443,15 +489,13 @@ def kit_register(cam: str, body: dict = Body(...), x_api_key: str = Header(None)
                 raise HTTPException(409, "uid in use")
         entry = dict(kits.get(short) or kits.get(short.replace("cam", "camera", 1)) or {})
         on_link = entry.get("via") == "link"
-        if on_link and str(entry.get("uid") or "").upper() != uid:
-            raise HTTPException(409, "this camera is on a Replay link with another ID")
+        if on_link and (password is not None or str(entry.get("uid") or "").upper() != uid):
+            raise HTTPException(409, "This camera runs Replay's software and uses Replay's password. "
+                                     "Its password can't be changed here.")      # changed since the check above
         for k in ("host", "passEnv"):
             entry.pop(k, None)
         if password is not None:
-            fd = os.open(pass_file + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump({"password": password}, f)
-            os.replace(pass_file + ".tmp", pass_file)
+            _merge_kitpass(pass_file, {"password": password})
         elif not os.path.exists(pass_file):
             raise HTTPException(400, "password")
         entry.update({"uid": uid, "user": user, "passFile": pass_file})
@@ -465,8 +509,6 @@ def kit_register(cam: str, body: dict = Body(...), x_api_key: str = Header(None)
     with _status_lock:
         _status_cache.pop(short, None)
     if on_link:
-        if password is not None:       # record-hq pulls with the alias: give it the new password too
-            _alias_set(short, "127.0.0.1:%d" % _ports(int(kit_entry(short)["link"]))["baichuan"], user, password)
         return {"ok": True, "camera": short, "via": "link"}
     # A preview still running with the old details would keep showing the old camera.
     subprocess.run([SYSTEMCTL, "stop", "--no-block", f"replay-kitpreview@{short}"], timeout=15)
@@ -649,8 +691,13 @@ def _preview_state(short):
     except (OSError, ValueError):
         s = {"state": "starting" if active in ("active", "activating") else "stopped"}
     if active not in ("active", "activating") and s.get("state") in ("starting", "ready"):
-        s["state"] = "stopped"
-    return {"state": s.get("state"), "via": s.get("via"), "message": s.get("message"), "stream": "sub"}
+        s["state"], s["message"] = "stopped", None
+    msg = s.get("message")
+    if msg == "password":
+        msg = "The camera refused its password. Enter it again under ID & password."
+    elif msg == "offline" or (msg is None and s.get("state") != "ready"):
+        msg = _PREVIEW_SAY.get("offline" if msg else s.get("state"))
+    return {"state": s.get("state"), "via": s.get("via"), "message": msg, "stream": "sub"}
 
 
 def _stream(stream):
@@ -675,16 +722,29 @@ def _relay_get(path, timeout):
         return 0, "", b""
 
 
+# Every state the preview routes return (POST/GET/DELETE /kit/{cam}/preview), each with a plain-words message
+# except "ready": link cameras: ready | starting | offline | error; cloud cameras (kit_preview.py): ready | starting |
+# failed | stopped; DELETE: stopped. A caller should treat any state it does not know as failed, with a retry.
+PREVIEW_STATES = ("ready", "starting", "offline", "error", "failed", "stopped")
+_PREVIEW_SAY = {
+    "starting": "Starting the live picture. This takes a few seconds.",
+    "offline": "The camera isn't connected to Replay right now. Check that it is switched on and has internet.",
+    "error": "Live view isn't set up for this camera yet. Ask Replay to finish connecting it.",
+    "failed": "The live picture didn't start. Try again.",
+    "stopped": "The live picture has stopped.",
+}
+
+
 def _link_preview_state(link, stream, timeout):
     out = {"via": "link", "stream": stream}
     if not _relay_has(link["n"]):
-        return {**out, "state": "error", "message": "the live relay has no path for this camera yet"}
+        return {**out, "state": "error", "message": _PREVIEW_SAY["error"]}
     if not _link_up(link):
-        return {**out, "state": "offline", "message": "the camera is not connected to Replay right now"}
+        return {**out, "state": "offline", "message": _PREVIEW_SAY["offline"]}
     code, _, data = _relay_get("/%s/index.m3u8" % _relay_path(link, stream), timeout)
     if code == 200 and data.startswith(b"#EXTM3U"):
         return {**out, "state": "ready", "message": None}
-    return {**out, "state": "starting", "message": None}
+    return {**out, "state": "starting", "message": _PREVIEW_SAY["starting"]}
 
 
 @router.post("/kit/{cam}/preview")
@@ -706,7 +766,7 @@ def kit_preview_start(cam: str, stream: str = Query("sub"), x_api_key: str = Hea
         except OSError:
             pass
         subprocess.run([SYSTEMCTL, "start", "--no-block", f"replay-kitpreview@{short}"], check=True, timeout=15)
-        state = {"state": "starting", "via": None, "message": None, "stream": "sub"}
+        state = {"state": "starting", "via": None, "message": _PREVIEW_SAY["starting"], "stream": "sub"}
     return state
 
 
@@ -728,10 +788,10 @@ def kit_preview_stop(cam: str, stream: str = Query("sub"), x_api_key: str = Head
     stream = _stream(stream)
     if _link(cam):
         # nothing to stop: the relay drops the camera 30 s after its last viewer
-        return {"state": "stopped", "via": "link", "stream": stream}
+        return {"state": "stopped", "via": "link", "stream": stream, "message": _PREVIEW_SAY["stopped"]}
     short = _preview_cam(cam)
     subprocess.run([SYSTEMCTL, "stop", "--no-block", f"replay-kitpreview@{short}"], timeout=15)
-    return {"state": "stopped", "stream": "sub"}
+    return {"state": "stopped", "stream": "sub", "message": _PREVIEW_SAY["stopped"]}
 
 
 def _tag_stream(playlist, stream):
@@ -898,9 +958,18 @@ def _top_rendition(guid):
     return urllib.parse.urljoin(base, best)
 
 
+_modes = {}                 # video guid -> (checked at, "8k" | "4k" | None)
+_MODE_MISS_TTL = 120        # a miss is looked up again after 2 min (the pull may write its JSON later)
+
+
 def _recording_mode(guid):
     """8k / 4k from the pull job that made this video (sourceGeometry, written by sdpull_cli_job.py for link
-    cameras), or None. A 3840-wide frame of an 8K game must be fitted with the 8K lens."""
+    cameras), or None. A 3840-wide frame of an 8K game must be fitted with the 8K lens. Cached per video id: a found
+    mode for good, a miss for 2 minutes (the job JSONs are only read again after that)."""
+    hit = _modes.get(guid)
+    if hit and (hit[1] is not None or time.time() - hit[0] < _MODE_MISS_TTL):
+        return hit[1]
+    mode = None
     for p in glob.glob(os.path.join(JOBS_DIR, "cam*", "*.json")):
         if os.path.basename(os.path.dirname(p)) in DEFAULT_HOSTS:
             continue
@@ -909,8 +978,12 @@ def _recording_mode(guid):
         except (OSError, ValueError):
             continue
         if d.get("videoId") == guid and d.get("sourceGeometry"):
-            return "8k" if str(d["sourceGeometry"]).startswith("7680") else "4k"
-    return None
+            mode = "8k" if str(d["sourceGeometry"]).startswith("7680") else "4k"
+            break
+    if len(_modes) > 5000:
+        _modes.clear()
+    _modes[guid] = (time.time(), mode)
+    return mode
 
 
 @router.get("/kit/{cam}/frame")
@@ -949,6 +1022,8 @@ def kit_frame(cam: str, video: str = Query(...), t: float = Query(0.0), x_api_ke
 @router.post("/kit/{cam}/wifi")
 def kit_wifi(cam: str, body: dict = Body(...), x_api_key: str = Header(None)):
     _auth(x_api_key)
+    if _short(cam) in DEFAULT_HOSTS:
+        raise HTTPException(409, "that camera belongs to Replay")     # cam1-cam3 are production: never from here
     ssid = str(body.get("ssid") or "").strip()
     password = str(body.get("password") or "")
     if not ssid or len(ssid) > 32 or not (8 <= len(password) <= 63):

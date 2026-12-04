@@ -146,3 +146,19 @@ duration checked) before the ordinary Bunny upload and status-4 polling. The job
    `curl -X POST -H "x-api-key: $KEY" -H 'Content-Type: application/json' -d '{"uid":"<UID>","link":N}' http://127.0.0.1:8080/kit/camN/provision`.
 4. Check: `GET /kit/camN/status` (link true, online true), `POST /kit/camN/preview?stream=sub` → ready,
    `POST /record-hq/camN` for a short past window → job JSON `fetchedVia`, `scaled` (8K) and Bunny status 4.
+
+### Review fixes (2026-12-04, pc2-vps1c)
+
+- `register` MERGES the password into `/etc/replay/kitpass/camN.json` (provision.py keeps the uid, link, Wi-Fi and
+  claim token there; an unreadable file is never overwritten: 500). A camera vps1 can reach over HTTP gets the new
+  password tried first (one login, logged out; refused → 409, nothing saved). A Replay-link camera keeps Replay's
+  password: a password change for it is refused with 409 and a plain message; register without a password is a no-op.
+- `POST /kit/cam1..3/wifi` → 409 (Replay's own cameras are never changed from here).
+- 8K scaling: one at a time on vps1 (host-wide flock `/run/lock/replay-linkscale.lock`, `LINKPULL_SCALE_LOCK`). A job
+  that has to wait shows `paused: "scale-queue"` and "waiting to prepare: another game is being made 3840 wide first
+  (N min so far)"; it gives up after 24 h (`LINKPULL_SCALE_WAIT_HOURS`). Time limit per scaling = max(6 h, 5 × the
+  footage): a 3-hour game gets 15 h. cam1–cam3 never reach this code.
+- Preview states, every one with a plain `message` except `ready`: link cameras `ready | starting | offline | error`,
+  cloud cameras `ready | starting | failed | stopped`, DELETE `stopped` (`kit_api.PREVIEW_STATES`). Treat any other
+  state as failed with a retry.
+- `/frame`'s recording-mode lookup is cached per video id (a hit for good, a miss for 2 minutes).
