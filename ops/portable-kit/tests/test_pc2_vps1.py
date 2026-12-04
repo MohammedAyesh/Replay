@@ -226,7 +226,10 @@ class TestLinkCameras(KitApiBase):
         cfg = open(self.ka.RELAY_CFG).read()
         try:
             open(self.ka.RELAY_CFG, "w").write("paths:\n  link3:\n")
-            self.assertEqual(self.post("/kit/cam10/preview").json()["state"], "error")
+            r = self.post("/kit/cam10/preview").json()
+            self.assertEqual(r["state"], "error")
+            self.assertIn("Ask Replay", r["message"])
+            self.assertIn(r["state"], self.ka.PREVIEW_STATES)
         finally:
             open(self.ka.RELAY_CFG, "w").write(cfg)
 
@@ -241,6 +244,10 @@ class TestProvision(KitApiBase):
                          "cam20": {"uid": "9527000OTHERUID0", "via": "cloud"}})
         open(self.ka.CLI_ALIASES, "w").write('[cameras.cam3]\nhost = "192.168.66.103:9000"\nuser = "admin"\n')
         self.cli_cfg({"aliases": self.ka.CLI_ALIASES, "uid": UID, "jpeg": os.path.join(self.m, "big.jpg")})
+        self.kp = os.path.join(self.ka.KITPASS_DIR, "cam10.json")
+        self.record = {"password": PASSWORD, "uid": UID, "link": 10, "claimToken": "tok-10",
+                       "wifi": {"ssid": "Replay-UID10", "password": "wifi-pass-10"}, "createdAt": "2026-12-04T10:00:00+00:00"}
+        json.dump(self.record, open(self.kp, "w"))
 
     def test_provision_and_idempotent(self):
         r = self.post("/kit/camera10/provision", {"uid": "9527-000T-ESTU-ID10", "link": 10})
@@ -259,11 +266,47 @@ class TestProvision(KitApiBase):
         self.assertEqual(json.load(open(self.ka.KITS_FILE))["cam10"], e)
         # the link camera now answers as one
         self.assertEqual(self.ka._link("cam10")["n"], 10)
-        # re-registering its password in the app keeps it on its link, and refreshes the alias password
-        r3 = self.post("/kit/cam10/register", {"uid": UID, "password": PASSWORD})
-        self.assertEqual(r3.json(), {"ok": True, "camera": "cam10", "via": "link"})
+        # a link camera keeps Replay's password: the app cannot change it, and provision.py's record is untouched
+        r3 = self.post("/kit/cam10/register", {"uid": UID, "password": "something-else"})
+        self.assertEqual(r3.status_code, 409)
+        self.assertIn("Replay's password", r3.json()["detail"])
+        self.assertEqual(json.load(open(self.kp)), self.record)
+        self.assertEqual(self.post("/kit/cam10/register", {"uid": UID}).json(), {"ok": True, "camera": "cam10", "via": "link"})
         self.assertEqual(json.load(open(self.ka.KITS_FILE))["cam10"]["via"], "link")
+        self.assertEqual(json.load(open(self.kp)), self.record)
         self.assertEqual(self.post("/kit/cam10/register", {"uid": "9527000SOMEONE01", "password": "x"}).status_code, 409)
+
+    def test_register_merges_and_tests_password(self):
+        kp20 = os.path.join(self.ka.KITPASS_DIR, "cam20.json")
+        json.dump({"password": "old", "claimToken": "keep-me", "wifi": {"ssid": "Replay-X", "password": "w"}}, open(kp20, "w"))
+        r = self.post("/kit/cam20/register", {"uid": "9527000OTHERUID0", "password": "new-one"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(json.load(open(kp20)), {"password": "new-one", "claimToken": "keep-me",
+                                                 "wifi": {"ssid": "Replay-X", "password": "w"}})
+        self.assertEqual(oct(os.stat(kp20).st_mode & 0o777), "0o600")
+        # a camera vps1 reaches over HTTP: the new password is tried first (one login, logged out)
+        self.write_kits({"cam21": {"uid": "9527000OTHERUID1", "via": "cloud",
+                                   "host": "127.0.0.1:%d" % self.ports["http"]}})
+        kp21 = os.path.join(self.ka.KITPASS_DIR, "cam21.json")
+        json.dump({"password": PASSWORD, "claimToken": "t21"}, open(kp21, "w"))
+        lo, lout = self.cam.logins, self.cam.logouts
+        bad = self.post("/kit/cam21/register", {"uid": "9527000OTHERUID1", "password": "wrong"})
+        self.assertEqual((bad.status_code, bad.json()["detail"]), (409, "The camera refused that password."))
+        self.assertEqual(json.load(open(kp21)), {"password": PASSWORD, "claimToken": "t21"}, "nothing saved")
+        self.assertEqual(json.load(open(self.ka.KITS_FILE))["cam21"]["host"], "127.0.0.1:%d" % self.ports["http"])
+        ok = self.post("/kit/cam21/register", {"uid": "9527000OTHERUID1", "password": PASSWORD})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual((self.cam.logins - lo, self.cam.logouts - lout), (1, 1))
+        self.assertEqual(json.load(open(kp21))["claimToken"], "t21")
+        # an unreadable record is never overwritten
+        open(kp20, "w").write("{not json")
+        self.assertEqual(self.post("/kit/cam20/register", {"uid": "9527000OTHERUID0", "password": "x2"}).status_code, 500)
+        self.assertEqual(open(kp20).read(), "{not json")
+
+    def test_wifi_refused_for_replay_cameras(self):
+        for cam in ("cam1", "camera2", "cam3"):
+            r = self.post("/kit/%s/wifi" % cam, {"ssid": "x", "password": "12345678"})
+            self.assertEqual(r.status_code, 409, cam)
 
     def test_refusals(self):
         self.assertEqual(self.post("/kit/cam3/provision", {"uid": UID, "link": 3}).status_code, 409)
@@ -385,6 +428,13 @@ class TestPitchFit(KitApiBase):
         json.dump({"videoId": "x", "sourceGeometry": "4096,1152"}, open(os.path.join(self.ka.JOBS_DIR, "cam3", "b.json"), "w"))
         self.assertEqual(self.ka._recording_mode(g), "8k")
         self.assertIsNone(self.ka._recording_mode("x"))       # production cameras' jobs are not scanned
+        os.remove(os.path.join(self.ka.JOBS_DIR, "cam10", "a.json"))
+        self.assertEqual(self.ka._recording_mode(g), "8k", "cached per video id: no second scan")
+        self.assertIsNone(self.ka._recording_mode("y"))
+        json.dump({"videoId": "y", "sourceGeometry": "4096,1152"}, open(os.path.join(self.ka.JOBS_DIR, "cam10", "c.json"), "w"))
+        self.assertIsNone(self.ka._recording_mode("y"), "a recent miss is cached too")
+        self.ka._modes["y"] = (0, None)                  # ... for 2 minutes
+        self.assertEqual(self.ka._recording_mode("y"), "4k")
 
 
 class TestLinkpull(unittest.TestCase):
@@ -397,6 +447,8 @@ class TestLinkpull(unittest.TestCase):
         lp.KITS_FILE = os.path.join(d, "kits.json")
         lp.CAMTUN_KEYS = os.path.join(d, "keys")
         lp.SSH = fakes.write_exe(os.path.join(d, "ssh"), fakes.FAKE_SSH)
+        lp.SCALE_LOCK = os.path.join(d, "scale.lock")       # never /run/lock in a test
+        lp.SCALE_POLL = 0.2
         os.environ["FAKE_SSH_FILES"] = cls.m
         os.environ["FAKE_SSH_LOG"] = os.path.join(d, "ssh.log")
         json.dump({"cam10": {"via": "link", "link": 10}, "cam11": {"via": "cloud"}, "cam12": {"via": "link", "link": 13},
@@ -460,6 +512,27 @@ class TestLinkpull(unittest.TestCase):
         self.assertFalse(self.lp.geometry_ok("7680,2160"))
         self.assertFalse(self.lp.geometry_ok("unknown"))
 
+    def test_scale_lock_one_at_a_time(self):
+        import fcntl
+        import threading
+        self.assertEqual(self.lp.scale_timeout(3 * 3600), 54000.0)      # a 3-hour game: 15 h
+        self.assertEqual(self.lp.scale_timeout(600), 6 * 3600.0)
+        holder = open(self.lp.SCALE_LOCK, "a")
+        fcntl.flock(holder, fcntl.LOCK_EX)          # another job is scaling
+        seen, out = [], {}
+        th = threading.Thread(target=lambda: out.update(r=self.lp.downscale(
+            os.path.join(self.m, "20261204100000.M.mp4"), os.path.join(self.d, "q.mp4"), threads=2,
+            on_wait=seen.append)))
+        th.start()
+        time.sleep(1.5)
+        self.assertTrue(th.is_alive() and seen and seen[-1] >= 0, "waits while the lock is held")
+        self.assertFalse(os.path.exists(os.path.join(self.d, "q.mp4")), "nothing scaled while waiting")
+        holder.close()
+        th.join(120)
+        self.assertEqual(seen[-1], -1, "told when its turn came")
+        self.assertGreater(out["r"]["waitedSec"], 1.0)
+        self.assertEqual(out["r"]["width"], 3840)
+
     def test_downscale(self):
         src = os.path.join(self.m, "20261204100000.M.mp4")
         out = os.path.join(self.d, "s.mp4")
@@ -517,7 +590,8 @@ class TestPullScripts(unittest.TestCase):
                "LINKPULL_KITS_FILE": os.path.join(sb, "kits.json"), "LINKPULL_CAMTUN_KEYS": os.path.join(sb, "keys"),
                "LINKPULL_SSH": os.path.join(sb, "ssh"), "LINKPULL_CAM_KEY": "/dev/null", "LINKPULL_SCALE_THREADS": "2",
                "FAKE_CLI_CFG": os.path.join(sb, "cli.json"), "FAKE_CLI_LOG": os.path.join(sb, "cli.log"),
-               "FAKE_SSH_FILES": self.m, "FAKE_SSH_LOG": os.path.join(sb, "ssh.log")}
+               "FAKE_SSH_FILES": self.m, "FAKE_SSH_LOG": os.path.join(sb, "ssh.log"),
+               "LINKPULL_SCALE_LOCK": os.path.join(TMP, "scale.lock"), "LINKPULL_SCALE_POLL": "0.3"}
         return sb, env
 
     ITEMS = [{"name": "0120261204100000", "startTime": "2026-12-04T10:00:00", "endTime": "2026-12-04T10:00:06"},
@@ -557,6 +631,38 @@ class TestPullScripts(unittest.TestCase):
         self.assertEqual(st.get("resumedAssembly"), "final")
         self.assertNotIn("scaled", st)
         self.assertEqual(st["sourceGeometry"], "7680,2160")
+
+    def test_link_camera_waits_for_the_host_scaling_lock(self):
+        import fcntl
+        sb, env = self.sandbox("cam10", self.items()[:2], download="refuse")
+        holder = open(env["LINKPULL_SCALE_LOCK"], "a")
+        fcntl.flock(holder, fcntl.LOCK_EX)           # another game is being scaled
+        p = subprocess.Popen(["/opt/replay/venv/bin/python3", os.path.join(sb, "sdpull_cli_job.py"), "cam10",
+                              "2026-12-04 10:00:01", "2026-12-04 10:00:11", "test q", "t10q"], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        jp = os.path.join(sb, "jobs/hq/cam10/t10q.json")
+        seen = None
+        for _ in range(600):
+            try:
+                st = json.load(open(jp))
+            except (OSError, ValueError):
+                st = {}
+            if "waiting to prepare" in (st.get("message") or ""):
+                seen = st
+                break
+            if p.poll() is not None:
+                break
+            time.sleep(0.2)
+        try:
+            self.assertIsNotNone(seen, "the job says it is waiting while another scaling runs")
+            self.assertEqual((seen["phase"], seen["paused"]), ("scale", "scale-queue"))
+        finally:
+            holder.close()
+        p.wait(300)
+        st = json.load(open(jp))
+        self.assertEqual(st["status"], "test-assembled", p.stderr.read().decode()[-1500:])
+        self.assertIsNone(st.get("paused"))
+        self.assertGreater(st["scaled"]["waitedSec"], 0)
 
     def test_production_camera_unchanged(self):
         sb, env = self.sandbox("cam2", self.items()[:2], download="ok")

@@ -885,8 +885,16 @@ if LINK:
                  f"free (final.mp4 kept in {WORK}; rerun this job id to resume)")
         state.update(phase="scale", percent=93, message=f"making the {_w8}x{_h8} footage 3840 wide for Bunny"); flush()
         _scaled = os.path.join(WORK, "scaled.mp4")
+
+        def _scale_wait(sec):     # one scaling at a time on vps1 (linkpull's host-wide lock): say we are queued
+            if sec < 0:
+                state.update(paused=None, message=f"making the {_w8}x{_h8} footage 3840 wide for Bunny")
+            else:
+                state.update(paused="scale-queue", message="waiting to prepare: another game is being made 3840 "
+                                                           "wide first (%d min so far)" % (sec // 60))
+            flush()
         try:
-            state["scaled"] = _lp.downscale(OUT, _scaled)
+            state["scaled"] = _lp.downscale(OUT, _scaled, on_wait=_scale_wait)
         except Exception as _e:
             fail(f"could not make the 8K footage 3840 wide: {str(_e)[:200]} (final.mp4 kept in {WORK})")
         os.replace(_scaled, OUT)

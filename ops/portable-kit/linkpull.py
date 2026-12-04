@@ -43,6 +43,10 @@ SCALE_CODEC = os.environ.get("LINKPULL_SCALE_CODEC", "libx264")      # see READM
 SCALE_CRF = os.environ.get("LINKPULL_SCALE_CRF", "20")
 SCALE_PRESET = os.environ.get("LINKPULL_SCALE_PRESET", "veryfast")
 SCALE_NICE = os.environ.get("LINKPULL_SCALE_NICE", "15")
+SCALE_LOCK = os.environ.get("LINKPULL_SCALE_LOCK", "/run/lock/replay-linkscale.lock")   # one scaling per host
+SCALE_POLL = float(os.environ.get("LINKPULL_SCALE_POLL", "15"))
+SCALE_WAIT_H = float(os.environ.get("LINKPULL_SCALE_WAIT_HOURS", "24"))
+SCALE_TIMEOUT_FACTOR = float(os.environ.get("LINKPULL_SCALE_TIMEOUT_FACTOR", "5"))
 
 _NAME = re.compile(r"^01(\d{8})(\d{6})$")
 _refused = threading.Event()        # this process saw the camera refuse `vod download`
@@ -192,20 +196,65 @@ def scale_cmd(src, dst, threads=None, codec=None):
             "-c:a", "copy", "-movflags", "+faststart", dst]
 
 
-def downscale(src, dst, threads=None, codec=None, timeout=6 * 3600):
-    """src (7680x2160) -> dst (3840x1080). Returns {seconds, srcSec, outSec, width, height, codec, bytes}.
-    Raises RuntimeError when ffmpeg fails or the output is not as long as the source."""
+def scale_timeout(src_seconds):
+    """How long one scaling may run: measured 0.56x real time on a busy vps1 (README), so 5x the footage leaves room
+    for a slower day; never under 6 h. A 3-hour game gets 15 h."""
+    return max(6 * 3600.0, SCALE_TIMEOUT_FACTOR * float(src_seconds or 0))
+
+
+def _scale_lock(on_wait=None):
+    """Take the host-wide scaling lock (one 8K scaling at a time on vps1: each takes ~3 cores for hours). Waits,
+    calling on_wait(seconds waited) every SCALE_POLL s and on_wait(-1) once it has the lock after waiting;
+    RuntimeError after SCALE_WAIT_H. Returns the open lock file."""
+    import fcntl
+    os.makedirs(os.path.dirname(SCALE_LOCK), exist_ok=True)
+    lk = open(SCALE_LOCK, "a")
+    t0, told = time.time(), False
+    while True:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if on_wait and told:
+                try:
+                    on_wait(-1)     # waited, and now it is our turn
+                except Exception:
+                    pass
+            return lk
+        except BlockingIOError:
+            waited = time.time() - t0
+            if waited > SCALE_WAIT_H * 3600:
+                lk.close()
+                raise RuntimeError("waited %.0f h for another game's scaling to finish" % (waited / 3600))
+            if on_wait:
+                told = True
+                try:
+                    on_wait(waited)
+                except Exception:
+                    pass
+            time.sleep(SCALE_POLL)
+
+
+def downscale(src, dst, threads=None, codec=None, timeout=None, on_wait=None):
+    """src (7680x2160) -> dst (3840x1080). Returns {seconds, waitedSec, srcSec, outSec, width, height, codec, bytes}.
+    Only one scaling runs on the host at a time (others wait for the lock, on_wait tells their caller). Raises
+    RuntimeError when ffmpeg fails, runs past scale_timeout(), or the output is not as long as the source."""
     w0, h0, _, d0 = probe(src)
-    t = time.time()
+    timeout = timeout or scale_timeout(d0)
+    t_wait = time.time()
+    lk = _scale_lock(on_wait)
     try:
-        r = subprocess.run(scale_cmd(src, dst, threads, codec), capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("scaling took longer than %d s" % timeout)
-    took = time.time() - t
+        waited = time.time() - t_wait
+        t = time.time()
+        try:
+            r = subprocess.run(scale_cmd(src, dst, threads, codec), capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("scaling took longer than %d s" % timeout)
+        took = time.time() - t
+    finally:
+        lk.close()                  # closing the file releases the lock
     if r.returncode != 0:
         raise RuntimeError("scaling failed: " + r.stderr.decode("utf-8", "replace")[-300:])
     w, h, c, d = probe(dst)
     if not w or w > MAX_WIDTH or (d0 > 0 and not (d0 * 0.99 - 1 <= d <= d0 * 1.01 + 1)):
         raise RuntimeError("scaled file is %dx%d, %.1f s; the source is %dx%d, %.1f s" % (w, h, d, w0, h0, d0))
-    return {"seconds": round(took, 1), "srcSec": round(d0, 2), "outSec": round(d, 2), "width": w, "height": h,
-            "codec": c, "bytes": os.path.getsize(dst), "from": "%dx%d" % (w0, h0)}
+    return {"seconds": round(took, 1), "waitedSec": round(waited, 1), "srcSec": round(d0, 2), "outSec": round(d, 2),
+            "width": w, "height": h, "codec": c, "bytes": os.path.getsize(dst), "from": "%dx%d" % (w0, h0)}
