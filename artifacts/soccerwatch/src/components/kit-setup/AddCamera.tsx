@@ -35,11 +35,12 @@ export function AddCamera({ autoToken, onClaimed, canClaim }: { autoToken?: stri
       onSuccess: onClaimed,
       onError: async (err) => {
         const status = err instanceof ApiError ? err.status : 0;
-        if (status === 409) { setProblem({ kind: "claimed" }); return; }
+        // 409 "academy": an academy's camera isn't claimed by a person; its staff open it through by-token below.
+        if (status === 409 && err instanceof Error && err.message !== "academy") { setProblem({ kind: "claimed" }); return; }
         if (status === 404) { setProblem({ kind: "line", text: a.unknown }); return; }
         if (status === 429) { setProblem({ kind: "line", text: a.tooMany }); return; }
         // An academy camera opened from its sticker: it isn't claimed, it's already shared with the academy's staff.
-        if (status === 403 || status === 400 || status === 405) {
+        if (status === 403 || status === 400 || status === 405 || status === 409) {
           try {
             const r = await venueCall<{ kit: Kit }>(`/kits/by-token/${encodeURIComponent(token)}`);
             onClaimed(r.kit);

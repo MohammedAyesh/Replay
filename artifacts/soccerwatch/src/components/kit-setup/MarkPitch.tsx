@@ -54,7 +54,7 @@ type Props = {
   onClose?: () => void;
 };
 
-type Still = { state: "loading" } | { state: "ok"; url: string; width: number; height: number } | { state: "cloud" } | { state: "failed" };
+type Still = { state: "loading" } | { state: "ok"; url: string; width: number; height: number; mode?: "8k" | "4k" } | { state: "cloud" } | { state: "failed" };
 
 export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initialSize, saved, onSaved, onClose }: Props) {
   const c = useKitCopy();
@@ -95,7 +95,10 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
             img.src = url!;
           });
           if (!dims || !alive) { URL.revokeObjectURL(url); url = null; continue; }
-          setStill({ state: "ok", url, width: dims.w, height: dims.h });
+          // A game frame says how the camera was recording (vps1's X-Recording-Mode, passed on by the API).
+          const rec = (r.headers.get("x-recording-mode") ?? "").toLowerCase();
+          const mode = rec === "8k" || rec === "4k" ? rec : undefined;
+          setStill({ state: "ok", url, width: dims.w, height: dims.h, mode });
           return;
         } catch { /* try the next one */ }
       }
@@ -246,6 +249,7 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
       imageHeight: still.height,
       ...sizeCheck.size,
       source,
+      ...(still.mode ? { mode: still.mode } : {}),
     }, {
       onSuccess: (m) => { setResult(m); if (m.verdict !== "fail") onSaved?.(m); },
     });

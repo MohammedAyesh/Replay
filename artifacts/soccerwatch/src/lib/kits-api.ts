@@ -43,9 +43,12 @@ export type PitchMarks = {
   fix: string | null;
   at: string;
   source: "live" | "game";
+  /** How the camera was recording ("8k" | "4k"): picks the lens. A 3840-wide game frame can't tell by itself. */
+  mode?: "8k" | "4k";
+  fixCode?: string | null;
 };
 
-export type PitchMarksBody = Pick<PitchMarks, "points" | "imageWidth" | "imageHeight" | "lengthM" | "widthM" | "mastHeightM" | "source">;
+export type PitchMarksBody = Pick<PitchMarks, "points" | "imageWidth" | "imageHeight" | "lengthM" | "widthM" | "mastHeightM" | "source" | "mode">;
 
 export type Measured = { lengthM: number; widthM: number; setups: number; mastHeightM: number; at: string };
 
