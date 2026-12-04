@@ -1,0 +1,88 @@
+{
+ "cam": "cam3",
+ "mode": "8k",
+ "mainWidth": 7680,
+ "mainHeight": 2160,
+ "base": "reolink-duo3-4k-2026-10-04",
+ "frame": [
+  3840,
+  1080
+ ],
+ "correction": true,
+ "made": "2026-12-04T13:53:58Z",
+ "by": "ops/onboard/make_lens_profile.py --cam cam3 --mode 8k --from-calib /tmp/cam3game/calib_cam3_mount_20261201_v3/cam3_calib.json --out out/cam3_8k.json",
+ "note": "cam3 (Duo 3 WiFi, fw 4989) in 8K mode. Lens from the gated whole-game fit of 1 Dec (paint + 400 player heights + 600 upright players; focal held at 0.957, measured over 5 inputs). Vertical centre and aspect stay at the stock values: fitting them (dcy 13-19 px, aspect 0.97-1.03, or the first chamfer fit dcy 73.8, aspect 1.09) scored worse on held-out paint and centre circle (docs/portable-cameras/calibration-2026-12-04.md section 2). Correction on: the stock lens shape leaves up to 2.5 m of bend at the panorama ends.",
+ "lens": {
+  "focalScale": 0.957,
+  "dcyPx": 0.0,
+  "aspectScale": 1.0
+ },
+ "measured": {
+  "from": "/tmp/cam3game/calib_cam3_mount_20261201_v3/cam3_calib.json",
+  "pitch": {
+   "lengthM": 39.13,
+   "widthM": 20.37,
+   "centreCircleRadiusM": 3.7,
+   "sizeFitted": true
+  },
+  "quality": {
+   "ok": true,
+   "reasons": [],
+   "ambiguityM": 0.52,
+   "linesOffPaint8px": [
+    "leftGoalLine",
+    "rightGoalLine",
+    "halfwayLine"
+   ],
+   "stature": {
+    "medianM": 1.718,
+    "farThirdM": 1.716,
+    "nearThirdM": 1.691,
+    "boxes": 400,
+    "target": 1.75
+   },
+   "upright": {
+    "bodies": 600,
+    "medianAbsDeg": 3.53,
+    "medianSignedDeg": 0.77,
+    "tiltFromPlayersDeg": 24.59,
+    "rollFromPlayersDeg": 1.23,
+    "tiltFromFitDeg": 24.86,
+    "rollFromFitDeg": 2.09,
+    "tiltDiffDeg": -0.27,
+    "rollDiffDeg": -0.86
+   },
+   "onPaintShare": 0.251,
+   "medianDistPx": 9.48,
+   "visibleShare": 0.921,
+   "cost": 684.9428786626237,
+   "perLine": {
+    "farTouchline": {
+     "visible": 1.0,
+     "onPaint": 0.19
+    },
+    "nearTouchline": {
+     "visible": 0.71,
+     "onPaint": 0.58
+    },
+    "leftGoalLine": {
+     "visible": 1.0,
+     "onPaint": 0.22
+    },
+    "rightGoalLine": {
+     "visible": 1.0,
+     "onPaint": 0.32
+    },
+    "halfwayLine": {
+     "visible": 0.91,
+     "onPaint": 0.29
+    },
+    "centreCircle": {
+     "visible": 1.0,
+     "onPaint": 0.82
+    }
+   },
+   "fitsWithin5pct": 4
+  }
+ }
+}
