@@ -12,7 +12,7 @@
  * it waits for the owner on the Cameras page and stats show "pitch not confirmed".
  */
 import crypto from "node:crypto";
-import { and, desc, eq, gte, ilike, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   academyMembersTable,
   analysisJobsTable,
@@ -184,6 +184,15 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
   if (setup.footageRequestId) {
     [request] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId));
   }
+  if (
+    request?.status === "cancelled" && setup.stoppedAt && setup.startLocal
+    && setup.endsAt && setup.stoppedAt.getTime() < setup.endsAt.getTime()
+  ) {
+    // Stopped early on the original booking (Stop couldn't confirm its cancel and kept it), and
+    // the cancel reached vps1 after all: pull the played part, as a successful Stop does.
+    const moved = await pullPlayedAfterLateCancel(setup, request, now);
+    if (moved) return moved;
+  }
   let next: CameraSetup["status"] | null = null;
   if (request?.status === "failed" || request?.status === "cancelled") next = "failed";
   else if (request && (request.status === "ready" || request.status === "partial")) next = statusAfterFootage(setup);
@@ -194,6 +203,69 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
     .where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.status, "recording")))
     .returning();
   return row ?? setup;
+}
+
+/**
+ * Stop couldn't confirm its cancel and kept the booking (stopSetupRecording), but vps1 did cancel
+ * it. Book the past-window pull for the played minutes (capped at the booked ones) and relink the
+ * game, exactly as a successful Stop does. Exactly once: the relink happens under a row lock and
+ * only while the game still points at the cancelled booking, so a second sync tick finds the new
+ * pull and does nothing. Returns null when there is nothing to pull from (no kit): the game fails.
+ */
+async function pullPlayedAfterLateCancel(setup: CameraSetup, cancelled: FootageRequest, now: Date): Promise<CameraSetup | null> {
+  const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, setup.kitId));
+  if (!kit || !setup.stoppedAt || !setup.startLocal) return null;
+  const start = wallMinutes(setup.startLocal);
+  const booked = setup.endLocal ? wallMinutes(setup.endLocal) - start : Number.NaN;
+  const played = Math.min(
+    wallMinutes(ammanLocal(setup.stoppedAt)) - start,
+    Number.isFinite(booked) && booked > 0 ? booked : Number.POSITIVE_INFINITY,
+  );
+  const stillOnCancelled = and(
+    eq(cameraSetupsTable.id, setup.id),
+    eq(cameraSetupsTable.status, "recording"),
+    eq(cameraSetupsTable.footageRequestId, cancelled.id),
+  );
+  if (!Number.isFinite(played) || played < MIN_RECORDING_MINUTES) {
+    // Too short to pull, as on Stop.
+    const [row] = await db.update(cameraSetupsTable).set({ status: "cancelled", updatedAt: now }).where(stillOnCancelled).returning();
+    return row ?? (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
+  }
+  const fieldId = await ensureKitField(kit);
+  const endLocal = wallFromMinutes(start + played);
+  const pull = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(cameraSetupsTable).where(stillOnCancelled).for("update");
+    if (!locked) return null; // another sync tick already moved it
+    const [queued] = await tx.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: kit.cameraId,
+      requestedBy: cancelled.requestedBy,
+      startLocal: setup.startLocal!,
+      endLocal,
+      requestedSeconds: played * 60,
+      rateFils: 0,
+      academyId: setup.academyId ?? null,
+      billableHours: 0,
+      amountFils: 0,
+      status: "queued",
+    }).returning();
+    // Link the pull first: the camera job reads the game's analyse choice through it.
+    await tx.update(cameraSetupsTable).set({ footageRequestId: queued.id, endLocal, endsAt: setup.stoppedAt, updatedAt: now })
+      .where(eq(cameraSetupsTable.id, setup.id));
+    return queued;
+  });
+  if (!pull) return (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
+  logger.info({ setupId: setup.id, cancelledRequestId: cancelled.id, pullRequestId: pull.id, played }, "Stopped game's booking was cancelled late; pulling the played part");
+  await startCameraJob(pull, kit.cameraId);
+  const [started] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+  const failed = !started || started.status === "failed";
+  const [row] = await db.update(cameraSetupsTable).set({
+    status: failed ? "failed" : "recording",
+    reviewNote: failed ? (started?.message ?? "The camera didn't answer.") : null,
+    updatedAt: now,
+  }).where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.footageRequestId, pull.id), eq(cameraSetupsTable.status, "recording")))
+    .returning();
+  return row ?? (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
 }
 
 /** The game (set-up) a footage request was made for, if any. */
@@ -284,11 +356,30 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
     const [row] = await db.update(cameraSetupsTable).set({ status: statusAfterFootage(setup), stoppedAt: now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
     return row;
   }
+  // Past the booked end the booking already holds the whole game and is being pulled: cancelling
+  // it now would throw that pull away and book a window longer than the one booked. Just note it.
+  if (setup.endsAt && now.getTime() >= setup.endsAt.getTime()) {
+    const [row] = await db.update(cameraSetupsTable).set({ stoppedAt: setup.stoppedAt ?? now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
+  }
   if (request) {
     const result = await cancelFootageRequest(request, { message: "Stopped early from the camera set-up" });
-    if ("error" in result) logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking");
+    if ("error" in result) {
+      // The cancel failed, timed out, or worked on vps1 without our hearing back. The booking
+      // stays the game's footage either way: moving the game to a new pull would leave that
+      // booking without its game, and it would land as an ordinary (shared) owner request. So
+      // note the Stop and let the booking finish as this game's private recording.
+      logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking; keeping it");
+      const [row] = await db.update(cameraSetupsTable).set({ stoppedAt: setup.stoppedAt ?? now, updatedAt: now })
+        .where(eq(cameraSetupsTable.id, setup.id)).returning();
+      return row;
+    }
   }
-  const played = wallMinutes(ammanLocal(now)) - wallMinutes(setup.startLocal);
+  const booked = setup.endLocal ? wallMinutes(setup.endLocal) - wallMinutes(setup.startLocal) : Number.NaN;
+  const played = Math.min(
+    wallMinutes(ammanLocal(now)) - wallMinutes(setup.startLocal),
+    Number.isFinite(booked) && booked > 0 ? booked : Number.POSITIVE_INFINITY,
+  );
   if (!Number.isFinite(played) || played < MIN_RECORDING_MINUTES) {
     const [row] = await db.update(cameraSetupsTable).set({ status: "cancelled", stoppedAt: now, footageRequestId: request?.id ?? null, updatedAt: now })
       .where(eq(cameraSetupsTable.id, setup.id)).returning();
@@ -389,6 +480,13 @@ export function hasDotsModel(setup: Pick<CameraSetup, "pitchMarks" | "pitchModel
 }
 
 export async function applyCalibration(setup: CameraSetup, input: CalibrationInput, now = new Date()): Promise<CameraSetup> {
+  if (!setup.analyse && !input.ok) {
+    // The worker can't measure a game that isn't analysed and says so: it goes where an
+    // unanalysed game belongs, with whatever it already had (dots included) left alone.
+    const [row] = await db.update(cameraSetupsTable).set({ status: statusAfterFootage(setup), updatedAt: now })
+      .where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
+  }
   let model: TrackingPitchModel | null = null;
   if (input.pitchModel != null) {
     const parsed = parsePitchModel(input.pitchModel);
@@ -459,6 +557,10 @@ export async function reviewSetup(
 ): Promise<CameraSetup> {
   if (!["measured", "needs_look", "approved"].includes(setup.status)) throw new KitError("There's nothing to review yet.", 409);
   if (action === "remeasure") {
+    // Nothing measures a game that isn't analysed: it would sit in "measuring" for good.
+    if (!setup.analyse) {
+      throw new KitError("This game isn't analysed, so the pitch can't be measured again. Switch analysis on, or mark the pitch with the corner dots.", 409, "not_analysed");
+    }
     const [row] = await db.update(cameraSetupsTable).set({ status: "measuring", reviewedBy: userId, reviewedAt: now, updatedAt: now })
       .where(eq(cameraSetupsTable.id, setup.id)).returning();
     return row;
@@ -968,11 +1070,26 @@ async function footageForSetups(setups: CameraSetup[]): Promise<Map<number, Setu
 
 /** Set-ups whose footage is in and whose pitch is still to be measured. */
 export async function pendingCalibrations() {
-  const setups = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.status, "measuring")).orderBy(cameraSetupsTable.updatedAt).limit(20);
+  // A game that isn't analysed has nothing to measure. One left in measuring (an older
+  // "measure again") goes where an unanalysed game belongs instead of waiting for good.
+  await db.update(cameraSetupsTable).set({ status: "approved", updatedAt: new Date() })
+    .where(and(eq(cameraSetupsTable.status, "measuring"), eq(cameraSetupsTable.analyse, false)));
+  // Only set-ups the worker can act on (a kit, footage with a video) take one of the 20 places:
+  // filtered before the limit, so ones it would skip never hold the queue.
+  const rows = await db.select({ setup: cameraSetupsTable, kit: cameraKitsTable, request: footageRequestsTable })
+    .from(cameraSetupsTable)
+    .innerJoin(cameraKitsTable, eq(cameraKitsTable.id, cameraSetupsTable.kitId))
+    .innerJoin(footageRequestsTable, eq(footageRequestsTable.id, cameraSetupsTable.footageRequestId))
+    .where(and(
+      eq(cameraSetupsTable.status, "measuring"),
+      eq(cameraSetupsTable.analyse, true),
+      isNotNull(footageRequestsTable.videoId),
+      ne(footageRequestsTable.videoId, ""),
+    ))
+    .orderBy(cameraSetupsTable.updatedAt, cameraSetupsTable.id)
+    .limit(20);
   const out = [];
-  for (const s of setups) {
-    const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, s.kitId));
-    const [request] = s.footageRequestId ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, s.footageRequestId)) : [];
+  for (const { setup: s, kit, request } of rows) {
     if (!kit || !request?.videoId) continue;
     const [recording] = await db.select({ id: recordingsTable.id }).from(recordingsTable)
       .where(like(recordingsTable.videoUrl, `%/${request.videoId}/%`))

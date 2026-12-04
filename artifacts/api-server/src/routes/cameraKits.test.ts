@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import express, { type Express, type Request } from "express";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, gt, inArray, like, sql } from "drizzle-orm";
 import {
   academiesTable,
   academyMembersTable,
@@ -117,7 +117,17 @@ function model(length: number, width: number) {
   };
 }
 
+/** Where this file's rows start, so afterAll removes only the analysis jobs it made. */
+let firstKitId = 0;
+let firstRecordingId = 0;
+let firstAnalysisJobId = 0;
+const maxId = async (table: typeof cameraKitsTable | typeof recordingsTable | typeof analysisJobsTable) =>
+  Number((await db.execute(sql`SELECT COALESCE(MAX(id), 0) AS m FROM ${table}`)).rows[0]?.m ?? 0);
+
 beforeAll(async () => {
+  firstKitId = await maxId(cameraKitsTable);
+  firstRecordingId = await maxId(recordingsTable);
+  firstAnalysisJobId = await maxId(analysisJobsTable);
   app = express();
   app.use(express.json({ limit: "5mb" }));
   app.use("/api", kitsRouter);
@@ -142,6 +152,17 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Games here queue analysis jobs; the queue is shared by the whole run (analysisJobs.test.ts
+  // claims "the oldest waiting job"), so remove every job made on this file's kit recordings.
+  const kitFieldIds = (await db.select({ fieldId: cameraKitsTable.fieldId }).from(cameraKitsTable).where(gt(cameraKitsTable.id, firstKitId)))
+    .flatMap((kit) => kit.fieldId == null ? [] : [kit.fieldId]);
+  if (kitFieldIds.length) {
+    const recordingIds = (await db.select({ id: recordingsTable.id }).from(recordingsTable)
+      .where(and(gt(recordingsTable.id, firstRecordingId), inArray(recordingsTable.fieldId, kitFieldIds)))).map((row) => row.id);
+    if (recordingIds.length) {
+      await db.delete(analysisJobsTable).where(and(gt(analysisJobsTable.id, firstAnalysisJobId), inArray(analysisJobsTable.recordingId, recordingIds)));
+    }
+  }
   // The settings table is shared by the whole run; leave no rule behind.
   await db.delete(settingsRulesTable).where(and(eq(settingsRulesTable.key, "labs.portableCameras"), eq(settingsRulesTable.scopeId, academyId)));
   invalidateSettingsCache();
@@ -921,5 +942,250 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     expect((coach.body.games as Array<{ kitId: number }>).length).toBeGreaterThan(0);
     await request(app).get("/api/kits/games?cursor=abc").set(auth(buyerId)).expect(400);
     await request(app).get("/api/kits/games").expect(401);
+  });
+});
+
+describe("Stop, measure again and the measuring queue", () => {
+  let kit: typeof cameraKitsTable.$inferSelect;
+  const at = (minutesFromNow: number) => new Date(Date.now() + minutesFromNow * 60_000);
+
+  beforeAll(async () => {
+    [kit] = await db.insert(cameraKitsTable).values({
+      academyId, name: `Stop kit ${tag}`, cameraId: "camera31", token: `stop-kit-${tag}`,
+    }).returning();
+    // Switched on for the academy (the first test does this too; these also run on their own).
+    const rules = await db.select().from(settingsRulesTable)
+      .where(and(eq(settingsRulesTable.key, "labs.portableCameras"), eq(settingsRulesTable.scopeId, academyId)));
+    if (!rules.length) {
+      await db.insert(settingsRulesTable).values({ key: "labs.portableCameras", scopeType: "academy", scopeId: academyId, value: true, priority: 0 });
+      invalidateSettingsCache();
+    }
+  });
+
+  afterEach(() => { control.respond = null; });
+
+  /** A game recording since `startedMinutesAgo`, booked for `bookedMinutes`, on a live pull. */
+  async function recordingGame(startedMinutesAgo: number, bookedMinutes: number, extra: Partial<typeof cameraSetupsTable.$inferInsert> = {}) {
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const started = at(-startedMinutesAgo);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + bookedMinutes);
+    const [field] = await db.select({ id: fieldsTable.id }).from(fieldsTable).limit(1);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId: field.id, cameraId: kit.cameraId, requestedBy: coachId, startLocal, endLocal,
+      requestedSeconds: bookedMinutes * 60, status: "recording", vpsJobId: `stop-job-${tag}-${startedMinutesAgo}-${bookedMinutes}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Stop pitch", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + bookedMinutes * 60_000), startLocal, endLocal,
+      footageRequestId: booking.id, ...extra,
+    }).returning();
+    return { setup, booking };
+  }
+
+  it("only notes the time when Stop is pressed after the booked end, and never books a longer window", async () => {
+    const { stopSetupRecording } = await import("../lib/cameraKits");
+    const { setup, booking } = await recordingGame(95, 90);
+    const before = control.calls.length;
+    const row = await stopSetupRecording(setup, kit, coachId);
+    expect(control.calls.slice(before)).toEqual([]);
+    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id, endLocal: setup.endLocal });
+    expect(row.stoppedAt).toBeInstanceOf(Date);
+    const [still] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    expect(still.status).toBe("recording");
+  });
+
+  it("caps what is pulled on Stop at the booked minutes", async () => {
+    const { stopSetupRecording } = await import("../lib/cameraKits");
+    // The wall clock says 95 minutes were played on a 90-minute booking whose end hasn't passed yet.
+    const { setup } = await recordingGame(95, 90, { endsAt: at(5) });
+    const row = await stopSetupRecording(setup, kit, coachId);
+    const [pull] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, row.footageRequestId!));
+    expect(pull.requestedSeconds).toBe(90 * 60);
+    expect(row.endLocal).toBe(setup.endLocal);
+  });
+
+  it("keeps the game on its booking and stops normally when the booking can't be cancelled", async () => {
+    const { setup, booking } = await recordingGame(20, 60);
+    control.respond = (_path, opts) => opts.method === "DELETE"
+      ? { ok: false, status: 500, body: { detail: "vps1 is busy" } }
+      : undefined;
+    const requestsBefore = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
+    const res = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(coachId)).expect(200);
+    expect(res.body.setup).toMatchObject({ status: "recording", footage: { id: booking.id } });
+    expect(res.body.setup.stoppedAt).toEqual(expect.any(String));
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id });
+    expect(row.stoppedAt).toBeInstanceOf(Date);
+    const requestsAfter = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
+    expect(requestsAfter.length).toBe(requestsBefore.length);
+  });
+
+  it("lands the kept booking as the game's private footage, never a shared owner request", async () => {
+    const { ensureKitField, stopSetupRecording } = await import("../lib/cameraKits");
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const VIDEO = "cdcdcdcd-2222-4222-8222-222222222222";
+    // A personal camera: its booking has no academy, which is exactly when an owner request is
+    // shared automatically - unless it is a kit game.
+    const [personal] = await db.insert(cameraKitsTable).values({
+      name: `Personal stop kit ${tag}`, cameraId: "camera32", token: `stop-kit-p-${tag}`, ownerUserId: strangerId, claimedAt: at(-600),
+    }).returning();
+    const fieldId = await ensureKitField(personal);
+    const started = at(-20);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + 60);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId, cameraId: personal.cameraId, requestedBy: strangerId, startLocal, endLocal,
+      requestedSeconds: 3600, status: "recording", vpsJobId: `stop-job-p-${tag}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: personal.id, mastHeightM: 5, placeName: "Park", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + 60 * 60_000), startLocal, endLocal, footageRequestId: booking.id,
+    }).returning();
+
+    control.respond = (_path, opts) => opts.method === "DELETE"
+      ? { ok: false, status: 502, body: { detail: "timed out" } }
+      : undefined;
+    const stopped = await stopSetupRecording(setup, personal, strangerId);
+    expect(stopped).toMatchObject({ status: "recording", footageRequestId: booking.id });
+
+    // vps1 finishes the full booked window anyway.
+    control.respond = (path, opts) => path === `/record-hq/camera32/${booking.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "done", videoId: VIDEO } }
+      : undefined;
+    const [current] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    await refreshOwnerRequest(current, "camera32");
+    const [done] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    expect(done).toMatchObject({ status: "ready", videoId: VIDEO, requestedSeconds: 3600, shareToken: null, shareRevoked: true });
+    const [recording] = await db.select().from(recordingsTable).where(like(recordingsTable.videoUrl, `%/${VIDEO}/%`));
+    expect(recording.isVisible).toBe(false);
+    const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
+    expect(await canViewRecording(asReq(strangerId), recording.id)).toBe(true);
+    expect(await canViewRecording(asReq(coachId), recording.id)).toBe(false);
+    const [game] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(game).toMatchObject({ status: "measuring", footageRequestId: booking.id });
+    expect(game.stoppedAt).toBeInstanceOf(Date);
+  });
+
+  it("pulls the played part once when a Stop's timed-out cancel turns out to have worked, and keeps it private", async () => {
+    const { ensureKitField } = await import("../lib/cameraKits");
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const VIDEO = "efefefef-3333-4333-8333-333333333333";
+    const [personal] = await db.insert(cameraKitsTable).values({
+      name: `Late cancel kit ${tag}`, cameraId: "camera33", token: `stop-kit-l-${tag}`, ownerUserId: strangerId, claimedAt: at(-600),
+    }).returning();
+    const fieldId = await ensureKitField(personal);
+    const started = at(-20);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + 60);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId, cameraId: personal.cameraId, requestedBy: strangerId, startLocal, endLocal,
+      requestedSeconds: 3600, status: "recording", vpsJobId: `stop-job-l-${tag}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: personal.id, mastHeightM: 5, placeName: "Late park", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + 60 * 60_000), startLocal, endLocal, footageRequestId: booking.id,
+    }).returning();
+    const fieldRequests = async () => db.select().from(footageRequestsTable).where(eq(footageRequestsTable.fieldId, fieldId));
+
+    // The cancel times out: Stop answers normally and keeps the booking.
+    control.respond = (_path, opts) => {
+      if (opts.method === "DELETE") throw new Error("The operation was aborted due to timeout");
+      return undefined;
+    };
+    const stopped = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(strangerId)).expect(200);
+    expect(stopped.body.setup).toMatchObject({ status: "recording", footage: { id: booking.id } });
+
+    // vps1 did cancel it: the next refresh of the booking says so.
+    control.respond = (path, opts) => path === `/record-hq/camera33/${booking.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "cancelled", message: "Cancelled" } }
+      : undefined;
+    await refreshOwnerRequest((await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id)))[0], "camera33");
+    expect((await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id)))[0].status).toBe("cancelled");
+    control.respond = null;
+
+    // Several sync ticks, two at once: exactly one played-part pull is booked and started.
+    const before = control.calls.length;
+    await Promise.all([
+      request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200),
+      request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200),
+    ]);
+    const third = await request(app).get(`/api/kits/setups/${setup.id}`).set(auth(strangerId)).expect(200);
+    const pulls = (await fieldRequests()).filter((row) => row.id !== booking.id);
+    expect(pulls).toHaveLength(1);
+    const [pull] = pulls;
+    expect(pull).toMatchObject({ startLocal, requestedSeconds: 20 * 60, academyId: null });
+    expect(control.calls.slice(before).filter((c) => c.method === "POST" && c.path.startsWith("/record-hq/camera33"))).toHaveLength(1);
+    expect(third.body.setup).toMatchObject({ status: "recording", footage: { id: pull.id } });
+    const [game] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(game.endsAt?.getTime()).toBe(game.stoppedAt?.getTime());
+
+    // The pull lands as the game's private footage.
+    const [pullRow] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+    expect(pullRow.vpsJobId).toBeTruthy();
+    control.respond = (path, opts) => path === `/record-hq/camera33/${pullRow.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "done", videoId: VIDEO } }
+      : undefined;
+    await refreshOwnerRequest(pullRow, "camera33");
+    const [done] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, pull.id));
+    expect(done).toMatchObject({ status: "ready", videoId: VIDEO, shareToken: null, shareRevoked: true });
+    const [recording] = await db.select().from(recordingsTable).where(like(recordingsTable.videoUrl, `%/${VIDEO}/%`));
+    expect(recording.isVisible).toBe(false);
+    const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
+    expect(await canViewRecording(asReq(strangerId), recording.id)).toBe(true);
+    expect(await canViewRecording(asReq(coachId), recording.id)).toBe(false);
+    const [finished] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(finished).toMatchObject({ status: "measuring", footageRequestId: pull.id });
+  });
+
+  it("won't measure again a game that isn't analysed", async () => {
+    const [game] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "No analysis", status: "approved", analyse: false,
+    }).returning();
+    const res = await request(app).post(`/api/kits/setups/${game.id}/review`).set(auth(ownerId)).send({ action: "remeasure" }).expect(409);
+    expect(res.body.error).toContain("isn't analysed");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, game.id));
+    expect(row.status).toBe("approved");
+  });
+
+  it("lists only set-ups the worker can measure, so ones it can't never hold the queue", async () => {
+    const old = new Date("2000-01-01T00:00:00Z");
+    // 20 old set-ups the worker can do nothing with: no footage yet.
+    await db.insert(cameraSetupsTable).values(Array.from({ length: 20 }, (_, i) => ({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: `Stuck ${i}`, status: "measuring" as const,
+      updatedAt: new Date(old.getTime() + i * 1000),
+    })));
+    const [field] = await db.select({ id: fieldsTable.id }).from(fieldsTable).limit(1);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId: field.id, cameraId: kit.cameraId, requestedBy: coachId, startLocal: "2026-12-01 18:00", endLocal: "2026-12-01 19:00",
+      requestedSeconds: 3600, status: "ready", videoId: "abababab-1111-4111-8111-111111111111",
+    }).returning();
+    const [ready] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Ready", status: "measuring",
+      footageRequestId: booking.id, updatedAt: new Date(old.getTime() + 60_000),
+    }).returning();
+    // Left in measuring by an older "measure again" on a game that isn't analysed.
+    const [unanalysed] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Unanalysed", status: "measuring", analyse: false,
+      footageRequestId: booking.id, updatedAt: old,
+    }).returning();
+
+    const pending = await request(app).get("/api/worker/kit-setups/pending").set("x-worker-key", "kit-worker-key").expect(200);
+    const ids = (pending.body.setups as Array<{ setupId: number }>).map((s) => s.setupId);
+    expect(ids).toContain(ready.id);
+    expect(ids).not.toContain(unanalysed.id);
+    const [moved] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, unanalysed.id));
+    expect(moved.status).toBe("approved");
+  });
+
+  it("moves an unanalysed game on when the worker answers it", async () => {
+    const [game] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Answered", status: "measuring", analyse: false,
+    }).returning();
+    const posted = await request(app).post(`/api/worker/kit-setups/${game.id}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: false, error: "Analysis is off for this game, so the pitch isn't measured automatically." }).expect(200);
+    expect(posted.body.status).toBe("approved");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, game.id));
+    expect(row).toMatchObject({ status: "approved", calibration: null, pitchModel: null });
   });
 });
