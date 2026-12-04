@@ -132,6 +132,51 @@ describe("Storage-only recording playback", () => {
     recovery.dispose();
   });
 
+  it("gives up once when a fatal error follows the last step, so the player can show Retry", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
+    const video = fakeVideo();
+    const recover = vi.fn();
+    const reload = vi.fn();
+    const giveUp = vi.fn();
+    const recovery = new StorageFallbackRecovery(video, candidate, giveUp);
+    recovery.setRecoveryCallback(recover, undefined, reload);
+
+    recovery.handleFatal({ details: "fragLoadError", code: 404 });
+    recovery.handleFatal({ details: "fragLoadError", code: 404 });
+    recovery.handleFatal({ details: "fragLoadError", code: 404 });
+    expect(reload).toHaveBeenCalledOnce();
+    expect(giveUp).not.toHaveBeenCalled();
+
+    recovery.handleFatal({ details: "manifestLoadError", code: 404 });
+    expect(giveUp).toHaveBeenCalledOnce();
+    expect(giveUp).toHaveBeenCalledWith({ details: "manifestLoadError", code: 404 });
+    recovery.handleFatal({ details: "manifestLoadError", code: 404 });
+    expect(giveUp).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
+    recovery.dispose();
+  });
+
+  it("starts the recovery over, not giving up, once playback moves again", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const candidate = storageMirrorCandidateForUrl(`https://vz-abc.b-cdn.net/${VIDEO_ID}/playlist.m3u8`)!;
+    const video = fakeVideo();
+    const recover = vi.fn();
+    const reload = vi.fn();
+    const giveUp = vi.fn();
+    const recovery = new StorageFallbackRecovery(video, candidate, giveUp);
+    recovery.setRecoveryCallback(recover, undefined, reload);
+    recovery.handleFatal({});
+    recovery.handleFatal({});
+    recovery.handleFatal({});
+    video.currentTime += 5;
+    video.dispatchEvent(new Event("timeupdate"));
+    recovery.handleFatal({});
+    expect(giveUp).not.toHaveBeenCalled();
+    expect(recover).toHaveBeenCalledTimes(3);
+    recovery.dispose();
+  });
+
   it("clears legacy session-only Stream fallback markers", () => {
     const storage = {
       length: 2,

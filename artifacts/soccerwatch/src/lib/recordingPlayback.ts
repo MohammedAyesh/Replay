@@ -234,6 +234,11 @@ export class StorageFallbackRecovery {
   constructor(
     private readonly video: RecoveryVideo,
     private readonly candidate: StorageMirrorCandidate,
+    /**
+     * Called once when a fatal error arrives after the last step (the reload) without playback
+     * having moved since, so the player can show its error and Retry instead of spinning.
+     */
+    private readonly onGiveUp?: (details: unknown) => void,
   ) {
     this.lastObservedTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     this.stalledSince = video.paused ? null : Date.now();
@@ -266,7 +271,14 @@ export class StorageFallbackRecovery {
       return;
     }
 
-    if (this.recoveryStep >= 3) return;
+    if (this.recoveryStep >= 3) {
+      if (this.recoveryStep === 3) {
+        this.recoveryStep = 4;
+        console.warn("[storage-playback]", { videoId: this.candidate.videoId, action: "give-up", error: details });
+        this.onGiveUp?.(details);
+      }
+      return;
+    }
     this.recoveryStep = 3;
     this.reloadAtCurrentTime(details);
   }

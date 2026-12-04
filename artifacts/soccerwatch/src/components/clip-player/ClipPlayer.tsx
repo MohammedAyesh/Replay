@@ -1086,6 +1086,8 @@ export function ClipPlayer({
           () => hlsRef.current?.swapAudioCodec(),
           (snapshot) => hlsRef.current && reloadStorageHlsAt(hlsRef.current, activeSrc, element, snapshot),
         );
+        // handleFatal is synchronous: let the next failure reach it (it gives up after its last step).
+        recoveryInProgress = false;
         return;
       }
       if (streamlessStorage && (currentStage === "8k" || currentStage === "uhd" || currentStage === "h264")) {
@@ -1383,6 +1385,8 @@ export function ClipPlayer({
         storageFallbackRecoveryRef.current = new StorageFallbackRecovery(
           element,
           storageMirrorCandidate,
+          // Recovery ran out of steps: show the error with Retry instead of spinning forever.
+          () => { if (!disposed && hlsRef.current === hls) showPlaybackError(); },
         );
         storageFallbackRecoveryRef.current.setRecoveryCallback(
           () => hls.recoverMediaError(),
