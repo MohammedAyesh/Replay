@@ -23,6 +23,8 @@ import {
   venuePitchesTable,
 } from "@workspace/db";
 
+// bunny.ts reads its CDN host when it loads, before the assignments below run.
+vi.hoisted(() => { process.env.BUNNY_CDN_HOSTNAME ??= "vz-kit-test.b-cdn.net"; });
 process.env.CONTABO_CONTROL_KEY = "test-control-key";
 process.env.CONTABO_CONTROL_URL = "http://127.0.0.1:9";
 process.env.ANALYSIS_WORKER_KEY = "kit-worker-key";
@@ -822,7 +824,7 @@ describe("Replay Cameras v2: a camera someone owns", () => {
       ? { ok: true, status: 200, body: { verdict: "review", rmsPx: 9, fix: "The far-left dot looks off.", lengthM: 61, widthM: 36, pitchModel: model(61, 36) } }
       : undefined;
     const dots = await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send({
-      points: [{ x: 100, y: 900 }, { x: 900, y: 300 }, { x: 3100, y: 300 }, { x: 3900, y: 900 }, { x: 2000, y: 280 }],
+      points: [{ x: 100, y: 900 }, { x: 900, y: 300 }, { x: 3100, y: 300 }, { x: 3700, y: 900 }, { x: 2000, y: 280 }],
       imageWidth: 3840, imageHeight: 1080, lengthM: 60, widthM: 35, mastHeightM: 5, source: "game",
     }).expect(200);
     expect(dots.body).toMatchObject({ verdict: "review", fix: "The far-left dot looks off.", source: "game" });

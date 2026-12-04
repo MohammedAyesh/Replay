@@ -191,7 +191,7 @@ describe("ensureAdditiveColumns", () => {
     await expect(pool.query(`INSERT INTO camera_kits (name, camera_id, token, uid) VALUES ('Owned 2', 'camera78', $1, $2)`, [`${token}-2`, uid])).rejects.toThrow();
     const kit = await pool.query<{ id: number }>(`SELECT id FROM camera_kits WHERE token = $1`, [token]);
     const setup = await pool.query<{ analyse: boolean; pitch_marks: unknown }>(
-      `INSERT INTO camera_setups (kit_id, mast_height_m) VALUES ($1, 5) RETURNING analyse, pitch_marks`, [kit.rows[0].id],
+      `INSERT INTO camera_setups (kit_id, mast_height_m) VALUES ($1, 5) RETURNING "analyse", "pitch_marks"`, [kit.rows[0].id],
     );
     expect(setup.rows[0]).toEqual({ analyse: true, pitch_marks: null });
     await pool.query(`DELETE FROM camera_kits WHERE token = $1`, [token]);
