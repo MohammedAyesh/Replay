@@ -692,10 +692,21 @@ def prune(cfg: dict, conn: sqlite3.Connection) -> int:
     free = shutil.disk_usage(ROOT).free
     pins = pinned_paths()
     removed = 0
-    if total <= cfg["capBytes"] and free >= cfg["minFreeBytes"]:
+    # 2026-11-29: the gap store gives way to bookings. disk_budget.py says how much must stay free for
+    # every booking being pulled now or within 24 h (hours x measured GB/h x 2 + 2 GB) plus a 10 GB
+    # floor; that replaces the fixed 20 GB whenever it is larger. A booking of 2 h on cam1 at 40 Mbit
+    # needs ~74 GB, which the old 20 GB floor let this store take.
+    min_free = cfg["minFreeBytes"]
+    try:
+        sys.path.insert(0, "/opt/replay")
+        import disk_budget
+        min_free = max(min_free, disk_budget.required_free_bytes())
+    except Exception as e:
+        log(f"[prune] disk_budget unavailable ({e}); keeping the fixed minFreeBytes")
+    if total <= cfg["capBytes"] and free >= min_free:
         return 0
     for path, size in conn.execute("SELECT path, bytes FROM clips ORDER BY start_utc").fetchall():
-        if total <= cfg["capBytes"] and free >= cfg["minFreeBytes"]:
+        if total <= cfg["capBytes"] and free >= min_free:
             break
         if path in pins:
             continue
@@ -714,7 +725,8 @@ def prune(cfg: dict, conn: sqlite3.Connection) -> int:
         except OSError:
             pass
     if removed:
-        log(f"[prune] removed {removed} oldest clip(s); store {total / 1e9:.1f} GB, disk free {free / 1e9:.1f} GB")
+        log(f"[prune] removed {removed} oldest clip(s); store {total / 1e9:.1f} GB, disk free {free / 1e9:.1f} GB"
+            f" (must keep {min_free / 1e9:.1f} GB free)")
     return removed
 
 
@@ -1079,7 +1091,10 @@ def pull(cfg: dict, job_id: str) -> None:
             raise RuntimeError(f"Bunny did not create a video: {str(created)[:200]}")
         update_job(job_id, videoId=guid)
         bunny_upload(out, f"{BUNNY_BASE}/library/{bunny['lib']}/videos/{guid}", bunny["key"])
-        update_job(job_id, phase="encode", progress=85, note="Bunny is processing the video")
+        # 2026-10-30 Early Play: "uploaded" tells the app the original is now on
+        # Bunny and playable while it encodes (videoId is set before the upload).
+        update_job(job_id, phase="encode", progress=85, note="Bunny is processing the video",
+                   uploaded=True, uploadedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
         # HTTP 200 is not success: poll for status 4 (5 = failed)
         deadline = time.time() + cfg["bunnyPollSeconds"]
@@ -1092,7 +1107,8 @@ def pull(cfg: dict, job_id: str) -> None:
                 raise RuntimeError(f"Bunny failed to process the video (status {status})")
             if time.time() > deadline:
                 raise RuntimeError("Bunny is still processing after the time limit")
-            update_job(job_id, progress=min(98, 85 + int(meta.get("encodeProgress") or 0) // 8))
+            update_job(job_id, progress=min(98, 85 + int(meta.get("encodeProgress") or 0) // 8),
+                       bunnyStatus=status, encodeProgress=meta.get("encodeProgress"))
             time.sleep(cfg["bunnyPollInterval"])
         os.unlink(out)
 
