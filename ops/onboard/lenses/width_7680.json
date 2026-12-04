@@ -1,0 +1,5 @@
+{"mainWidth": 7680, "model": "Reolink Duo 3 in 8K mode (7680x2160 panorama)",
+ "lens": {"focalScale": 0.957, "dcyPx": 0.0, "aspectScale": 1.0},
+ "correction": true,
+ "why": "used when the caller does not say which camera (Replay Cameras' Mark the pitch, /onboard/{cam}/model): a full-size 7680-wide still is a Duo 3 in 8K mode. Measured on cam3 (cam3.json); the Duo 3 lens model was measured on cam1's 4K panorama and bends the 8K stitch by up to ~2.5 m, which the dots' correction removes.",
+ "source": "cam3game/onboard_test, 2026-12-02"}
