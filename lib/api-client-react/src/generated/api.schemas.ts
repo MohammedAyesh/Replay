@@ -772,14 +772,6 @@ export interface AnalysisJobQuote {
   note: string;
 }
 
-export type LiveRtmpStatusCam = typeof LiveRtmpStatusCam[keyof typeof LiveRtmpStatusCam];
-
-
-export const LiveRtmpStatusCam = {
-  camera1: 'camera1',
-  camera2: 'camera2',
-} as const;
-
 export type LiveRtmpStatusState = typeof LiveRtmpStatusState[keyof typeof LiveRtmpStatusState];
 
 
@@ -802,7 +794,8 @@ export const LiveRtmpStatusVariant = {
 } as const;
 
 export interface LiveRtmpStatus {
-  cam: LiveRtmpStatusCam;
+  /** @pattern ^camera\d+$ */
+  cam: string;
   state: LiveRtmpStatusState;
   /** @nullable */
   variant?: LiveRtmpStatusVariant;

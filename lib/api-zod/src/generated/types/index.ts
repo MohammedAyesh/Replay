@@ -297,7 +297,6 @@ export * from './likeResult';
 export * from './listAcademyConsoleRegistrationsParams';
 export * from './listAcademyConsoleRegistrationsStatus';
 export * from './liveRtmpStatus';
-export * from './liveRtmpStatusCam';
 export * from './liveRtmpStatusState';
 export * from './liveRtmpStatusVariant';
 export * from './localeInput';
