@@ -788,6 +788,16 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
         raise HTTPException(409, "already delivered")
     if st in ("cancelled", "failed"):
         return d
+    # 2026-12-04: say "cancelling" BEFORE killing anything. Until the JSON says cancelled (after VAR stop and the
+    # Bunny delete, which can take minutes) the job looked like a dead scheduled/recording pull, so
+    # scheduled_resume.py could relaunch it and publish the cancelled match. scheduled_resume.py skips a job with
+    # this marker, and scheduled_pull.py will not write over it (or over a cancelled JSON).
+    marker = path[:-len(".json")] + ".cancelling"
+    try:
+        with open(marker, "w") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    except OSError:
+        pass
     # every process whose argv carries this job id
     pgids = set()
     for pid in os.listdir("/proc"):
@@ -837,6 +847,10 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
              message="cancelled before the match" if st == "scheduled" else "cancelled before delivery",
              updatedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     json.dump(d, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+    try:
+        os.unlink(marker)     # the JSON says cancelled now; both readers check that too
+    except OSError:
+        pass
     return d
 
 
