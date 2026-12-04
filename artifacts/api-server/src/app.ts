@@ -21,7 +21,7 @@ import {
 } from "./lib/clerkAuthDiagnostics";
 import { claimBundleChangedErrorHandler } from "./lib/claimBundleChanged";
 import { createJsonErrorHandler } from "./lib/jsonErrorHandler";
-import { beginRequestDiagnostics } from "./lib/serverErrorLog";
+import { beginRequestDiagnostics, observeWorkerAnalysisErrorResponses } from "./lib/serverErrorLog";
 
 const app: Express = express();
 
@@ -45,6 +45,7 @@ app.use(
   }),
 );
 app.use(beginRequestDiagnostics);
+app.use(observeWorkerAnalysisErrorResponses(logger));
 
 // Server-Timing on every answer: the browser's network panel shows how long the server itself
 // took (app;dur=ms), apart from the network and any wait for a cold instance.

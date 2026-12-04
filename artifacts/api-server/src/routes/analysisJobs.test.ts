@@ -31,6 +31,7 @@ import {
   recordingTrackingSegmentsTable,
 } from "@workspace/db";
 import { logger } from "../lib/logger";
+import * as analysisJobsModule from "../lib/analysisJobs";
 
 const storedClaimObjects = vi.hoisted(() => new Map<string, string>());
 
@@ -213,7 +214,7 @@ const asWorker = (path: string, worker = "w1") =>
 it("logs structured diagnostics for claim 500 and 503 responses without logging the worker key", async () => {
   const queryFailure = Object.assign(new Error("claim query failed"), { code: "XX000" });
   const connectionFailure = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
-  const executeSpy = vi.spyOn(db, "execute")
+  const transactionSpy = vi.spyOn(db, "transaction")
     .mockRejectedValueOnce(queryFailure)
     .mockRejectedValueOnce(connectionFailure);
   const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
@@ -233,6 +234,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
       status: 500,
       method: "POST",
       route: "/api/worker/analysis/claim",
+      workerId: "w1",
       requestId: expect.stringMatching(/^[0-9a-f]{8}$/),
       elapsedMs: expect.any(Number),
       postgresCode: "XX000",
@@ -249,6 +251,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
     expect(entries[1]?.[0]).toMatchObject({
       status: 503,
       route: "/api/worker/analysis/claim",
+      workerId: "w1",
       postgresCode: null,
       error: expect.objectContaining({
         message: "Connection terminated unexpectedly",
@@ -259,10 +262,10 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
       expect(JSON.stringify(fields)).not.toContain(KEY);
       expect(fields).not.toHaveProperty("headers");
       expect(fields).not.toHaveProperty("body");
-      expect(fields).not.toHaveProperty("workerId");
+      expect(fields).toHaveProperty("workerId", "w1");
     }
   } finally {
-    executeSpy.mockRestore();
+    transactionSpy.mockRestore();
     logSpy.mockRestore();
   }
 });
@@ -781,13 +784,71 @@ describe("claiming", () => {
 
   it("returns a retryable JSON 503 when a transient database error blocks claiming", async () => {
     const error = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
-    const executeSpy = vi.spyOn(db, "execute").mockRejectedValue(error);
+    const transactionSpy = vi.spyOn(db, "transaction").mockRejectedValue(error);
     try {
       const response = await asWorker("/api/worker/analysis/claim").expect(503);
       expect(response.body.error).toContain("temporarily unavailable");
       expect(response.headers["retry-after"]).toBe("2");
     } finally {
-      executeSpy.mockRestore();
+      transactionSpy.mockRestore();
+    }
+  });
+
+  it("restores a job and worker when claim response building fails", async () => {
+    await queueJob({ sourceRecordingIds: [recA] }).expect(201);
+    const [before] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
+    const sourceSpy = vi.spyOn(analysisJobsModule, "describeSourceForWorker")
+      .mockRejectedValue(new Error("simulated source description failure"));
+    try {
+      const response = await asWorker("/api/worker/analysis/claim", "rollback-worker").expect(503);
+      expect(response.body.error).toContain("Could not prepare");
+      expect(response.headers["retry-after"]).toBe("2");
+
+      const [after] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, before.id));
+      expect(after).toMatchObject({
+        status: "queued",
+        workerId: null,
+        attempts: before.attempts,
+        claimedAt: null,
+        startedAt: null,
+        heartbeatAt: null,
+        notBefore: before.notBefore,
+        error: before.error,
+      });
+      const [worker] = await db.select().from(analysisWorkersTable)
+        .where(eq(analysisWorkersTable.id, "rollback-worker"));
+      expect(worker).toMatchObject({ status: "idle", currentJobId: null });
+    } finally {
+      sourceSpy.mockRestore();
+    }
+  });
+
+  it("returns a logged retryable 503 when the stale-job sweep hits a DB connection timeout", async () => {
+    const error = Object.assign(new Error("timeout acquiring a database connection"), { code: "ETIMEDOUT" });
+    const selectSpy = vi.spyOn(db, "select").mockImplementation(() => {
+      throw error;
+    });
+    const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
+    try {
+      const response = await asWorker("/api/worker/analysis/claim", "cloud-gpu").expect(503);
+      expect(response.body).toEqual({ error: "Database temporarily unavailable. Retry this request." });
+      expect(response.headers["retry-after"]).toBe("2");
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 503,
+          route: "/api/worker/analysis/claim",
+          workerId: "cloud-gpu",
+          error: expect.objectContaining({
+            message: "timeout acquiring a database connection",
+            code: "ETIMEDOUT",
+            stack: expect.stringContaining("timeout acquiring a database connection"),
+          }),
+        }),
+        "HTTP server error",
+      );
+    } finally {
+      selectSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 
@@ -983,18 +1044,34 @@ describe("heartbeat and cancellation", () => {
   });
 
   it("returns a clear 503 when the heartbeat database query fails", async () => {
+    const error = Object.assign(new Error("connection pool timed out"), { code: "ETIMEDOUT" });
     const selectSpy = vi.spyOn(db, "select").mockImplementation(() => {
-      throw new Error("simulated database outage");
+      throw error;
     });
+    const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
     try {
       const response = await request(app).post("/api/worker/analysis/1/heartbeat")
         .set("x-worker-key", KEY)
-        .send({ workerId: "w1", stage: "analysing" })
+        .send({ workerId: "cloud-gpu", stage: "analysing" })
         .expect(503);
       expect(response.body.error).toContain("database is unavailable");
       expect(response.body.error).toContain("heartbeat");
+      expect(response.headers["retry-after"]).toBe("2");
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 503,
+          route: "/api/worker/analysis/:id/heartbeat",
+          workerId: "cloud-gpu",
+          error: expect.objectContaining({
+            message: "connection pool timed out",
+            stack: expect.stringContaining("connection pool timed out"),
+          }),
+        }),
+        "HTTP server error",
+      );
     } finally {
       selectSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 
