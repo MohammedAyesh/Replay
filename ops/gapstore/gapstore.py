@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import http.client
 import json
 import os
 import re
@@ -30,6 +31,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -137,6 +139,11 @@ def camera_ts_to_utc(ts14: str) -> float:
 def amman_wall_to_utc(text: str) -> float:
     """'YYYY-MM-DD HH:MM[:SS]' Amman wall time -> UTC epoch seconds."""
     text = text.strip().replace("T", " ")
+    # 2026-12-04: "YYYY-MM-DD 24:00[:00]" is a legal end of day (the admin hour grid sends it for the
+    # 23:00 hour; control.py's parse_dt accepts it): midnight at the start of the next day.
+    if text.endswith(" 24:00") or text.endswith(" 24:00:00"):
+        naive = datetime.strptime(text[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        return naive.timestamp() + 86400 - CAMERA_UTC_OFFSET_S
     fmt = "%Y-%m-%d %H:%M:%S" if text.count(":") == 2 else "%Y-%m-%d %H:%M"
     naive = datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
     return naive.timestamp() - CAMERA_UTC_OFFSET_S
@@ -1099,7 +1106,16 @@ def pull(cfg: dict, job_id: str) -> None:
         # HTTP 200 is not success: poll for status 4 (5 = failed)
         deadline = time.time() + cfg["bunnyPollSeconds"]
         while True:
-            meta = bunny_api("GET", f"{BUNNY_BASE}/library/{bunny['lib']}/videos/{guid}", bunny["key"])
+            # 2026-12-04: one network blip or Bunny 5xx while it encodes used to fail the job and delete
+            # out.mp4 after the upload was accepted. Keep polling to the deadline, as sdpull_cli_job.py does.
+            try:
+                meta = bunny_api("GET", f"{BUNNY_BASE}/library/{bunny['lib']}/videos/{guid}", bunny["key"])
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
+                if time.time() > deadline:
+                    raise RuntimeError(f"Bunny status unreadable at the time limit: {exc}") from exc
+                log(f"[pull {job_id}] Bunny status poll failed, retrying: {str(exc)[:200]}")
+                time.sleep(cfg["bunnyPollInterval"])
+                continue
             status = meta.get("status")
             if status == 4:
                 break
