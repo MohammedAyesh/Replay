@@ -419,6 +419,12 @@ export const VENUE_IG_STATEMENTS = [
  * Only ADD COLUMN IF NOT EXISTS of nullable/defaulted columns and CREATE TABLE IF NOT
  * EXISTS belong here: nothing that drops, renames or rewrites data.
  */
+/** 0086: who owns a camera, and its UID. Exported for the test that compares them with the migration file. */
+export const CAMERA_KIT_OWNER_INDEXES = [
+  { name: "camera_kits_owner_idx", statement: `CREATE INDEX IF NOT EXISTS "camera_kits_owner_idx" ON "camera_kits" ("owner_user_id")` },
+  { name: "camera_kits_uid_unique", statement: `CREATE UNIQUE INDEX IF NOT EXISTS "camera_kits_uid_unique" ON "camera_kits" ("uid") WHERE "uid" is not null` },
+];
+
 export const COLUMNS: Array<{ table: string; column: string; type: string }> = [
   // 0084_analysis_job_retry_not_before.sql
   { table: "analysis_jobs", column: "not_before", type: "timestamp with time zone" },
@@ -426,6 +432,13 @@ export const COLUMNS: Array<{ table: string; column: string; type: string }> = [
   { table: "venue_pitches", column: "length_m", type: "real" },
   { table: "venue_pitches", column: "width_m", type: "real" },
   { table: "venue_pitches", column: "auto_approve_size", type: "boolean DEFAULT true NOT NULL" },
+  // 0086_camera_kit_owners.sql
+  { table: "camera_kits", column: "owner_user_id", type: `integer CONSTRAINT "camera_kits_owner_user_id_users_id_fk" REFERENCES "users"("id") ON DELETE SET NULL` },
+  { table: "camera_kits", column: "claimed_at", type: "timestamp with time zone" },
+  { table: "camera_kits", column: "uid", type: "text" },
+  { table: "camera_kits", column: "link_n", type: "integer" },
+  { table: "camera_setups", column: "analyse", type: "boolean DEFAULT true NOT NULL" },
+  { table: "camera_setups", column: "pitch_marks", type: "jsonb" },
   // 0082_camera_setup.sql
   { table: "cameras", column: "model", type: "text" },
   { table: "cameras", column: "host", type: "text" },
@@ -897,6 +910,18 @@ export async function ensureAdditiveColumns(pool: Pool): Promise<number> {
     );
     if (!indexes.length) {
       await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "cameras_uid_unique" ON "cameras" ("uid") WHERE "uid" IS NOT NULL`);
+      added += 1;
+    }
+  }
+  if (tables.has("camera_kits")) {
+    const { rows: indexes } = await pool.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ANY($1)`,
+      [CAMERA_KIT_OWNER_INDEXES.map((i) => i.name)],
+    );
+    const present = new Set(indexes.map((i) => i.indexname));
+    for (const index of CAMERA_KIT_OWNER_INDEXES) {
+      if (present.has(index.name)) continue;
+      await pool.query(index.statement);
       added += 1;
     }
   }

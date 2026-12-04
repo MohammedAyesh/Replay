@@ -4,8 +4,8 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
-import { db, fieldsTable, footageRequestsTable, recordingsTable, userClipsTable, usersTable, varMarksTable } from "@workspace/db";
+import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { cameraSetupsTable, db, fieldsTable, footageRequestsTable, recordingsTable, userClipsTable, usersTable, varMarksTable } from "@workspace/db";
 import { GetPortfolioClipMediaParams } from "@workspace/api-zod";
 import {
   BUNNY_STORAGE_API_KEY,
@@ -114,7 +114,11 @@ export async function resolveOwnerShare(token: string): Promise<(OwnerShareRow &
     .where(and(
       eq(footageRequestsTable.shareToken, token),
       inArray(footageRequestsTable.status, ["ready", "partial"]),
-      isNull(footageRequestsTable.academyId),
+      // Owner footage, or a portable camera's game (an academy's kit games share too).
+      or(
+        isNull(footageRequestsTable.academyId),
+        sql`exists (select 1 from ${cameraSetupsTable} where ${cameraSetupsTable.footageRequestId} = ${footageRequestsTable.id})`,
+      ),
       eq(footageRequestsTable.shareRevoked, false),
       gt(footageRequestsTable.shareExpiresAt, new Date()),
     ));

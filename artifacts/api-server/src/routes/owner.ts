@@ -5,6 +5,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
 import {
   academiesTable,
+  cameraSetupsTable,
   db,
   fieldOwnersTable,
   fieldsTable,
@@ -32,7 +33,7 @@ import {
   queueLiveAnalysisForBooking,
 } from "../lib/liveAnalysis";
 import { attachAcademyRecordingsForFootageRequest } from "../lib/academyFootage";
-import { markKitFootageReady } from "../lib/cameraKits";
+import { kitSetupForRequest, markKitFootageReady } from "../lib/cameraKits";
 import {
   attachReward, availableReward, canEarn, claimReward, loyaltyStatus, releaseReward, releaseRewardForMatch, unpaidLapseCutoffLocal,
   UNPAID_BOOKING_LAPSE_MS,
@@ -673,6 +674,10 @@ async function completeRequest(
   );
   const videoId = bodyString(body, "videoId", "video_id") ?? row.videoId;
   const streamless = bodyBoolean(body, "streamless") === true;
+  // A portable camera's game is private until its owner shares it from the game page
+  // (POST /kits/setups/:id/share): no automatic share link, never a public recording.
+  const kitGame = (await kitSetupForRequest(row.id)) != null;
+  const autoShare = row.academyId === null && !kitGame;
 
   const recoveringUnfinishedReady = row.readyAt === null
     && row.academyId === null
@@ -702,9 +707,9 @@ async function completeRequest(
       deliveredSeconds,
       videoId,
       readyAt: now,
-      shareToken: row.academyId === null ? newShareToken(streamless) : null,
-      shareExpiresAt: row.academyId === null ? new Date(now.getTime() + SHARE_LIFETIME_MS) : null,
-      shareRevoked: row.academyId !== null,
+      shareToken: autoShare ? newShareToken(streamless) : null,
+      shareExpiresAt: autoShare ? new Date(now.getTime() + SHARE_LIFETIME_MS) : null,
+      shareRevoked: !autoShare,
       billableHours,
       amountFils: computeAmountFils(billableHours, row.rateFils),
       updatedAt: now,
@@ -721,6 +726,7 @@ async function completeRequest(
         videoId,
         deliveredSeconds ?? row.requestedSeconds,
         streamless,
+        kitGame ? { isVisible: false } : {},
       );
     } catch (error) {
       logger.warn({ requestId: row.id, videoId, error }, "Could not create the completed owner recording");
@@ -739,8 +745,9 @@ async function completeRequest(
     logger.warn({ requestId: row.id, error }, "Could not attach completed footage to academy sessions");
   }
   try {
-    // A portable camera's set-up moves on to measuring the pitch (lib/cameraKits.ts).
-    await markKitFootageReady(row.id);
+    // A portable camera's game moves on: to measuring the pitch, or (not analysed) ready to
+    // watch; its recording row is filed either way (lib/cameraKits.ts).
+    if (kitGame) await markKitFootageReady(row, videoId, deliveredSeconds, streamless);
   } catch (error) {
     logger.warn({ requestId: row.id, error }, "Could not move the camera set-up on");
   }
@@ -890,6 +897,8 @@ async function expireOwnerShares(now = new Date()): Promise<void> {
       // Keep the comparison in SQL so this also works when the process has
       // been asleep between interval ticks.
       lt(footageRequestsTable.shareExpiresAt, now),
+      // A portable camera's game outlives its share link: only the link expires.
+      sql`not exists (select 1 from ${cameraSetupsTable} where ${cameraSetupsTable.footageRequestId} = ${footageRequestsTable.id})`,
     ));
 }
 

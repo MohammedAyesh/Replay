@@ -1,0 +1,154 @@
+
+== cam1 (208 cases)
+  clean          n=  2  rms med   17.6 (max   21.4)  worst med   38.2  corr med   nan | map moved p95 med  0.00 max  0.00 | harmful   0 | vsV3 p95 med -
+  dot 0.5 m      n= 40  rms med   17.8 (max   28.4)  worst med   37.6  corr med   nan | map moved p95 med  0.31 max  0.68 | harmful   0 | vsV3 p95 med -
+  dot 1 m        n= 40  rms med   21.4 (max   35.6)  worst med   37.3  corr med   nan | map moved p95 med  0.60 max  1.25 | harmful   0 | vsV3 p95 med -
+  dot 2 m        n= 40  rms med   22.6 (max   52.6)  worst med   48.2  corr med   nan | map moved p95 med  1.09 max  2.70 | harmful   2 | vsV3 p95 med -
+  dot 3 m        n= 38  rms med   33.0 (max   76.3)  worst med   59.0  corr med   nan | map moved p95 med  1.42 max  4.60 | harmful  12 | vsV3 p95 med -
+  dot 5 m        n= 36  rms med   55.0 (max  124.1)  worst med  111.1  corr med   nan | map moved p95 med  1.42 max 10.32 | harmful  16 | vsV3 p95 med -
+  height +20%    n=  2  rms med   20.2 (max   23.5)  worst med   43.2  corr med   nan | map moved p95 med  1.07 max  1.37 | harmful   0 | vsV3 p95 med -
+  height +40%    n=  2  rms med   24.9 (max   27.8)  worst med   50.5  corr med   nan | map moved p95 med  1.96 max  2.35 | harmful   0 | vsV3 p95 med -
+  height -20%    n=  2  rms med   17.8 (max   21.7)  worst med   36.6  corr med   nan | map moved p95 med  1.35 max  1.73 | harmful   0 | vsV3 p95 med -
+  length +20%    n=  2  rms med   80.6 (max   82.4)  worst med  142.4  corr med   nan | map moved p95 med  2.58 max  3.04 | harmful   2 | vsV3 p95 med -
+  size +10%      n=  2  rms med   17.4 (max   21.3)  worst med   37.3  corr med   nan | map moved p95 med  0.57 max  0.86 | harmful   0 | vsV3 p95 med -
+  size -10%      n=  2  rms med   18.8 (max   22.3)  worst med   40.4  corr med   nan | map moved p95 med  0.62 max  0.85 | harmful   0 | vsV3 p95 med -
+  dot cases: harmless 120, harmful 30, between 46
+   pass if rms <=  6 px: harmful passing   0/30, harmless not passing 115/120
+   pass if rms <=  8 px: harmful passing   0/30, harmless not passing 114/120
+   pass if rms <= 10 px: harmful passing   0/30, harmless not passing 109/120
+   pass if rms <= 12 px: harmful passing   1/30, harmless not passing 109/120
+   pass if rms <= 15 px: harmful passing   3/30, harmless not passing  84/120
+   pass if rms <= 20 px: harmful passing   9/30, harmless not passing  74/120
+   fail if rms > 20 px: harmless failing  74/120, harmful not failing   9/30
+   fail if rms > 25 px: harmless failing  45/120, harmful not failing  17/30
+   fail if rms > 30 px: harmless failing  33/120, harmful not failing  19/30
+   fail if rms > 40 px: harmless failing  22/120, harmful not failing  23/30
+
+== cam3+profile (210 cases)
+  clean          n=  2  rms med   16.1 (max   17.2)  worst med   30.9  corr med  2.30 | map moved p95 med  0.00 max  0.00 | harmful   0 | vsV3 p95 med 0.45
+  dot 0.5 m      n= 40  rms med   16.6 (max   22.0)  worst med   30.9  corr med  2.29 | map moved p95 med  0.32 max  0.52 | harmful   0 | vsV3 p95 med 0.49
+  dot 1 m        n= 40  rms med   18.2 (max   28.3)  worst med   31.7  corr med  2.33 | map moved p95 med  0.65 max  1.09 | harmful   0 | vsV3 p95 med 0.62
+  dot 2 m        n= 40  rms med   25.8 (max   47.1)  worst med   43.0  corr med  2.35 | map moved p95 med  1.42 max  5.53 | harmful   2 | vsV3 p95 med 1.25
+  dot 3 m        n= 38  rms med   35.3 (max   67.8)  worst med   71.7  corr med  2.83 | map moved p95 med  1.69 max  8.82 | harmful  18 | vsV3 p95 med 1.60
+  dot 5 m        n= 38  rms med   58.7 (max  107.3)  worst med  121.6  corr med  2.79 | map moved p95 med  2.09 max 17.01 | harmful  21 | vsV3 p95 med 1.64
+  height +20%    n=  2  rms med   20.7 (max   22.2)  worst med   43.4  corr med  2.90 | map moved p95 med  0.90 max  0.92 | harmful   0 | vsV3 p95 med 0.93
+  height +40%    n=  2  rms med   49.4 (max   51.2)  worst med   95.6  corr med   nan | map moved p95 med  4.07 max  6.24 | harmful   2 | vsV3 p95 med 3.40
+  height -20%    n=  2  rms med   43.9 (max   44.5)  worst med   82.0  corr med   nan | map moved p95 med  4.16 max  6.20 | harmful   2 | vsV3 p95 med 3.67
+  length +20%    n=  2  rms med   66.0 (max   66.5)  worst med   85.2  corr med   nan | map moved p95 med  3.94 max  5.48 | harmful   2 | vsV3 p95 med 5.62
+  size +10%      n=  2  rms med   28.6 (max   29.6)  worst med   56.6  corr med  4.62 | map moved p95 med  0.48 max  0.50 | harmful   0 | vsV3 p95 med 3.67
+  size -10%      n=  2  rms med    9.2 (max   11.3)  worst med   13.7  corr med  1.24 | map moved p95 med  0.53 max  0.54 | harmful   0 | vsV3 p95 med 3.67
+  dot cases: harmless 90, harmful 41, between 67
+   pass if corr <= 1.5 m and rms <= 20 px: harmful passing   0/41, harmless not passing  87/90
+   pass if corr <= 1.5 m and rms <= 30 px: harmful passing   0/41, harmless not passing  87/90
+   pass if corr <= 1.5 m and rms <= 40 px: harmful passing   0/41, harmless not passing  87/90
+   pass if corr <= 2.5 m and rms <= 20 px: harmful passing   4/41, harmless not passing  31/90
+   pass if corr <= 2.5 m and rms <= 30 px: harmful passing   4/41, harmless not passing  17/90
+   pass if corr <= 2.5 m and rms <= 40 px: harmful passing   4/41, harmless not passing  17/90
+   pass if corr <= 3.0 m and rms <= 20 px: harmful passing   5/41, harmless not passing  26/90
+   pass if corr <= 3.0 m and rms <= 30 px: harmful passing   7/41, harmless not passing   6/90
+   pass if corr <= 3.0 m and rms <= 40 px: harmful passing   8/41, harmless not passing   6/90
+   pass if corr <= 3.5 m and rms <= 20 px: harmful passing   5/41, harmless not passing  25/90
+   pass if corr <= 3.5 m and rms <= 30 px: harmful passing   9/41, harmless not passing   2/90
+   pass if corr <= 3.5 m and rms <= 40 px: harmful passing  10/41, harmless not passing   2/90
+
+== cam3 stock (210 cases)
+  clean          n=  2  rms med   10.1 (max   11.9)  worst med   16.9  corr med   nan | map moved p95 med  0.00 max  0.00 | harmful   0 | vsV3 p95 med 1.05
+  dot 0.5 m      n= 40  rms med   10.8 (max   18.5)  worst med   18.9  corr med   nan | map moved p95 med  0.31 max  0.83 | harmful   0 | vsV3 p95 med 1.04
+  dot 1 m        n= 40  rms med   13.3 (max   27.4)  worst med   22.8  corr med   nan | map moved p95 med  0.61 max  1.37 | harmful   0 | vsV3 p95 med 1.09
+  dot 2 m        n= 40  rms med   23.0 (max   48.7)  worst med   46.3  corr med   nan | map moved p95 med  1.17 max  2.66 | harmful   2 | vsV3 p95 med 1.17
+  dot 3 m        n= 38  rms med   33.5 (max   70.4)  worst med   70.1  corr med   nan | map moved p95 med  1.44 max  4.58 | harmful   7 | vsV3 p95 med 1.21
+  dot 5 m        n= 38  rms med   53.6 (max  110.8)  worst med  118.1  corr med   nan | map moved p95 med  1.68 max  9.59 | harmful  18 | vsV3 p95 med 1.29
+  height +20%    n=  2  rms med    7.3 (max    9.6)  worst med   10.7  corr med   nan | map moved p95 med  1.19 max  1.52 | harmful   0 | vsV3 p95 med 1.45
+  height +40%    n=  2  rms med   10.6 (max   11.7)  worst med   16.1  corr med   nan | map moved p95 med  2.13 max  2.90 | harmful   2 | vsV3 p95 med 2.65
+  height -20%    n=  2  rms med   24.2 (max   25.1)  worst med   46.0  corr med   nan | map moved p95 med  2.74 max  3.70 | harmful   2 | vsV3 p95 med 2.81
+  length +20%    n=  2  rms med   59.5 (max   60.1)  worst med   98.4  corr med   nan | map moved p95 med  2.58 max  3.07 | harmful   2 | vsV3 p95 med 4.79
+  size +10%      n=  2  rms med   12.1 (max   13.8)  worst med   19.1  corr med   nan | map moved p95 med  0.60 max  0.75 | harmful   0 | vsV3 p95 med 3.17
+  size -10%      n=  2  rms med    8.1 (max   10.2)  worst med   12.9  corr med   nan | map moved p95 med  0.69 max  0.94 | harmful   0 | vsV3 p95 med 3.33
+  dot cases: harmless 123, harmful 27, between 48
+   pass if rms <=  6 px: harmful passing   0/27, harmless not passing 123/123
+   pass if rms <=  8 px: harmful passing   1/27, harmless not passing 111/123
+   pass if rms <= 10 px: harmful passing   1/27, harmless not passing  95/123
+   pass if rms <= 12 px: harmful passing   3/27, harmless not passing  79/123
+   pass if rms <= 15 px: harmful passing   7/27, harmless not passing  56/123
+   pass if rms <= 20 px: harmful passing  11/27, harmless not passing  41/123
+   fail if rms > 20 px: harmless failing  41/123, harmful not failing  11/27
+   fail if rms > 25 px: harmless failing  30/123, harmful not failing  12/27
+   fail if rms > 30 px: harmless failing  25/123, harmful not failing  15/27
+   fail if rms > 40 px: harmless failing  15/123, harmful not failing  17/27
+
+== three-way outcomes on dot misplacements (+ clean)
+cam1
+  pass<=12, fail>30 or a dot>60     harmless:  11/ 72/ 37  between:   3/ 23/ 20  harmful:   1/ 18/ 11   (pass/review/fail)
+  pass<=12, fail>30 (no dot rule)   harmless:  11/ 76/ 33  between:   3/ 23/ 20  harmful:   1/ 18/ 11   (pass/review/fail)
+  pass<=12, fail>30 or a dot>90     harmless:  11/ 76/ 33  between:   3/ 23/ 20  harmful:   1/ 18/ 11   (pass/review/fail)
+  pass<=20, fail>40 or a dot>60     harmless:  46/ 39/ 35  between:  13/ 14/ 19  harmful:   9/ 12/  9   (pass/review/fail)
+  pass<=20, fail>40 (no dot rule)   harmless:  46/ 52/ 22  between:  13/ 19/ 14  harmful:   9/ 14/  7   (pass/review/fail)
+  pass<=20, fail>40 or a dot>90     harmless:  46/ 52/ 22  between:  13/ 19/ 14  harmful:   9/ 14/  7   (pass/review/fail)
+  pass<=25, fail>40 or a dot>60     harmless:  75/ 10/ 35  between:  25/  2/ 19  harmful:  17/  4/  9   (pass/review/fail)
+  pass<=25, fail>40 (no dot rule)   harmless:  75/ 23/ 22  between:  25/  7/ 14  harmful:  17/  6/  7   (pass/review/fail)
+  pass<=25, fail>40 or a dot>90     harmless:  75/ 23/ 22  between:  25/  7/ 14  harmful:  17/  6/  7   (pass/review/fail)
+  pass<=25, fail>50 or a dot>60     harmless:  75/ 10/ 35  between:  25/  2/ 19  harmful:  17/  4/  9   (pass/review/fail)
+  pass<=25, fail>50 (no dot rule)   harmless:  75/ 30/ 15  between:  25/ 12/  9  harmful:  17/ 10/  3   (pass/review/fail)
+  pass<=25, fail>50 or a dot>90     harmless:  75/ 25/ 20  between:  25/  9/ 12  harmful:  17/  7/  6   (pass/review/fail)
+  pass<=30, fail>60 or a dot>60     harmless:  83/  2/ 35  between:  26/  1/ 19  harmful:  19/  2/  9   (pass/review/fail)
+  pass<=30, fail>60 (no dot rule)   harmless:  87/ 23/ 10  between:  26/ 13/  7  harmful:  19/  8/  3   (pass/review/fail)
+  pass<=30, fail>60 or a dot>90     harmless:  87/ 13/ 20  between:  26/  8/ 12  harmful:  19/  5/  6   (pass/review/fail)
+cam3 stock
+  pass<=12, fail>30 or a dot>60     harmless:  44/ 52/ 27  between:  12/ 14/ 22  harmful:   3/ 12/ 12   (pass/review/fail)
+  pass<=12, fail>30 (no dot rule)   harmless:  44/ 54/ 25  between:  12/ 16/ 20  harmful:   3/ 12/ 12   (pass/review/fail)
+  pass<=12, fail>30 or a dot>90     harmless:  44/ 54/ 25  between:  12/ 16/ 20  harmful:   3/ 12/ 12   (pass/review/fail)
+  pass<=20, fail>40 or a dot>60     harmless:  82/ 14/ 27  between:  17/ 11/ 20  harmful:  11/  4/ 12   (pass/review/fail)
+  pass<=20, fail>40 (no dot rule)   harmless:  82/ 26/ 15  between:  17/ 18/ 13  harmful:  11/  6/ 10   (pass/review/fail)
+  pass<=20, fail>40 or a dot>90     harmless:  82/ 26/ 15  between:  17/ 18/ 13  harmful:  11/  6/ 10   (pass/review/fail)
+  pass<=25, fail>40 or a dot>60     harmless:  93/  3/ 27  between:  22/  6/ 20  harmful:  12/  3/ 12   (pass/review/fail)
+  pass<=25, fail>40 (no dot rule)   harmless:  93/ 15/ 15  between:  22/ 13/ 13  harmful:  12/  5/ 10   (pass/review/fail)
+  pass<=25, fail>40 or a dot>90     harmless:  93/ 15/ 15  between:  22/ 13/ 13  harmful:  12/  5/ 10   (pass/review/fail)
+  pass<=25, fail>50 or a dot>60     harmless:  93/  3/ 27  between:  22/  6/ 20  harmful:  12/  3/ 12   (pass/review/fail)
+  pass<=25, fail>50 (no dot rule)   harmless:  93/ 19/ 11  between:  22/ 18/  8  harmful:  12/  8/  7   (pass/review/fail)
+  pass<=25, fail>50 or a dot>90     harmless:  93/ 15/ 15  between:  22/ 14/ 12  harmful:  12/  6/  9   (pass/review/fail)
+  pass<=30, fail>60 or a dot>60     harmless:  96/  0/ 27  between:  26/  2/ 20  harmful:  15/  0/ 12   (pass/review/fail)
+  pass<=30, fail>60 (no dot rule)   harmless:  98/ 17/  8  between:  28/ 14/  6  harmful:  15/  6/  6   (pass/review/fail)
+  pass<=30, fail>60 or a dot>90     harmless:  98/ 10/ 15  between:  28/  8/ 12  harmful:  15/  3/  9   (pass/review/fail)
+cam3+profile
+  corr<=2.5 & rms<=30 pass, corr<=3.5 reviewharmless:  73/ 15/  2  between:  17/  8/ 42  harmful:   4/  6/ 31   (pass/review/fail)
+  corr<=3.0 & rms<=30 pass, corr<=4.0 reviewharmless:  84/  6/  0  between:  21/  5/ 41  harmful:   7/  3/ 31   (pass/review/fail)
+  corr<=3.0 & rms<=40 pass, corr<=4.0 reviewharmless:  84/  6/  0  between:  25/  1/ 41  harmful:   8/  2/ 31   (pass/review/fail)
+  corr<=2.5 & rms<=30 pass, corr<=4.0 reviewharmless:  73/ 17/  0  between:  17/  9/ 41  harmful:   4/  6/ 31   (pass/review/fail)
+
+== typed numbers wrong (what the verdict says; these move the metres by design)
+  cam1           cam1:56f5f8a1    size +10%    rms  21.3 corr None  -> pass
+  cam1           cam1:56f5f8a1    size -10%    rms  22.3 corr None  -> pass
+  cam1           cam1:56f5f8a1    length +20%  rms  82.4 corr None  -> fail
+  cam1           cam1:56f5f8a1    height +20%  rms  23.5 corr None  -> pass
+  cam1           cam1:56f5f8a1    height -20%  rms  21.7 corr None  -> pass
+  cam1           cam1:56f5f8a1    height +40%  rms  27.8 corr None  -> review
+  cam1           cam1:e1529ad6    size +10%    rms  13.4 corr None  -> pass
+  cam1           cam1:e1529ad6    size -10%    rms  15.2 corr None  -> pass
+  cam1           cam1:e1529ad6    length +20%  rms  78.7 corr None  -> fail
+  cam1           cam1:e1529ad6    height +20%  rms  17.0 corr None  -> pass
+  cam1           cam1:e1529ad6    height -20%  rms  13.9 corr None  -> pass
+  cam1           cam1:e1529ad6    height +40%  rms  22.0 corr None  -> pass
+  cam3+profile   cam3m:profile    size +10%    rms  27.7 corr 4.51  -> fail
+  cam3+profile   cam3m:profile    size -10%    rms   7.2 corr 1.35  -> pass
+  cam3+profile   cam3m:profile    length +20%  rms  66.5 corr None  -> fail
+  cam3+profile   cam3m:profile    height +20%  rms  19.2 corr 2.77  -> pass
+  cam3+profile   cam3m:profile    height -20%  rms  43.2 corr None  -> fail
+  cam3+profile   cam3m:profile    height +40%  rms  47.5 corr None  -> fail
+  cam3+profile   cam3c:profile    size +10%    rms  29.6 corr 4.74  -> fail
+  cam3+profile   cam3c:profile    size -10%    rms  11.3 corr 1.13  -> pass
+  cam3+profile   cam3c:profile    length +20%  rms  65.6 corr None  -> fail
+  cam3+profile   cam3c:profile    height +20%  rms  22.2 corr 3.02  -> review
+  cam3+profile   cam3c:profile    height -20%  rms  44.5 corr None  -> fail
+  cam3+profile   cam3c:profile    height +40%  rms  51.2 corr None  -> fail
+  cam3 stock     cam3m:stock      size +10%    rms  10.3 corr None  -> pass
+  cam3 stock     cam3m:stock      size -10%    rms   5.9 corr None  -> pass
+  cam3 stock     cam3m:stock      length +20%  rms  60.1 corr None  -> fail
+  cam3 stock     cam3m:stock      height +20%  rms   5.1 corr None  -> pass
+  cam3 stock     cam3m:stock      height -20%  rms  23.4 corr None  -> pass
+  cam3 stock     cam3m:stock      height +40%  rms   9.4 corr None  -> pass
+  cam3 stock     cam3c:stock      size +10%    rms  13.8 corr None  -> pass
+  cam3 stock     cam3c:stock      size -10%    rms  10.2 corr None  -> pass
+  cam3 stock     cam3c:stock      length +20%  rms  58.9 corr None  -> fail
+  cam3 stock     cam3c:stock      height +20%  rms   9.6 corr None  -> pass
+  cam3 stock     cam3c:stock      height -20%  rms  25.1 corr None  -> review
+  cam3 stock     cam3c:stock      height +40%  rms  11.7 corr None  -> pass

@@ -1,0 +1,26 @@
+SAME  onboard_model cam1_fit-56f5f8a1 (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-56f5f8a1 (cam1, new lens dir)
+SAME  overlay cam1_fit-56f5f8a1
+SAME  onboard_model cam1_fit-6096cfac (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-6096cfac (cam1, new lens dir)
+SAME  overlay cam1_fit-6096cfac
+SAME  onboard_model cam1_fit-6f687876 (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-6f687876 (cam1, new lens dir)
+SAME  overlay cam1_fit-6f687876
+SAME  onboard_model cam1_fit-80b40637 (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-80b40637 (cam1, new lens dir)
+SAME  overlay cam1_fit-80b40637
+SAME  onboard_model cam1_fit-d6c92227 (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-d6c92227 (cam1, new lens dir)
+SAME  overlay cam1_fit-d6c92227
+SAME  onboard_model cam1_fit-e1529ad6 (cam1 4096, new lens dir)
+SAME  onboard_fit cam1_fit-e1529ad6 (cam1, new lens dir)
+SAME  overlay cam1_fit-e1529ad6
+SAME  onboard_model req_cam3_m (8K, installed lens dir)
+SAME  onboard_model req_cam3_c (8K, installed lens dir)
+SAME  onboard_model req1 (8K, installed lens dir)
+same=21 diff=0
+dfc55b45c6f57907cff4b63bc09a7ad7  live/onboard_model.py
+5d64d78ddb01bdbe8faccdcadf7f1bb3  live/onboard_fit.py
+daa453d93c05adcc5146328ff5db1665  onboard/onboard_model.py
+5d64d78ddb01bdbe8faccdcadf7f1bb3  onboard/onboard_fit.py

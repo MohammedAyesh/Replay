@@ -12,8 +12,9 @@
  * it waits for the owner on the Cameras page and stats show "pitch not confirmed".
  */
 import crypto from "node:crypto";
-import { and, desc, eq, ilike, inArray, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import {
+  academyMembersTable,
   analysisJobsTable,
   cameraKitsTable,
   cameraSetupsTable,
@@ -26,18 +27,23 @@ import {
   type CameraSetup,
   type FootageRequest,
   type KitCalibration,
+  type PitchMarks,
   type TrackingPitchModel,
 } from "@workspace/db";
 import { sourceVideoGuidFromUrl } from "./analysisJobs";
-import { normalizeUhdVideoGuid } from "./uhdPlayback";
+import { getBunnyProxiedThumbnailUrl } from "./bunny";
+import { isStreamlessStorageVideoUrl, normalizeUhdVideoGuid, storageThumbnailProxyUrl } from "./uhdPlayback";
 
-import { academyRolesForUser } from "./academyAccess";
+import { kitRole, type KitRole, type KitUser } from "./cameraKitAccess";
 import { cancelFootageRequest, createFootageRequest, startCameraJob } from "./footageBooking";
+import { ensureRecordingForVideo, queueLiveAnalysisForBooking } from "./liveAnalysis";
 import { logger } from "./logger";
 import { parsePitchModel } from "./pitchModel";
 import { getSettingValue } from "./settings";
 import { TRUSTED } from "./cameraKitModels";
 import { ammanLocal, wallMinutes } from "./venues/core";
+
+export { kitRole, kitRoleForRecording, kitRoleForVideo, ownsCameras, setupRole, type KitRole, type KitUser } from "./cameraKitAccess";
 
 export const PORTABLE_SETTING = "labs.portableCameras";
 /** Agreement with the saved size that is used without asking. */
@@ -45,9 +51,9 @@ export const AUTO_APPROVE_TOLERANCE = 0.03;
 /** A recording shorter than this after Stop is not worth pulling. */
 const MIN_RECORDING_MINUTES = 2;
 export const SETUP_MINUTES = [60, 90, 120, 180, 240] as const;
-
-export type KitUser = { id: number; isAdmin: boolean };
-export type KitRole = "manage" | "use";
+/** A game's share link lives this long, from when it is made or renewed. */
+export const KIT_SHARE_LIFETIME_MS = 7 * 24 * 60 * 60_000;
+export const GAMES_PAGE_SIZE = 20;
 
 export class KitError extends Error {
   constructor(message: string, readonly status = 400, readonly code?: string) {
@@ -71,36 +77,7 @@ export async function portableEnabled(user: KitUser, academyIds: number[] = []):
   return false;
 }
 
-/** Owners and managers run a kit's page; coaches can set it up and record. */
-export async function kitRole(user: KitUser, kit: Pick<CameraKit, "academyId">): Promise<KitRole | null> {
-  if (user.isAdmin) return "manage";
-  if (kit.academyId == null) return null;
-  const roles = await academyRolesForUser(user.id, kit.academyId);
-  if (roles.includes("owner") || roles.includes("manager")) return "manage";
-  return roles.length ? "use" : null;
-}
-
-/** The kit role attached to the setup whose footage produced this recording. */
-export async function kitRoleForRecording(recordingId: number, user: KitUser): Promise<KitRole | null> {
-  const [recording] = await db.select({ videoUrl: recordingsTable.videoUrl })
-    .from(recordingsTable).where(eq(recordingsTable.id, recordingId)).limit(1);
-  const videoGuid = normalizeUhdVideoGuid(sourceVideoGuidFromUrl(recording?.videoUrl));
-  if (!videoGuid) return null;
-  const compactGuid = videoGuid.replace(/-/g, "");
-  const footageRequests = await db.select({ id: footageRequestsTable.id })
-    .from(footageRequestsTable)
-    .where(inArray(sql`lower(${footageRequestsTable.videoId})`, [videoGuid, compactGuid]));
-  if (footageRequests.length === 0) return null;
-  const setups = await db.select({ academyId: cameraSetupsTable.academyId })
-    .from(cameraSetupsTable)
-    .where(inArray(cameraSetupsTable.footageRequestId, footageRequests.map((request) => request.id)))
-    .orderBy(desc(cameraSetupsTable.id));
-  for (const setup of setups) {
-    const role = await kitRole(user, { academyId: setup.academyId });
-    if (role) return role;
-  }
-  return null;
-}
+// kitRole, setupRole, kitRoleForVideo and kitRoleForRecording live in lib/cameraKitAccess.ts.
 
 export function newKitToken(): string {
   return crypto.randomBytes(12).toString("hex");
@@ -144,6 +121,31 @@ export async function ensureKitField(kit: CameraKit): Promise<number> {
   return field.id;
 }
 
+/**
+ * Claim a camera with the token on its sticker. Idempotent for its owner; a camera someone
+ * else owns, or one that belongs to an academy, can't be claimed. The update is conditional,
+ * so two people claiming at once can't both win.
+ */
+export async function claimKit(user: KitUser, rawToken: unknown, now = new Date()): Promise<CameraKit> {
+  const token = typeof rawToken === "string" ? rawToken.trim().toLowerCase() : "";
+  const [kit] = /^[0-9a-f]{24}$/.test(token) ? await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.token, token)) : [];
+  if (!kit || kit.archived) throw new KitError("We don't know this sticker.", 404, "unknown");
+  if (kit.ownerUserId === user.id) return kit;
+  if (kit.ownerUserId != null) throw new KitError("claimed", 409, "claimed");
+  if (kit.academyId != null) throw new KitError("academy", 409, "academy");
+  const [claimed] = await db.update(cameraKitsTable)
+    .set({ ownerUserId: user.id, claimedAt: now, updatedAt: now })
+    .where(and(eq(cameraKitsTable.id, kit.id), isNull(cameraKitsTable.ownerUserId), isNull(cameraKitsTable.academyId), eq(cameraKitsTable.archived, false)))
+    .returning();
+  if (claimed) {
+    logger.info({ kitId: kit.id, cameraId: kit.cameraId, userId: user.id }, "Camera claimed");
+    return claimed;
+  }
+  const [after] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, kit.id));
+  if (after?.ownerUserId === user.id) return after;
+  throw new KitError("claimed", 409, "claimed");
+}
+
 export async function kitsForUser(user: KitUser): Promise<Array<CameraKit & { role: KitRole }>> {
   const kits = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.archived, false)).orderBy(cameraKitsTable.name);
   const out: Array<CameraKit & { role: KitRole }> = [];
@@ -165,6 +167,14 @@ export async function latestSetups(kitIds: number[]): Promise<Map<number, Camera
 
 // ─── Set-up state ────────────────────────────────────────────────────────────
 
+/**
+ * Where a game goes once its footage is in: an analysed game waits for the pitch to be
+ * measured; a game that isn't analysed has nothing to measure and is ready to watch.
+ */
+export function statusAfterFootage(setup: Pick<CameraSetup, "analyse">): "measuring" | "approved" {
+  return setup.analyse ? "measuring" : "approved";
+}
+
 /** Keep a set-up's status in step with its footage: a finished window moves on to measuring. */
 export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<CameraSetup> {
   if (setup.status !== "recording") return setup;
@@ -174,7 +184,7 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
   }
   let next: CameraSetup["status"] | null = null;
   if (request?.status === "failed" || request?.status === "cancelled") next = "failed";
-  else if (request && (request.status === "ready" || request.status === "partial")) next = "measuring";
+  else if (request && (request.status === "ready" || request.status === "partial")) next = statusAfterFootage(setup);
   else if (setup.endsAt && setup.endsAt.getTime() < now.getTime() - 60 * 60_000 && !request) next = "failed";
   if (!next) return setup;
   const [row] = await db.update(cameraSetupsTable)
@@ -184,11 +194,41 @@ export async function syncSetup(setup: CameraSetup, now = new Date()): Promise<C
   return row ?? setup;
 }
 
-/** Called when a footage request completes (routes/owner.ts). */
-export async function markKitFootageReady(requestId: number): Promise<void> {
+/** The game (set-up) a footage request was made for, if any. */
+export async function kitSetupForRequest(requestId: number): Promise<CameraSetup | null> {
+  try {
+    const [setup] = await db.select().from(cameraSetupsTable)
+      .where(eq(cameraSetupsTable.footageRequestId, requestId))
+      .orderBy(desc(cameraSetupsTable.id)).limit(1);
+    return setup ?? null;
+  } catch {
+    return null; // a database without the kit tables
+  }
+}
+
+/**
+ * Called when a footage request completes (routes/owner.ts), after the booking's analysis was
+ * (or wasn't) queued. The game's recording row always exists from here, analysed or not, so it
+ * can be played, clipped and shared; it is never public (the kit's field is hidden).
+ */
+export async function markKitFootageReady(
+  row: FootageRequest,
+  videoId: string | null,
+  deliveredSeconds: number | null,
+  streamless = false,
+): Promise<void> {
+  const setup = await kitSetupForRequest(row.id);
+  if (!setup) return;
+  if (videoId) {
+    try {
+      await ensureRecordingForVideo(row, videoId, deliveredSeconds ?? row.requestedSeconds, streamless, { isVisible: false });
+    } catch (error) {
+      logger.warn({ requestId: row.id, setupId: setup.id, error: (error as Error)?.message }, "Could not file the game's recording");
+    }
+  }
   await db.update(cameraSetupsTable)
-    .set({ status: "measuring", updatedAt: new Date() })
-    .where(and(eq(cameraSetupsTable.footageRequestId, requestId), eq(cameraSetupsTable.status, "recording")));
+    .set({ status: statusAfterFootage(setup), updatedAt: new Date() })
+    .where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.status, "recording")));
 }
 
 /** Start recording now for `minutes`, on the kit's camera and hidden field. */
@@ -210,6 +250,8 @@ export async function startSetupRecording(setup: CameraSetup, kit: CameraKit, us
     academyId: setup.academyId,
     status: "scheduled",
   }, { startJob: false });
+  // Link the booking first: the camera job reads the game's analyse choice through it.
+  await db.update(cameraSetupsTable).set({ footageRequestId: request.id, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id));
   await startCameraJob(request, kit.cameraId, { pan: false });
   const [started] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, request.id));
   const failed = started?.status === "failed";
@@ -237,7 +279,7 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
     ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId))
     : [];
   if (request && (request.status === "ready" || request.status === "partial")) {
-    const [row] = await db.update(cameraSetupsTable).set({ status: "measuring", stoppedAt: now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+    const [row] = await db.update(cameraSetupsTable).set({ status: statusAfterFootage(setup), stoppedAt: now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
     return row;
   }
   if (request) {
@@ -252,7 +294,7 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
   }
   const fieldId = await ensureKitField(kit);
   const endLocal = wallFromMinutes(wallMinutes(setup.startLocal) + played);
-  const pull = await createFootageRequest({
+  const queued = await createFootageRequest({
     fieldId,
     cameraId: kit.cameraId,
     requestedBy: userId,
@@ -262,7 +304,11 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
     rateFils: 0,
     academyId: setup.academyId,
     status: "queued",
-  });
+  }, { startJob: false });
+  // Link the pull first: the camera job reads the game's analyse choice through it.
+  await db.update(cameraSetupsTable).set({ footageRequestId: queued.id, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id));
+  await startCameraJob(queued, kit.cameraId);
+  const pull = (await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, queued.id)))[0] ?? queued;
   const [row] = await db.update(cameraSetupsTable).set({
     footageRequestId: pull.id,
     endLocal,
@@ -290,6 +336,8 @@ export type CalibrationInput = {
   warnings?: string[];
   overlayUrl?: string | null;
   pitchModel?: unknown;
+  /** "dots" when the worker measured from the hand-marked dots that passed. */
+  source?: "autocal" | "dots";
 };
 
 export function sizeDisagreement(measured: { lengthM: number; widthM: number }, known: { lengthM: number; widthM: number }): number {
@@ -329,12 +377,38 @@ export function decide(
   return { status: reasons.length ? "needs_look" : "measured", reasons };
 }
 
+/** Dots that passed (or need a look) and became the set-up's model. They win over autocal. */
+export function hasDotsModel(setup: Pick<CameraSetup, "pitchMarks" | "pitchModel" | "calibration">): boolean {
+  return Boolean(
+    setup.pitchModel
+    && setup.calibration?.source === "dots"
+    && (setup.pitchMarks?.verdict === "pass" || setup.pitchMarks?.verdict === "review"),
+  );
+}
+
 export async function applyCalibration(setup: CameraSetup, input: CalibrationInput, now = new Date()): Promise<CameraSetup> {
   let model: TrackingPitchModel | null = null;
   if (input.pitchModel != null) {
     const parsed = parsePitchModel(input.pitchModel);
     if (parsed.error || !parsed.model) throw new KitError(parsed.error ?? "Invalid pitch model");
     model = parsed.model;
+  }
+  if (hasDotsModel(setup) && !(input.source === "dots" && input.ok && model)) {
+    // Marked by hand: automatic measuring only wins when the dots are missing or failed.
+    // Its numbers are kept for the record; the dots' model and verdict stand. (A worker
+    // that measured *from* the dots, source "dots", is stored as its own result below.)
+    const [row] = await db.update(cameraSetupsTable).set({
+      status: setup.pitchMarks?.verdict === "pass" ? "approved" : "needs_look",
+      calibration: {
+        ...setup.calibration,
+        warnings: [
+          ...(setup.calibration?.warnings ?? []),
+          ...(input.ok && input.lengthM && input.widthM ? [`Automatic measuring found ${input.lengthM.toFixed(1)} × ${input.widthM.toFixed(1)} m; the marked pitch is used.`] : []),
+        ],
+      },
+      updatedAt: now,
+    }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
   }
   const verdict = decide({ ...input, ok: input.ok && model != null }, await knownSize(setup));
   const calibration: KitCalibration = {
@@ -348,7 +422,7 @@ export async function applyCalibration(setup: CameraSetup, input: CalibrationInp
     statureM: input.statureM ?? null,
     warnings: verdict.reasons,
     overlayUrl: input.overlayUrl ?? null,
-    source: "autocal",
+    source: input.source ?? "autocal",
   };
   const [row] = await db.update(cameraSetupsTable).set({
     status: verdict.status,
@@ -427,12 +501,27 @@ export async function pitchMeasurements(pitchIds: number[]): Promise<Map<number,
   return out;
 }
 
+/**
+ * How Replay reaches the camera. "link": our firmware dials vps1 (records, full live picture).
+ * "cloud": only through Reolink's cloud (live picture, nothing else). "none": neither is known.
+ */
+export function kitConnection(kit: Pick<CameraKit, "linkN" | "uid" | "cameraId">): "link" | "cloud" | "none" {
+  if (kit.linkN != null) return "link";
+  const n = /^camera(\d+)$/.exec(kit.cameraId)?.[1];
+  if (kit.uid || (n && Number(n) >= 10)) return "cloud";
+  return "none";
+}
+
 export function kitView(kit: CameraKit, latest?: CameraSetup | null, role?: KitRole) {
   return {
     id: kit.id,
     name: kit.name,
     cameraId: kit.cameraId,
     academyId: kit.academyId,
+    ownerUserId: kit.ownerUserId ?? null,
+    uid: kit.uid ?? null,
+    linkN: kit.linkN ?? null,
+    connection: kitConnection(kit),
     wifiSsid: kit.wifiSsid,
     wifiPassword: kit.wifiPassword,
     localUrl: kit.localUrl,
@@ -506,12 +595,274 @@ export async function setupView(setup: CameraSetup, batched?: BatchedSetupViewDa
     wifiSsid: kit?.wifiSsid ?? null,
     wifiPassword: kit?.wifiPassword ?? null,
     localUrl: kit?.localUrl ?? null,
+    analyse: setup.analyse,
+    pitchMarks: setup.pitchMarks ?? null,
+    share: activeShare(request),
+    videoId: footageVideoId(request),
   };
+}
+
+// ─── Games ───────────────────────────────────────────────────────────────────
+
+function footageIsReady(request: Pick<FootageRequest, "status"> | null | undefined): boolean {
+  return request?.status === "ready" || request?.status === "partial";
+}
+
+/** The game's video once its footage is in; null before. */
+export function footageVideoId(request: Pick<FootageRequest, "status" | "videoId"> | null | undefined): string | null {
+  return footageIsReady(request) && request?.videoId ? request.videoId : null;
+}
+
+/** The game's live share link: `/w/<token>` while it hasn't expired or been revoked. */
+export function activeShare(
+  request: Pick<FootageRequest, "status" | "shareToken" | "shareRevoked" | "shareExpiresAt"> | null | undefined,
+  now = Date.now(),
+): { url: string; expiresAt: string } | null {
+  if (!request || !footageIsReady(request) || !request.shareToken || request.shareRevoked || !request.shareExpiresAt) return null;
+  if (request.shareExpiresAt.getTime() <= now) return null;
+  return { url: `/w/${request.shareToken}`, expiresAt: request.shareExpiresAt.toISOString() };
+}
+
+export type GameSummary = {
+  id: number;
+  kitId: number;
+  kitName: string;
+  title: string | null;
+  kind: "match" | "training" | "session";
+  status: CameraSetup["status"];
+  startedAt: string | null;
+  stoppedAt: string | null;
+  endsAt: string | null;
+  analyse: boolean;
+  analysisStatus: string | null;
+  recordingId: number | null;
+  videoId: string | null;
+  posterUrl: string | null;
+  pitch: "dots" | "auto" | null;
+};
+
+function pitchSource(setup: CameraSetup): "dots" | "auto" | null {
+  if (hasDotsModel(setup)) return "dots";
+  return setup.pitchModel ? "auto" : null;
+}
+
+/**
+ * Games (set-ups) this user can see, newest first, a page at a time. `cursor` is the id of
+ * the last game on the previous page. Cancelled set-ups never recorded anything and aren't
+ * games. Admins see every game.
+ */
+export async function listGames(user: KitUser, cursor: number | null, limit = GAMES_PAGE_SIZE): Promise<{ games: GameSummary[]; nextCursor: string | null }> {
+  const conditions: SQL[] = [ne(cameraSetupsTable.status, "cancelled")];
+  if (cursor != null) conditions.push(lt(cameraSetupsTable.id, cursor));
+  if (!user.isAdmin) {
+    const academyIds = [...new Set((await db.select({ academyId: academyMembersTable.academyId }).from(academyMembersTable)
+      .where(eq(academyMembersTable.userId, user.id))).map((r) => r.academyId))];
+    const personal = and(
+      isNull(cameraSetupsTable.academyId),
+      eq(cameraKitsTable.ownerUserId, user.id),
+      or(isNull(cameraKitsTable.claimedAt), gte(cameraSetupsTable.createdAt, cameraKitsTable.claimedAt)),
+    )!;
+    conditions.push(academyIds.length ? or(inArray(cameraSetupsTable.academyId, academyIds), personal)! : personal);
+  }
+  const rows = await db.select({ setup: cameraSetupsTable, kitName: cameraKitsTable.name })
+    .from(cameraSetupsTable)
+    .innerJoin(cameraKitsTable, eq(cameraKitsTable.id, cameraSetupsTable.kitId))
+    .where(and(...conditions))
+    .orderBy(desc(cameraSetupsTable.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const setups = await Promise.all(page.map((r) => syncSetup(r.setup)));
+  const footage = await footageForSetups(setups);
+  const games = setups.map((setup, i): GameSummary => {
+    const f = footage.get(setup.id);
+    const videoId = footageVideoId(f?.request);
+    const guid = normalizeUhdVideoGuid(videoId);
+    return {
+      id: setup.id,
+      kitId: setup.kitId,
+      kitName: page[i].kitName,
+      title: setup.title,
+      kind: setup.kind as GameSummary["kind"],
+      status: setup.status as GameSummary["status"],
+      startedAt: setup.startedAt?.toISOString() ?? null,
+      stoppedAt: setup.stoppedAt?.toISOString() ?? null,
+      endsAt: setup.endsAt?.toISOString() ?? null,
+      analyse: setup.analyse,
+      analysisStatus: f?.analysisStatus ?? null,
+      recordingId: f?.recordingId ?? null,
+      videoId,
+      posterUrl: guid
+        ? (isStreamlessStorageVideoUrl(f?.recordingVideoUrl) ? storageThumbnailProxyUrl(guid) : getBunnyProxiedThumbnailUrl(guid))
+        : null,
+      pitch: pitchSource(setup),
+    };
+  });
+  return { games, nextCursor: rows.length > limit && page.length ? String(page[page.length - 1].setup.id) : null };
+}
+
+/**
+ * Share a game for 7 days (`/w/<token>`), or renew the link it has. A revoked link stays
+ * dead: sharing again makes a new one. Footage must be in.
+ */
+export async function shareGame(setup: CameraSetup, now = new Date()): Promise<{ url: string; expiresAt: string }> {
+  const [request] = setup.footageRequestId
+    ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId))
+    : [];
+  if (!request || !footageIsReady(request) || !request.videoId) throw new KitError("The game isn't ready to share yet.", 409, "not_ready");
+  let token = !request.shareRevoked && request.shareToken ? request.shareToken : null;
+  if (!token) {
+    const guid = normalizeUhdVideoGuid(request.videoId);
+    const [recording] = guid
+      ? await db.select({ videoUrl: recordingsTable.videoUrl }).from(recordingsTable)
+        .where(or(ilike(recordingsTable.videoUrl, `%/${guid}/%`), ilike(recordingsTable.videoUrl, `%/${guid.replace(/-/g, "")}/%`)))
+        .orderBy(desc(recordingsTable.id)).limit(1)
+      : [];
+    // A game kept only in Bunny Storage plays through the streamless share path.
+    const hex = crypto.randomBytes(16).toString("hex");
+    token = isStreamlessStorageVideoUrl(recording?.videoUrl) ? `s-${hex}` : hex;
+  }
+  const expiresAt = new Date(now.getTime() + KIT_SHARE_LIFETIME_MS);
+  const [row] = await db.update(footageRequestsTable)
+    .set({ shareToken: token, shareExpiresAt: expiresAt, shareRevoked: false, updatedAt: now })
+    .where(and(eq(footageRequestsTable.id, request.id), inArray(footageRequestsTable.status, ["ready", "partial"])))
+    .returning();
+  const share = activeShare(row, now.getTime());
+  if (!share) throw new KitError("The game isn't ready to share yet.", 409, "not_ready");
+  return share;
+}
+
+/** Revoke a game's share link. Sharing again makes a new link. */
+export async function unshareGame(setup: CameraSetup, now = new Date()): Promise<void> {
+  if (!setup.footageRequestId) return;
+  await db.update(footageRequestsTable)
+    .set({ shareRevoked: true, shareToken: null, shareExpiresAt: null, updatedAt: now })
+    .where(eq(footageRequestsTable.id, setup.footageRequestId));
+}
+
+/**
+ * Change a game's analyse choice. Either way while setting up; afterwards only on. Switched on
+ * once the footage is in, the analysis is queued now, and a game nobody marked by hand goes
+ * back to measuring so the pitch is measured from the analysis.
+ */
+export async function setGameAnalyse(setup: CameraSetup, analyse: boolean, now = new Date()): Promise<CameraSetup> {
+  if (analyse === setup.analyse) return setup;
+  if (setup.status === "setting_up") {
+    const [row] = await db.update(cameraSetupsTable).set({ analyse, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
+  }
+  if (!analyse) throw new KitError("Analysis can only be switched off before the game starts.", 409, "analyse_locked");
+  if (setup.status === "failed" || setup.status === "cancelled") throw new KitError("This game has no footage to analyse.", 409, "no_footage");
+  const [request] = setup.footageRequestId
+    ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId))
+    : [];
+  const ready = footageIsReady(request) && Boolean(request?.videoId);
+  const nextStatus = ready && setup.status === "approved" && !hasDotsModel(setup) ? "measuring" : setup.status;
+  const [row] = await db.update(cameraSetupsTable).set({ analyse: true, status: nextStatus, updatedAt: now })
+    .where(and(eq(cameraSetupsTable.id, setup.id), eq(cameraSetupsTable.analyse, false)))
+    .returning();
+  if (!row) return (await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id)))[0] ?? setup;
+  if (ready && request) {
+    // Still recording: the booking's completion queues it (lib/liveAnalysis.ts reads `analyse`).
+    const outcome = await queueLiveAnalysisForBooking(request, request.videoId, request.deliveredSeconds);
+    logger.info({ setupId: setup.id, requestId: request.id, outcome }, "Game analysis switched on");
+  }
+  return row;
+}
+
+export type PitchFitInput = {
+  points: { x: number; y: number }[];
+  imageWidth: number;
+  imageHeight: number;
+  lengthM: number;
+  widthM: number;
+  mastHeightM: number;
+  source: "live" | "game";
+  /** The still's geometry: 7680×2160 is "8k", the stitched 4K panorama "4k". */
+  mode: "8k" | "4k";
+};
+
+export type PitchFitResult = {
+  verdict: "pass" | "review" | "fail";
+  rmsPx: number | null;
+  fix: string | null;
+  /** A stable machine code for `fix` (e.g. for the app's own translated wording); optional. */
+  fixCode?: string | null;
+  lengthM: number | null;
+  widthM: number | null;
+  pitchModel: unknown;
+};
+
+/**
+ * Keep the marked pitch when vps1's fit passes or needs a look: the dots become the game's
+ * pitch model. A failed fit changes nothing. A game already past measuring that passes is
+ * approved; one waiting for automatic measuring keeps waiting, and the dots win there.
+ */
+export async function savePitchMarks(setup: CameraSetup, input: PitchFitInput, fit: PitchFitResult, now = new Date()): Promise<{ marks: PitchMarks; setup: CameraSetup }> {
+  const lengthM = fit.lengthM && fit.lengthM > 0 ? fit.lengthM : input.lengthM;
+  const widthM = fit.widthM && fit.widthM > 0 ? fit.widthM : input.widthM;
+  const marks: PitchMarks = {
+    points: input.points,
+    imageWidth: input.imageWidth,
+    imageHeight: input.imageHeight,
+    lengthM,
+    widthM,
+    mastHeightM: input.mastHeightM,
+    verdict: fit.verdict,
+    rmsPx: fit.rmsPx,
+    fix: fit.verdict === "pass" ? null : fit.fix,
+    fixCode: fit.verdict === "pass" ? null : fit.fixCode ?? null,
+    at: now.toISOString(),
+    source: input.source,
+    mode: input.mode,
+  };
+  if (fit.verdict === "fail") return { marks, setup };
+  const parsed = parsePitchModel(fit.pitchModel);
+  if (parsed.error || !parsed.model) throw new KitError("The pitch couldn't be read back from the camera server.", 502, "bad_fit");
+  const calibration: KitCalibration = {
+    lengthM,
+    widthM,
+    mastHeightM: input.mastHeightM,
+    warnings: fit.verdict === "review" && fit.fix ? [fit.fix] : [],
+    source: "dots",
+  };
+  const status = fit.verdict === "pass" && (setup.status === "measured" || setup.status === "needs_look") ? "approved" : setup.status;
+  const [row] = await db.update(cameraSetupsTable).set({
+    pitchMarks: marks,
+    pitchModel: parsed.model,
+    calibration,
+    measuredLengthM: lengthM,
+    measuredWidthM: widthM,
+    status,
+    updatedAt: now,
+  }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+  return { marks, setup: row };
 }
 
 /** Batch the recording and latest-job lookup used by /kits/manage. */
 export async function setupViews(setups: CameraSetup[]) {
   if (setups.length === 0) return [];
+  const footage = await footageForSetups(setups);
+  return Promise.all(setups.map((setup) => {
+    const f = footage.get(setup.id);
+    return setupView(setup, {
+      request: f?.request ?? null,
+      recordingId: f?.recordingId ?? null,
+      analysisStatus: f?.analysisStatus ?? null,
+    });
+  }));
+}
+
+type SetupFootage = {
+  request: FootageRequest | null;
+  recordingId: number | null;
+  recordingVideoUrl: string | null;
+  analysisStatus: string | null;
+};
+
+/** Each set-up's footage request, newest recording of its video, and that recording's latest job, in four queries. */
+async function footageForSetups(setups: CameraSetup[]): Promise<Map<number, SetupFootage>> {
+  const out = new Map<number, SetupFootage>();
+  if (setups.length === 0) return out;
   const requestIds = [...new Set(setups.flatMap((setup) => setup.footageRequestId == null ? [] : [setup.footageRequestId]))];
   const requests = requestIds.length
     ? await db.select().from(footageRequestsTable).where(inArray(footageRequestsTable.id, requestIds))
@@ -542,9 +893,13 @@ export async function setupViews(setups: CameraSetup[]) {
       .orderBy(desc(recordingsTable.id))
     : [];
   const newestRecordingByGuid = new Map<string, number>();
+  const videoUrlByRecordingId = new Map<number, string>();
   for (const recording of recordings) {
     const guid = normalizeUhdVideoGuid(sourceVideoGuidFromUrl(recording.videoUrl));
-    if (guid && !newestRecordingByGuid.has(guid)) newestRecordingByGuid.set(guid, recording.id);
+    if (guid && !newestRecordingByGuid.has(guid)) {
+      newestRecordingByGuid.set(guid, recording.id);
+      videoUrlByRecordingId.set(recording.id, recording.videoUrl);
+    }
   }
 
   const recordingIds = [...new Set(newestRecordingByGuid.values())];
@@ -558,16 +913,18 @@ export async function setupViews(setups: CameraSetup[]) {
     : [];
   const jobStatusByRecordingId = new Map(newestJobs.map((job) => [job.recordingId, job.status]));
 
-  return Promise.all(setups.map((setup) => {
+  for (const setup of setups) {
     const request = requestForSetup.get(setup.id) ?? null;
     const guid = request ? guidByRequestId.get(request.id) : undefined;
     const recordingId = guid ? newestRecordingByGuid.get(guid) ?? null : null;
-    return setupView(setup, {
+    out.set(setup.id, {
       request,
       recordingId,
+      recordingVideoUrl: recordingId == null ? null : videoUrlByRecordingId.get(recordingId) ?? null,
       analysisStatus: recordingId == null ? null : jobStatusByRecordingId.get(recordingId) ?? null,
     });
-  }));
+  }
+  return out;
 }
 
 // ─── Worker (vps1 autocal) ───────────────────────────────────────────────────
@@ -598,6 +955,8 @@ export async function pendingCalibrations() {
       recordingId: recording?.id ?? null,
       analysisJobId: jobs[0]?.id ?? null,
       analysisStatus: jobs[0]?.status ?? null,
+      analyse: s.analyse,
+      pitchMarks: s.pitchMarks ?? null,
     });
   }
   return out;

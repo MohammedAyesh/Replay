@@ -1,0 +1,5 @@
+{"cam": "cam3", "mainWidth": 7680, "model": "Reolink Duo 3 WiFi, v3.2.0.4989, 8K mode",
+ "lens": {"focalScale": 0.957, "dcyPx": 0.0, "aspectScale": 1.0},
+ "correction": true,
+ "why": "the Duo 3 lens model was measured on cam1's 4K panorama; on cam3's 8K stitch it leaves up to ~2.5 m of bend that the dots' smooth correction removes (cam3game/onboard_test, 2026-12-02)",
+ "source": "cam3game pitch_calib.py whole-game fit 2026-12-01 (paint + player heights + upright players), cam-firmware/cam3game/lens/cam3_7680.json"}
