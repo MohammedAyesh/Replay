@@ -3,13 +3,16 @@ import request from "supertest";
 import express, { type Express } from "express";
 import {
   db,
+  academiesTable,
+  academyMembersTable,
   fieldsTable,
   footageRequestsTable,
+  matchPlayersTable,
   matchRoomsTable,
   userClipsTable,
   usersTable,
 } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 vi.mock("../lib/clerkUserBridge", () => ({
   getLocalUserRecord: vi.fn(async (req: { headers: Record<string, string | undefined> }) => {
@@ -256,8 +259,8 @@ describe("match live clip control contract", () => {
 
     for (let index = 0; index < 100; index += 1) {
       const response = index % 2 === 0
-        ? await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`)
-        : await request(app).get(`/api/matches/${matchCode}/live/hls/seg/segment1.ts`);
+        ? await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`).set("x-test-user", String(userId))
+        : await request(app).get(`/api/matches/${matchCode}/live/hls/seg/segment1.ts`).set("x-test-user", String(userId));
       expect(response.status).toBe(200);
     }
 
@@ -333,7 +336,7 @@ describe("match live status camera ids", () => {
     await db.update(fieldsTable).set({ cameraId: "cam1" }).where(eq(fieldsTable.id, fieldId));
     try {
       mockVps1();
-      const res = await request(app).get(`/api/matches/${matchCode}/live/status`).expect(200);
+      const res = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(userId)).expect(200);
       expect(res.body.live).toBe(true);
       expect(res.body.cdnUrl).toBe(cdnUrl);
       expect(vi.mocked(controlFetch).mock.calls.some(([path]) => path === "/var/cam1/window")).toBe(true);
@@ -346,7 +349,7 @@ describe("match live status camera ids", () => {
     await db.update(fieldsTable).set({ cameraId: null }).where(eq(fieldsTable.id, fieldId));
     try {
       mockVps1();
-      const res = await request(app).get(`/api/matches/${matchCode}/live/status`).expect(200);
+      const res = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(userId)).expect(200);
       expect(res.body.live).toBe(true);
     } finally {
       await db.update(fieldsTable).set({ cameraId: "camera1" }).where(eq(fieldsTable.id, fieldId));
@@ -361,9 +364,95 @@ describe("match live plays only from Bunny", () => {
         ? { ok: true, status: 200, body: { variants: { hls: { live: true, newestAgeSec: 2 } } } }
         : { ok: true, status: 200, body: { on: true, live: true, cdnUrl: null } }
     ));
-    const res = await request(app).get(`/api/matches/${matchCode}/live/status`).expect(200);
+    const res = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(userId)).expect(200);
     expect(res.body.live).toBe(false);
     expect(res.body.cdnUrl).toBeNull();
     expect(res.body.panAvailable).toBe(false);
+  });
+});
+
+describe("match VAR is only for the match's people", () => {
+  const cdnUrl = "https://replayjo.b-cdn.net/var/cam1/0123456789abcdef0123456789abcdef/index.m3u8";
+  let strangerId: number;
+  let playerId: number;
+  let coachId: number;
+  let academyId: number;
+
+  function mockVps1() {
+    vi.mocked(controlFetch).mockImplementation(async (path: string) => (
+      path.endsWith("/window")
+        ? { ok: true, status: 200, body: { variants: { hls: { live: true, newestAgeSec: 2 } } } }
+        : { ok: true, status: 200, body: { on: true, live: true, cdnUrl } }
+    ));
+    vi.mocked(controlResponse).mockImplementation(async (path) => (
+      path.endsWith("/playlist.m3u8")
+        ? new Response("#EXTM3U\n#EXTINF:4,\nseg/segment1.ts\n", { status: 200 })
+        : new Response(new Uint8Array([0, 1, 2]), { status: 200, headers: { "Content-Type": "video/mp2t" } })
+    ));
+  }
+
+  beforeAll(async () => {
+    const rows = await db.insert(usersTable).values([
+      { name: `Stranger ${TAG}`, email: `stranger_${TAG}@test.local`, isGuest: false, profileComplete: true },
+      { name: `Player ${TAG}`, email: `player_${TAG}@test.local`, isGuest: false, profileComplete: true },
+      { name: `Coach ${TAG}`, email: `coach_${TAG}@test.local`, isGuest: false, profileComplete: true },
+    ]).returning({ id: usersTable.id });
+    [strangerId, playerId, coachId] = rows.map((row) => row.id);
+    const [room] = await db.select({ id: matchRoomsTable.id }).from(matchRoomsTable)
+      .where(eq(matchRoomsTable.footageRequestId, requestId));
+    await db.insert(matchPlayersTable).values({
+      matchId: room.id, userId: playerId, displayName: "Player", inviteToken: `tok_${TAG}`, rsvp: "in",
+    });
+    const [academy] = await db.insert(academiesTable).values({ name: `VAR academy ${TAG}`, fieldId })
+      .returning({ id: academiesTable.id });
+    academyId = academy.id;
+    await db.insert(academyMembersTable).values({ userId: coachId, academyId, role: "coach" });
+  });
+
+  afterAll(async () => {
+    await db.update(footageRequestsTable).set({ academyId: null }).where(eq(footageRequestsTable.id, requestId));
+    if (academyId) await db.delete(academiesTable).where(eq(academiesTable.id, academyId));
+    await db.delete(usersTable).where(inArray(usersTable.id, [strangerId, playerId, coachId]));
+  });
+
+  it("refuses the live status, playlist, segments and live clips to a signed-out or unrelated viewer", async () => {
+    mockVps1();
+    const signedOut = await request(app).get(`/api/matches/${matchCode}/live/status`);
+    expect(signedOut.status).toBe(401);
+    expect(signedOut.body.cdnUrl).toBeUndefined();
+
+    const stranger = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(strangerId));
+    expect(stranger.status).toBe(403);
+    expect(stranger.body.cdnUrl).toBeUndefined();
+
+    expect((await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`)).status).toBe(401);
+    expect((await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`)
+      .set("x-test-user", String(strangerId))).status).toBe(403);
+    expect((await request(app).get(`/api/matches/${matchCode}/live/hls/seg/segment1.ts`)
+      .set("x-test-user", String(strangerId))).status).toBe(403);
+    expect((await request(app).post(`/api/matches/${matchCode}/live-clips`)
+      .set("x-test-user", String(strangerId)).send(clipInput())).status).toBe(403);
+    expect(controlResponse).not.toHaveBeenCalled();
+    expect(controlFetch).not.toHaveBeenCalled();
+  });
+
+  it("serves an \"in\" player of the match", async () => {
+    mockVps1();
+    const res = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(playerId)).expect(200);
+    expect(res.body.cdnUrl).toBe(cdnUrl);
+    await request(app).get(`/api/matches/${matchCode}/live/hls/playlist.m3u8`).set("x-test-user", String(playerId)).expect(200);
+  });
+
+  it("keeps an academy session to that academy's members", async () => {
+    mockVps1();
+    await db.update(footageRequestsTable).set({ academyId }).where(eq(footageRequestsTable.id, requestId));
+    try {
+      expect((await request(app).get(`/api/matches/${matchCode}/live/status`)
+        .set("x-test-user", String(playerId))).status).toBe(403);
+      const coach = await request(app).get(`/api/matches/${matchCode}/live/status`).set("x-test-user", String(coachId)).expect(200);
+      expect(coach.body.cdnUrl).toBe(cdnUrl);
+    } finally {
+      await db.update(footageRequestsTable).set({ academyId: null }).where(eq(footageRequestsTable.id, requestId));
+    }
   });
 });

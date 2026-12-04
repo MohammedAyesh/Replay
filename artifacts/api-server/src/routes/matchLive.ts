@@ -2,7 +2,9 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { Readable } from "node:stream";
 import { and, eq } from "drizzle-orm";
 import {
+  academyMembersTable,
   db,
+  fieldOwnersTable,
   userClipsTable,
 } from "@workspace/db";
 import {
@@ -14,7 +16,7 @@ import {
 } from "@workspace/api-zod";
 import { getLocalUserRecord, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { LIVE_CAMERA_UPSTREAM, liveCameraAlias, varCdnUrl } from "../lib/liveCameras";
-import { loadRoomByCode, matchPhase, matchWindow, normalizeCode } from "../lib/matchRooms";
+import { isPlaying, loadRoomByCode, matchPhase, matchWindow, normalizeCode, rosterFor } from "../lib/matchRooms";
 import { logger } from "../lib/logger";
 import { controlFetch, controlResponse } from "./contabo";
 import { pipeLiveSegment, rewriteLivePlaylist } from "../lib/liveHlsProxy";
@@ -66,6 +68,7 @@ function consumeRateLimit(
 
 export function resetMatchLiveRateLimits(): void {
   rateBuckets.clear();
+  varAccessCache.clear();
 }
 
 function rateLimit(max: number, scope: string, message: string) {
@@ -126,6 +129,69 @@ function cameraForMatch(ctx: MatchLiveContext): { controlCamera: string; streamC
   if (!controlCamera) return null;
   const streamCamera = LIVE_CAMERA_UPSTREAM.get(controlCamera) ?? varCamera(controlCamera);
   return { controlCamera, streamCamera };
+}
+
+type LiveViewer = NonNullable<Awaited<ReturnType<typeof getLocalUserRecord>>>;
+const VAR_ACCESS_CACHE_MS = 30_000;
+const varAccessCache = new Map<string, number>();
+
+/**
+ * The VAR feed is the match itself, so it gets the access the other VAR paths use
+ * (early play, the owner's VAR): an academy session is for that academy's members;
+ * any other booking for its captain, its "in" players, whoever booked it and the
+ * field's owners. Admins always. A room code alone is not enough.
+ */
+async function canWatchMatchVar(ctx: MatchLiveContext, viewer: LiveViewer | null): Promise<boolean> {
+  if (!viewer) return false;
+  if (viewer.isAdmin) return true;
+  const key = `${viewer.id}:${ctx.room.id}`;
+  const cachedUntil = varAccessCache.get(key);
+  if (cachedUntil !== undefined && cachedUntil > Date.now()) return true;
+
+  let allowed = false;
+  if (ctx.request.academyId !== null) {
+    if (!viewer.isGuest) {
+      const [member] = await db.select({ id: academyMembersTable.id }).from(academyMembersTable).where(and(
+        eq(academyMembersTable.academyId, ctx.request.academyId),
+        eq(academyMembersTable.userId, viewer.id),
+      )).limit(1);
+      allowed = Boolean(member);
+    }
+  } else if (ctx.room.captainUserId === viewer.id || ctx.request.requestedBy === viewer.id) {
+    allowed = true;
+  } else {
+    const roster = await rosterFor(ctx.room.id);
+    if (isPlaying(roster.find((player) => player.userId === viewer.id))) {
+      allowed = true;
+    } else {
+      const [owner] = await db.select({ id: fieldOwnersTable.id }).from(fieldOwnersTable).where(and(
+        eq(fieldOwnersTable.fieldId, ctx.room.fieldId),
+        eq(fieldOwnersTable.userId, viewer.id),
+      )).limit(1);
+      allowed = Boolean(owner);
+    }
+  }
+  if (allowed) {
+    const now = Date.now();
+    if (varAccessCache.size > 20_000) {
+      for (const [entry, until] of varAccessCache) if (until <= now) varAccessCache.delete(entry);
+    }
+    varAccessCache.set(key, now + VAR_ACCESS_CACHE_MS);
+  }
+  return allowed;
+}
+
+async function requireVarViewer(req: Request, res: Response, ctx: MatchLiveContext): Promise<boolean> {
+  let viewer: LiveViewer | null = null;
+  try {
+    viewer = await getLocalUserRecord(req);
+  } catch {
+    viewer = null;
+  }
+  if (await canWatchMatchVar(ctx, viewer)) return true;
+  if (!viewer) res.status(401).json({ error: "Sign in to watch this match's VAR" });
+  else res.status(403).json({ error: "Only this match's players can watch its VAR" });
+  return false;
 }
 
 function isWithinLiveWindow(ctx: MatchLiveContext, now = Date.now()): boolean {
@@ -260,6 +326,7 @@ async function ensureMediaAccess(req: Request, res: Response): Promise<{
 } | null> {
   const ctx = await getMatchContext(req, res);
   if (!ctx) return null;
+  if (!(await requireVarViewer(req, res, ctx))) return null;
   if (!isWithinLiveWindow(ctx)) {
     res.status(404).json({ error: "Live playback is outside this match window" });
     return null;
@@ -278,6 +345,7 @@ router.get(
   async (req, res): Promise<void> => {
   const ctx = await getMatchContext(req, res);
   if (!ctx) return;
+  if (!(await requireVarViewer(req, res, ctx))) return;
   try {
     res.set("Cache-Control", "no-store").json(await readLiveStatus(ctx));
   } catch (error) {
@@ -388,6 +456,11 @@ router.post("/matches/:code/live-clips", async (req, res): Promise<void> => {
   const ctx = await loadRoomByCode(params.data.code);
   if (!ctx) {
     res.status(404).json({ error: "Match not found" });
+    return;
+  }
+  // A live clip is a copy of the VAR feed: the same people may make one.
+  if (!(await canWatchMatchVar(ctx, user))) {
+    res.status(403).json({ error: "Only this match's players can watch its VAR" });
     return;
   }
   const camera = cameraForMatch(ctx);
