@@ -46,6 +46,10 @@ export type PitchMarks = {
   /** How the camera was recording ("8k" | "4k"): picks the lens. A 3840-wide game frame can't tell by itself. */
   mode?: "8k" | "4k";
   fixCode?: string | null;
+  /** The fitted pitch lines as the panorama lens bends them, in this still's pixels (absent before a fit). */
+  polylines?: Record<"farTouchline" | "nearTouchline" | "leftGoalLine" | "rightGoalLine" | "halfwayLine", number[][][]> | null;
+  /** Which dot the fix is about (0 near-left, 1 far-left, 2 far-right, 3 near-right, 4 far end of the halfway line). */
+  fixPoint?: number | null;
 };
 
 export type PitchMarksBody = Pick<PitchMarks, "points" | "imageWidth" | "imageHeight" | "lengthM" | "widthM" | "mastHeightM" | "source" | "mode">;

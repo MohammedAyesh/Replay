@@ -21,6 +21,7 @@ import {
   isTap,
   nextMissing,
   panBy,
+  scalePitchLines,
   shapeHint,
   stageToImage,
   toPixelPoints,
@@ -258,9 +259,13 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
   const startOver = () => { setMarks({}); setActive("farLeft"); setResult(null); fit.reset(); goTo("farLeft", {}); };
 
   const prompt = !cornersDone(marks) || !marks[active] ? p.tap(p.points[active]) : !result ? p.allDone : "";
-  const polylines = (result as (PitchMarks & { polylines?: CameraSetupPolylines }) | null)?.polylines;
   const imgW = still.state === "ok" ? still.width : 1;
   const imgH = still.state === "ok" ? still.height : 1;
+  // The Duo 3 picture is a panorama: the pitch's straight lines come out curved. Only vps1's fit knows the
+  // lens, so the outline is drawn from its lines (on this still's size) and never as straight lines between dots.
+  const polylines = result
+    ? (scalePitchLines(result.polylines, result.imageWidth, result.imageHeight, imgW, imgH) as CameraSetupPolylines | null)
+    : null;
   const r = dotRadius(9, imgW, v, stage);
 
   return (
@@ -338,11 +343,6 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
             <img src={still.url} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-fill" />
             <svg viewBox={`0 0 ${imgW} ${imgH}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
               {polylines && <PitchModelPolylineOverlay polylines={polylines} opacity={0.9} />}
-              {!polylines && cornersDone(marks) && (
-                <polygon
-                  points={(["farLeft", "farRight", "nearRight", "nearLeft"] as const).map((k) => `${marks[k]!.x * imgW},${marks[k]!.y * imgH}`).join(" ")}
-                  fill="rgba(47,216,196,.08)" stroke="#2fd8c4" strokeWidth={2} strokeDasharray="10 8" vectorEffect="non-scaling-stroke" />
-              )}
               {MARK_ORDER.map((k, i) => {
                 const m = marks[k];
                 if (!m) return null;

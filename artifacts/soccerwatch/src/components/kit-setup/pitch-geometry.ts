@@ -189,3 +189,23 @@ function clamp(n: number, lo: number, hi: number): number {
 function clamp01(n: number): number {
   return clamp(n, 0, 1);
 }
+
+/** The five fitted lines as the panorama lens bends them: per line, segments of [x, y] pixels. */
+export type PitchLines = Record<"farTouchline" | "nearTouchline" | "leftGoalLine" | "rightGoalLine" | "halfwayLine", number[][][]>;
+const LINE_NAMES = ["farTouchline", "nearTouchline", "leftGoalLine", "rightGoalLine", "halfwayLine"] as const;
+
+/**
+ * The fitted lines, measured on a still of `fromW`×`fromH`, redrawn on one of `toW`×`toH` (a new picture from the
+ * same camera can differ in size). Lines are never invented: no lines in → null out, a missing line → [].
+ */
+export function scalePitchLines(lines: Partial<PitchLines> | null | undefined, fromW: number, fromH: number, toW: number, toH: number): PitchLines | null {
+  if (!lines || !(fromW > 0) || !(fromH > 0) || !(toW > 0) || !(toH > 0)) return null;
+  const sx = toW / fromW, sy = toH / fromH;
+  const out = {} as PitchLines;
+  let any = false;
+  for (const name of LINE_NAMES) {
+    out[name] = (lines[name] ?? []).map((seg) => seg.map(([x, y]) => [x * sx, y * sy]));
+    if (out[name].length) any = true;
+  }
+  return any ? out : null;
+}

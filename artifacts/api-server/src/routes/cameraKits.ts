@@ -34,6 +34,7 @@ import {
   pitchMeasurements,
   portableEnabled,
   reviewSetup,
+  parsePitchPolylines,
   savePitchMarks,
   setGameAnalyse,
   setupRole,
@@ -614,24 +615,16 @@ const pitchBody = z.object({
   mode: z.enum(["8k", "4k"]).optional(),
 }).refine((b) => b.points.every((p) => p.x >= 0 && p.y >= 0 && p.x <= b.imageWidth && p.y <= b.imageHeight), { message: "points" });
 
-type Pt = { x: number; y: number };
-const isPt = (v: unknown): v is Pt => {
-  const p = v as Pt | null;
-  return !!p && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
-};
-
-/** vps1's drawing aids, passed to the client as sent when they have the expected shape. */
-function fitExtras(b: Record<string, unknown>): { fixPoint: Pt | null; polylines: Pt[][] | null } {
-  const fixPoint = isPt(b.fixPoint) ? { x: b.fixPoint.x, y: b.fixPoint.y } : null;
-  const lines = b.polylines;
-  const polylines = Array.isArray(lines) && lines.length <= 64
-    && lines.every((line) => Array.isArray(line) && line.length <= 2000 && line.every(isPt))
-    ? (lines as Pt[][]).map((line) => line.map((p) => ({ x: p.x, y: p.y })))
-    : null;
-  return { fixPoint, polylines };
+/**
+ * vps1's `fixPoint`: the index, in the contract order (0 near-left … 4 far end of the halfway
+ * line), of the dot its fix is about; null when the fix isn't about one dot.
+ */
+function fixPointOf(b: Record<string, unknown>): number | null {
+  const v = b.fixPoint;
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4 ? v : null;
 }
 
-function parseFit(body: unknown): PitchFitResult | null {
+function parseFit(body: unknown, imageWidth: number, imageHeight: number): PitchFitResult | null {
   const b = (body ?? {}) as Record<string, unknown>;
   if (b.verdict !== "pass" && b.verdict !== "review" && b.verdict !== "fail") return null;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -643,6 +636,7 @@ function parseFit(body: unknown): PitchFitResult | null {
     lengthM: num(b.lengthM),
     widthM: num(b.widthM),
     pitchModel: b.pitchModel ?? null,
+    polylines: parsePitchPolylines(b.polylines, imageWidth, imageHeight),
   };
 }
 
@@ -677,11 +671,13 @@ router.post("/kits/setups/:setupId/pitch", async (req, res): Promise<void> => {
     }, 30_000);
     if (r.status === 404) { res.status(501).json({ error: "Marking the pitch isn't switched on for this camera yet." }); return; }
     if (r.status === 409) { res.status(409).json({ error: "This camera is reached through Reolink's cloud: the pitch can't be measured.", reason: "cloud" }); return; }
-    const fit = r.ok ? parseFit(r.body) : null;
+    const fit = r.ok ? parseFit(r.body, input.imageWidth, input.imageHeight) : null;
     if (!fit) { res.status(502).json({ error: "The pitch couldn't be checked. Try again." }); return; }
     const saved = await savePitchMarks(s.setup, input, fit);
-    // fixPoint and polylines are drawing aids for this answer only; they aren't stored.
-    res.json({ ...saved.marks, ...fitExtras((r.body ?? {}) as Record<string, unknown>) });
+    // The curved lines are saved with the marks (they redraw on the saved picture); a failed fit
+    // still shows its lines once, so the person sees where the lens put the pitch.
+    const polylines = saved.marks.polylines ?? (fit.verdict === "fail" ? fit.polylines ?? null : null);
+    res.json({ ...saved.marks, polylines, fixPoint: fixPointOf((r.body ?? {}) as Record<string, unknown>) });
   } catch (error) {
     if (error instanceof KitError) { fail(res, error, "Could not check the pitch"); return; }
     res.status(502).json({ error: "The pitch couldn't be checked. Try again." });

@@ -28,6 +28,8 @@ import {
   type FootageRequest,
   type KitCalibration,
   type PitchMarks,
+  type PitchPolylines,
+  PITCH_LINES,
   type TrackingPitchModel,
 } from "@workspace/db";
 import { sourceVideoGuidFromUrl } from "./analysisJobs";
@@ -790,7 +792,41 @@ export type PitchFitResult = {
   lengthM: number | null;
   widthM: number | null;
   pitchModel: unknown;
+  /** The fitted lines as the panorama bends them, in the still's pixels (kept with the marks so they redraw). */
+  polylines?: PitchPolylines | null;
 };
+
+/**
+ * vps1's pitch_fit.py `polylines`: {farTouchline, nearTouchline, leftGoalLine, rightGoalLine, halfwayLine},
+ * each a list of segments, each a list of [x, y] still pixels. Anything else (or too big) → null; a missing
+ * line becomes [] so the drawing code can rely on all five keys.
+ */
+export function parsePitchPolylines(value: unknown, imageWidth: number, imageHeight: number): PitchPolylines | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const out = {} as PitchPolylines;
+  let points = 0;
+  for (const name of PITCH_LINES) {
+    const segs = v[name] ?? [];
+    if (!Array.isArray(segs) || segs.length > 16) return null;
+    const clean: number[][][] = [];
+    for (const seg of segs) {
+      if (!Array.isArray(seg) || seg.length < 2 || seg.length > 400) return null;
+      const s: number[][] = [];
+      for (const p of seg) {
+        if (!Array.isArray(p) || p.length !== 2) return null;
+        const [x, y] = p as unknown[];
+        if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+        if (x < -imageWidth || x > 2 * imageWidth || y < -imageHeight || y > 2 * imageHeight) return null;
+        s.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+      }
+      points += s.length;
+      clean.push(s);
+    }
+    out[name] = clean;
+  }
+  return points > 0 && points <= 4000 ? out : null;
+}
 
 /**
  * Keep the marked pitch when vps1's fit passes or needs a look: the dots become the game's
@@ -814,6 +850,7 @@ export async function savePitchMarks(setup: CameraSetup, input: PitchFitInput, f
     at: now.toISOString(),
     source: input.source,
     mode: input.mode,
+    ...(fit.verdict !== "fail" && fit.polylines ? { polylines: fit.polylines } : {}),
   };
   if (fit.verdict === "fail") return { marks, setup };
   const parsed = parsePitchModel(fit.pitchModel);

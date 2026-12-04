@@ -17,6 +17,7 @@ import {
   stageToImage,
   toPixelPoints,
   zoomAbout,
+  scalePitchLines,
   type Marks,
   type Stage,
 } from "./pitch-geometry";
@@ -223,5 +224,25 @@ describe("live view", () => {
     expect(withStream("/api/kits/7/preview/abc_stream.m3u8?session=x1", "sub")).toBe("/api/kits/7/preview/abc_stream.m3u8?session=x1&stream=sub");
     expect(withStream("/api/kits/7/preview/abc_seg3.mp4", "sub")).toBe("/api/kits/7/preview/abc_seg3.mp4?stream=sub");
     expect(withStream("/x?stream=main", "sub")).toBe("/x?stream=main");
+  });
+});
+
+describe("scalePitchLines (fitted panorama lines on another still size)", () => {
+  const lines = {
+    farTouchline: [[[100, 50], [200, 40], [300, 50]]],
+    nearTouchline: [],
+    leftGoalLine: [[[100, 50], [10, 200]]],
+    rightGoalLine: [[[300, 50], [390, 200]]],
+    halfwayLine: [[[200, 40], [200, 200]]],
+  };
+  it("keeps the curve, scaled to the new picture", () => {
+    const out = scalePitchLines(lines, 400, 200, 800, 400)!;
+    expect(out.farTouchline[0]).toEqual([[200, 100], [400, 80], [600, 100]]);
+    expect(out.nearTouchline).toEqual([]);
+  });
+  it("draws nothing without a fit: never straight lines between the dots", () => {
+    expect(scalePitchLines(null, 400, 200, 400, 200)).toBeNull();
+    expect(scalePitchLines({ farTouchline: [] }, 400, 200, 400, 200)).toBeNull();
+    expect(scalePitchLines(lines, 0, 200, 400, 200)).toBeNull();
   });
 });

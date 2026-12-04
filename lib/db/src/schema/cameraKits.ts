@@ -104,7 +104,16 @@ export type PitchMarks = {
   source: "live" | "game";
   /** The still's geometry ("8k" 7680×2160, "4k" the stitched panorama); absent on older marks. */
   mode?: "8k" | "4k";
+  /**
+   * The fitted pitch lines as the panorama lens bends them, in the still's pixels (vps1 pitch_fit.py
+   * `polylines`): each line is a list of segments (split where it leaves the picture), each segment a
+   * list of [x, y]. Absent on failed fits and older marks.
+   */
+  polylines?: PitchPolylines;
 };
+
+export const PITCH_LINES = ["farTouchline", "nearTouchline", "leftGoalLine", "rightGoalLine", "halfwayLine"] as const;
+export type PitchPolylines = Record<(typeof PITCH_LINES)[number], number[][][]>;
 
 export const cameraSetupsTable = pgTable("camera_setups", {
   id: serial("id").primaryKey(),
