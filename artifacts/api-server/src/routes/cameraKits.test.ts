@@ -923,3 +923,129 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     await request(app).get("/api/kits/games").expect(401);
   });
 });
+
+describe("Stop, measure again and the measuring queue", () => {
+  let kit: typeof cameraKitsTable.$inferSelect;
+  const at = (minutesFromNow: number) => new Date(Date.now() + minutesFromNow * 60_000);
+
+  beforeAll(async () => {
+    [kit] = await db.insert(cameraKitsTable).values({
+      academyId, name: `Stop kit ${tag}`, cameraId: "camera31", token: `stop-kit-${tag}`,
+    }).returning();
+    // Switched on for the academy (the first test does this too; these also run on their own).
+    const rules = await db.select().from(settingsRulesTable)
+      .where(and(eq(settingsRulesTable.key, "labs.portableCameras"), eq(settingsRulesTable.scopeId, academyId)));
+    if (!rules.length) {
+      await db.insert(settingsRulesTable).values({ key: "labs.portableCameras", scopeType: "academy", scopeId: academyId, value: true, priority: 0 });
+      invalidateSettingsCache();
+    }
+  });
+
+  afterEach(() => { control.respond = null; });
+
+  /** A game recording since `startedMinutesAgo`, booked for `bookedMinutes`, on a live pull. */
+  async function recordingGame(startedMinutesAgo: number, bookedMinutes: number, extra: Partial<typeof cameraSetupsTable.$inferInsert> = {}) {
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const started = at(-startedMinutesAgo);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + bookedMinutes);
+    const [field] = await db.select({ id: fieldsTable.id }).from(fieldsTable).limit(1);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId: field.id, cameraId: kit.cameraId, requestedBy: coachId, startLocal, endLocal,
+      requestedSeconds: bookedMinutes * 60, status: "recording", vpsJobId: `stop-job-${tag}-${startedMinutesAgo}-${bookedMinutes}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Stop pitch", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + bookedMinutes * 60_000), startLocal, endLocal,
+      footageRequestId: booking.id, ...extra,
+    }).returning();
+    return { setup, booking };
+  }
+
+  it("only notes the time when Stop is pressed after the booked end, and never books a longer window", async () => {
+    const { stopSetupRecording } = await import("../lib/cameraKits");
+    const { setup, booking } = await recordingGame(95, 90);
+    const before = control.calls.length;
+    const row = await stopSetupRecording(setup, kit, coachId);
+    expect(control.calls.slice(before)).toEqual([]);
+    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id, endLocal: setup.endLocal });
+    expect(row.stoppedAt).toBeInstanceOf(Date);
+    const [still] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    expect(still.status).toBe("recording");
+  });
+
+  it("caps what is pulled on Stop at the booked minutes", async () => {
+    const { stopSetupRecording } = await import("../lib/cameraKits");
+    // The wall clock says 95 minutes were played on a 90-minute booking whose end hasn't passed yet.
+    const { setup } = await recordingGame(95, 90, { endsAt: at(5) });
+    const row = await stopSetupRecording(setup, kit, coachId);
+    const [pull] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, row.footageRequestId!));
+    expect(pull.requestedSeconds).toBe(90 * 60);
+    expect(row.endLocal).toBe(setup.endLocal);
+  });
+
+  it("keeps the game on its booking when the booking can't be cancelled", async () => {
+    const { setup, booking } = await recordingGame(20, 60);
+    control.respond = (_path, opts) => opts.method === "DELETE"
+      ? { ok: false, status: 500, body: { detail: "vps1 is busy" } }
+      : undefined;
+    const requestsBefore = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
+    const res = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(coachId)).expect(502);
+    expect(res.body.error).toContain("couldn't be stopped");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id, stoppedAt: null });
+    const requestsAfter = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
+    expect(requestsAfter.length).toBe(requestsBefore.length);
+  });
+
+  it("won't measure again a game that isn't analysed", async () => {
+    const [game] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "No analysis", status: "approved", analyse: false,
+    }).returning();
+    const res = await request(app).post(`/api/kits/setups/${game.id}/review`).set(auth(ownerId)).send({ action: "remeasure" }).expect(409);
+    expect(res.body.error).toContain("isn't analysed");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, game.id));
+    expect(row.status).toBe("approved");
+  });
+
+  it("lists only set-ups the worker can measure, so ones it can't never hold the queue", async () => {
+    const old = new Date("2000-01-01T00:00:00Z");
+    // 20 old set-ups the worker can do nothing with: no footage yet.
+    await db.insert(cameraSetupsTable).values(Array.from({ length: 20 }, (_, i) => ({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: `Stuck ${i}`, status: "measuring" as const,
+      updatedAt: new Date(old.getTime() + i * 1000),
+    })));
+    const [field] = await db.select({ id: fieldsTable.id }).from(fieldsTable).limit(1);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId: field.id, cameraId: kit.cameraId, requestedBy: coachId, startLocal: "2026-12-01 18:00", endLocal: "2026-12-01 19:00",
+      requestedSeconds: 3600, status: "ready", videoId: "abababab-1111-4111-8111-111111111111",
+    }).returning();
+    const [ready] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Ready", status: "measuring",
+      footageRequestId: booking.id, updatedAt: new Date(old.getTime() + 60_000),
+    }).returning();
+    // Left in measuring by an older "measure again" on a game that isn't analysed.
+    const [unanalysed] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Unanalysed", status: "measuring", analyse: false,
+      footageRequestId: booking.id, updatedAt: old,
+    }).returning();
+
+    const pending = await request(app).get("/api/worker/kit-setups/pending").set("x-worker-key", "kit-worker-key").expect(200);
+    const ids = (pending.body.setups as Array<{ setupId: number }>).map((s) => s.setupId);
+    expect(ids).toContain(ready.id);
+    expect(ids).not.toContain(unanalysed.id);
+    const [moved] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, unanalysed.id));
+    expect(moved.status).toBe("approved");
+  });
+
+  it("moves an unanalysed game on when the worker answers it", async () => {
+    const [game] = await db.insert(cameraSetupsTable).values({
+      kitId: kit.id, academyId, mastHeightM: 5, placeName: "Answered", status: "measuring", analyse: false,
+    }).returning();
+    const posted = await request(app).post(`/api/worker/kit-setups/${game.id}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: false, error: "Analysis is off for this game, so the pitch isn't measured automatically." }).expect(200);
+    expect(posted.body.status).toBe("approved");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, game.id));
+    expect(row).toMatchObject({ status: "approved", calibration: null, pitchModel: null });
+  });
+});

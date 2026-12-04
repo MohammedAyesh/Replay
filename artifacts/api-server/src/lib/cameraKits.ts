@@ -12,7 +12,7 @@
  * it waits for the owner on the Cameras page and stats show "pitch not confirmed".
  */
 import crypto from "node:crypto";
-import { and, desc, eq, gte, ilike, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   academyMembersTable,
   analysisJobsTable,
@@ -284,11 +284,30 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
     const [row] = await db.update(cameraSetupsTable).set({ status: statusAfterFootage(setup), stoppedAt: now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
     return row;
   }
+  // Past the booked end the booking already holds the whole game and is being pulled: cancelling
+  // it now would throw that pull away and book a window longer than the one booked. Just note it.
+  if (setup.endsAt && now.getTime() >= setup.endsAt.getTime()) {
+    const [row] = await db.update(cameraSetupsTable).set({ stoppedAt: setup.stoppedAt ?? now, updatedAt: now }).where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
+  }
   if (request) {
     const result = await cancelFootageRequest(request, { message: "Stopped early from the camera set-up" });
-    if ("error" in result) logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking");
+    if ("error" in result) {
+      // The booking may still complete. Moving the game to a new pull now would leave that
+      // booking without its game, and it would land as an ordinary owner request.
+      logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking");
+      throw new KitError(
+        `The recording couldn't be stopped (${result.error}). It carries on until its booked end; try Stop again in a minute.`,
+        result.status === 409 ? 409 : 502,
+        "stop_failed",
+      );
+    }
   }
-  const played = wallMinutes(ammanLocal(now)) - wallMinutes(setup.startLocal);
+  const booked = setup.endLocal ? wallMinutes(setup.endLocal) - wallMinutes(setup.startLocal) : Number.NaN;
+  const played = Math.min(
+    wallMinutes(ammanLocal(now)) - wallMinutes(setup.startLocal),
+    Number.isFinite(booked) && booked > 0 ? booked : Number.POSITIVE_INFINITY,
+  );
   if (!Number.isFinite(played) || played < MIN_RECORDING_MINUTES) {
     const [row] = await db.update(cameraSetupsTable).set({ status: "cancelled", stoppedAt: now, footageRequestId: request?.id ?? null, updatedAt: now })
       .where(eq(cameraSetupsTable.id, setup.id)).returning();
@@ -389,6 +408,13 @@ export function hasDotsModel(setup: Pick<CameraSetup, "pitchMarks" | "pitchModel
 }
 
 export async function applyCalibration(setup: CameraSetup, input: CalibrationInput, now = new Date()): Promise<CameraSetup> {
+  if (!setup.analyse && !input.ok) {
+    // The worker can't measure a game that isn't analysed and says so: it goes where an
+    // unanalysed game belongs, with whatever it already had (dots included) left alone.
+    const [row] = await db.update(cameraSetupsTable).set({ status: statusAfterFootage(setup), updatedAt: now })
+      .where(eq(cameraSetupsTable.id, setup.id)).returning();
+    return row;
+  }
   let model: TrackingPitchModel | null = null;
   if (input.pitchModel != null) {
     const parsed = parsePitchModel(input.pitchModel);
@@ -459,6 +485,10 @@ export async function reviewSetup(
 ): Promise<CameraSetup> {
   if (!["measured", "needs_look", "approved"].includes(setup.status)) throw new KitError("There's nothing to review yet.", 409);
   if (action === "remeasure") {
+    // Nothing measures a game that isn't analysed: it would sit in "measuring" for good.
+    if (!setup.analyse) {
+      throw new KitError("This game isn't analysed, so the pitch can't be measured again. Switch analysis on, or mark the pitch with the corner dots.", 409, "not_analysed");
+    }
     const [row] = await db.update(cameraSetupsTable).set({ status: "measuring", reviewedBy: userId, reviewedAt: now, updatedAt: now })
       .where(eq(cameraSetupsTable.id, setup.id)).returning();
     return row;
@@ -968,11 +998,26 @@ async function footageForSetups(setups: CameraSetup[]): Promise<Map<number, Setu
 
 /** Set-ups whose footage is in and whose pitch is still to be measured. */
 export async function pendingCalibrations() {
-  const setups = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.status, "measuring")).orderBy(cameraSetupsTable.updatedAt).limit(20);
+  // A game that isn't analysed has nothing to measure. One left in measuring (an older
+  // "measure again") goes where an unanalysed game belongs instead of waiting for good.
+  await db.update(cameraSetupsTable).set({ status: "approved", updatedAt: new Date() })
+    .where(and(eq(cameraSetupsTable.status, "measuring"), eq(cameraSetupsTable.analyse, false)));
+  // Only set-ups the worker can act on (a kit, footage with a video) take one of the 20 places:
+  // filtered before the limit, so ones it would skip never hold the queue.
+  const rows = await db.select({ setup: cameraSetupsTable, kit: cameraKitsTable, request: footageRequestsTable })
+    .from(cameraSetupsTable)
+    .innerJoin(cameraKitsTable, eq(cameraKitsTable.id, cameraSetupsTable.kitId))
+    .innerJoin(footageRequestsTable, eq(footageRequestsTable.id, cameraSetupsTable.footageRequestId))
+    .where(and(
+      eq(cameraSetupsTable.status, "measuring"),
+      eq(cameraSetupsTable.analyse, true),
+      isNotNull(footageRequestsTable.videoId),
+      ne(footageRequestsTable.videoId, ""),
+    ))
+    .orderBy(cameraSetupsTable.updatedAt, cameraSetupsTable.id)
+    .limit(20);
   const out = [];
-  for (const s of setups) {
-    const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, s.kitId));
-    const [request] = s.footageRequestId ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, s.footageRequestId)) : [];
+  for (const { setup: s, kit, request } of rows) {
     if (!kit || !request?.videoId) continue;
     const [recording] = await db.select({ id: recordingsTable.id }).from(recordingsTable)
       .where(like(recordingsTable.videoUrl, `%/${request.videoId}/%`))
