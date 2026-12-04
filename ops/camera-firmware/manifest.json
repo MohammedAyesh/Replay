@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "updated": "2026-12-04",
+  "source": "sha256sum/stat run read-only on vps1 2026-12-04 13:36Z; device/do_before_app md5s from the app squashfs inside each pak (unsquashfs in /tmp/pc2-flash, deleted after)",
+  "boards": {
+    "IPC_NT17NA616MPW": {
+      "family": "NT17",
+      "chip": "CHIP_NT98539A",
+      "model": "Reolink Duo 3 WiFi",
+      "item_no": "W750",
+      "example_camera": "cam3",
+      "pak_layout": {"magic": "0x32725913", "entries": 13, "table_end": 960, "crc_tail_from": 1948},
+      "chunk_bytes": 491520,
+      "chunk_note": "nginx client_max_body_size 512k and /mnt/tmp is a 55 MB tmpfs; 40 KB chunks crashed the FastCGI worker (2060 requests). 480 KB chunks proven 2026-11-27 and 2026-12-03.",
+      "upload_budget_s": 250,
+      "budget_note": "UpgradePrepare stops the recorder and the watchdog reboots the camera ~5 min later. The whole upload must finish inside 250 s from UpgradePrepare; an incomplete image is rejected and the camera reboots on its old firmware.",
+      "base_firmver": "v3.2.0.4989_2509111449",
+      "base_build": 4989,
+      "min_from_build": 4989,
+      "name_template": "IPC_NT17NA616MPW.{n}_2509111449.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+      "name_min": 5001,
+      "name_note": "Version gate = the number in the file NAME; must be newer than what the camera last ran. cam3 has run 4993..5000, so the next name is >= 5001.",
+      "build": {
+        "file": "cam3_EARLY_IPC_NT17NA616MPW.5000_2509111449.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+        "vps1_path": "/root/cam3-own/cam3_EARLY_IPC_NT17NA616MPW.5000_2509111449.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+        "sha256": "f597ec303631ac057ee7d6f79059f74aa1102d3a92dab9f4ff9762c5e8fcacc3",
+        "size": 84359524,
+        "internal_version": "pak 5000 (EARLY): 4989 stock + ownership hook (key-only dropbear), settings keeper, 32 MiB ring, 25 fps gate, enc.xml 25 fps, optional /mnt/para/replay/early.sh",
+        "expected_firmver": "v3.2.0.4989_2509111449",
+        "expected_files_md5": {
+          "/mnt/app/device": "fe4a58ede6d41ba6c02ca98695a84cbb",
+          "/mnt/app/do_before_app": "a576ccddccb6378d102d009bb211dfbc"
+        },
+        "replay_marker": "SSH-2.0-dropbear",
+        "ssh_key_hint": "vps1 /root/.ssh/cam3_access (cam3-only key baked into this pak's replay_authorized_keys)"
+      },
+      "recovery": [
+        {
+          "file": "cam3_stock_v3.2.0.4989_2509111449_IPC_NT17NA616MPW.pak",
+          "vps1_path": "/root/cam3-recovery/cam3_stock_v3.2.0.4989_2509111449_IPC_NT17NA616MPW.pak",
+          "sha256": "69950e6d8e3b23cbc5a280d4baf7ab408d7f6153449d59aab12f44ef2fc552ff",
+          "size": 83716452,
+          "firmver": "v3.2.0.4989_2509111449",
+          "official_name": "IPC_NT17NA616MPW.4989_2509111449.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+          "note": "Official Reolink stock. Flash it under a NAME numbered above the last flashed pak (>= name_min), never under its official name on a camera that has run our builds."
+        }
+      ],
+      "known_devices_md5": {
+        "653f1f7eec47a3a2977d836c8173a26c": "stock 4989 device (also pak 4993 ownership)",
+        "fe4a58ede6d41ba6c02ca98695a84cbb": "pak 4999/5000 device"
+      },
+      "newer_stock_seen": "v3.2.0.5770_2512231308 exists on Reolink's CDN (not downloaded); a camera shipping with it is refused (see README)."
+    },
+    "IPC_NT15NA416MPW": {
+      "family": "NT15",
+      "model": "Reolink Duo 3 WiFi",
+      "example_camera": "cam1",
+      "pak_layout": {"magic": "0x32725913", "entries": 15, "table_end": 1104, "crc_tail_from": 2244},
+      "chunk_bytes": 40960,
+      "chunk_note": "40 KB chunks proven on cam1 (v6.4, 664 chunks, 2026-11-25).",
+      "upload_budget_s": 300,
+      "budget_note": "The v6.4 flash took 261 s from UpgradePrepare over WireGuard and completed. NT15's behaviour after a long stall following UpgradePrepare is not measured; keep the same discipline as NT17.",
+      "base_firmver": "v3.0.0.4518_2501071706",
+      "base_build": 4518,
+      "min_from_build": 4518,
+      "name_template": "IPC_NT15NA416MPW.{n}_2501071706.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+      "name_min": 4893,
+      "name_note": "4890 = rollback62, 4891 = v6.4 (live on cam1), 4892 = rollback63 name. Next name >= 4893.",
+      "build": {
+        "file": "cam1_TWOPATHv64_IPC_NT15NA416MPW.4891_2501071706.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+        "vps1_path": "/root/v64build/cam1_TWOPATHv64_IPC_NT15NA416MPW.4891_2501071706.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+        "sha256": "b310b2fd1388ea49937c241f457be5179ed3e0b6750e676caabc77e6397714d8",
+        "size": 27164296,
+        "internal_version": "v6.4 (pak 4891): two-path 4K hook, 25 fps keeper following the agent's gop, replay-agent launcher, /mnt/para/replay/boot.sh hook",
+        "expected_firmver": "v3.0.0.4518_2501071706",
+        "expected_files_md5": {
+          "/mnt/app/device": "4994489106d8fd77c10a54df6dac59fb",
+          "/mnt/app/do_before_app": "cadfeb5c8752b3f2a1a40f0a6bb3f747",
+          "/mnt/app/replay_launch.sh": "894b3240f22b1a7befb9962bb6714b42"
+        },
+        "replay_marker": "SSH-2.0-dropbear",
+        "ssh_key_hint": "vps1 /root/.ssh/cam_access (shared cam1/cam2 key baked into the ownership app)"
+      },
+      "recovery": [
+        {
+          "file": "cam1_stock_v3.0.0.4867_2505072126_IPC_NT15NA416MPW.pak",
+          "vps1_path": "/root/cam1-recovery/cam1_stock_v3.0.0.4867_2505072126_IPC_NT15NA416MPW.pak",
+          "sha256": "6c68a7d0f0bacebae1dcceed42652606215400d346271e8babdc1d55091ee77d",
+          "size": 26708096,
+          "firmver": "v3.0.0.4867_2505072126",
+          "official_name": "IPC_NT15NA416MPW.4867_2505072126.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+          "note": "Official stock 4867. A camera that has run 4891 needs it under a NAME >= 4893."
+        },
+        {
+          "file": "cam1_stock_v3.0.0.4518_2501071706_IPC_NT15NA416MPW.pak",
+          "vps1_path": "/root/cam1-recovery/cam1_stock_v3.0.0.4518_2501071706_IPC_NT15NA416MPW.pak",
+          "sha256": "910b575e3e4a8ced144eff1bb01eed5d5bf6f132ae5233177efb07bdbf9f1ec4",
+          "size": 26685064,
+          "firmver": "v3.0.0.4518_2501071706",
+          "official_name": "IPC_NT15NA416MPW.4518_2501071706.Reolink-Duo-3-WiFi.16MP.WIFI15.REOLINK.pak",
+          "note": "Byte-identical restore of cam1's original stock; needs a NAME >= 4893."
+        }
+      ],
+      "known_devices_md5": {
+        "4c36a71ded0a2e0eb632a57ed4a60f28": "stock 4518 device",
+        "55bdd616c76d741f3efc398f7676803e": "v6.1-v6.3 device (paks 4885/4887/4889)",
+        "4994489106d8fd77c10a54df6dac59fb": "v6.4 device (pak 4891)"
+      }
+    },
+    "IPC_NT15NA416MP": {
+      "family": "NT15",
+      "model": "Reolink Duo 3 PoE",
+      "example_camera": "cam2",
+      "unsupported": "cam2's board (PoE, firmware 4060). No Replay build exists for it; it must never receive the WiFi NT15 pak."
+    }
+  },
+  "protected_targets": {
+    "link:1": {"camera": "cam1", "flash": false, "amman_windows": ["02:00-08:00", "12:00-16:00"],
+               "why": "cam1 is the production/test camera owned by the a1-patch session; reads only in its recording gaps, never flashed by this tool."},
+    "host:192.168.66.101": {"camera": "cam1", "flash": false, "amman_windows": ["02:00-08:00", "12:00-16:00"],
+               "why": "cam1 on the field LAN; same rule as link 1."},
+    "link:2": {"camera": "cam2", "blocked": true, "why": "cam2 is never touched."},
+    "host:192.168.66.102": {"camera": "cam2", "blocked": true, "why": "cam2 is never touched."}
+  }
+}
