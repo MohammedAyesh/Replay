@@ -236,6 +236,16 @@ class TestControl(unittest.TestCase):
         open(relay, "w").write(FAKE_RELAY.replace("{sb}", cls.sb))
         os.chmod(relay, 0o755)
 
+    def setUp(self):
+        # restreaming is off unless RTMP_RESTREAM_ENABLED=1 (2026-12-04); these tests run with it on
+        p = mock.patch.dict(os.environ, {"RTMP_RESTREAM_ENABLED": "1"})
+        p.start()
+        self.addCleanup(p.stop)
+        try:
+            os.unlink(os.path.join(self.sb, "relay.args"))
+        except OSError:
+            pass
+
     def tearDown(self):
         self.cl.post("/live/rtmp/stop/cam1", headers={"x-api-key": KEY})
 
@@ -243,6 +253,42 @@ class TestControl(unittest.TestCase):
         lines = open(os.path.join(self.sb, "relay.args")).read().split("\n")
         n = int(lines[0])
         return lines[1:1 + n]
+
+    def test_rtmp_start_is_off_unless_enabled(self):
+        h = {"x-api-key": KEY}
+        body = {"rtmp_url": "rtmp://a.example/live", "stream_key": "SECRET-off"}
+        for flag in (None, "", "0", "true"):
+            env = dict(os.environ)
+            env.pop("RTMP_RESTREAM_ENABLED", None)
+            if flag is not None:
+                env["RTMP_RESTREAM_ENABLED"] = flag
+            with mock.patch.dict(os.environ, env, clear=True):
+                r = self.cl.post("/live/rtmp/start/cam1", headers=h, json=body)
+                self.assertEqual(r.status_code, 409, flag)
+                self.assertEqual(r.json(), {"detail": "Streaming to YouTube or Facebook isn't available yet."})
+                self.assertEqual(self.cl.post("/live/rtmp/start/cam1", json=body).status_code, 401)
+                self.assertEqual(self.cl.get("/live/rtmp/status/cam1", headers=h).json()["running"], False)
+        self.assertFalse(os.path.exists(os.path.join(self.sb, "relay.args")), "no relay was started")
+        self.assertFalse(os.path.exists(os.path.join(self.sb, "rtmp/cam1.pid")))
+
+    def test_rtmp_stop_still_kills_a_relay_when_disabled(self):
+        h = {"x-api-key": KEY}
+        r = self.cl.post("/live/rtmp/start/cam1", headers=h, json={"rtmp_url": "rtmp://a/l", "stream_key": "k"})
+        self.assertEqual(r.json()["state"], "running", r.text)
+        pid = int(open(os.path.join(self.sb, "rtmp/cam1.pid")).read())
+        with mock.patch.dict(os.environ, {"RTMP_RESTREAM_ENABLED": "0"}):
+            self.assertTrue(self.cl.get("/live/rtmp/status/cam1", headers=h).json()["running"])
+            self.assertEqual(self.cl.post("/live/rtmp/stop/cam1", headers=h).json()["state"], "off")
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+                if open("/proc/%d/stat" % pid).read().split(") ")[1].startswith("Z"):
+                    break
+            except (ProcessLookupError, OSError):
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the relay is still running after stop")
 
     def test_rtmp_start_route_is_rtmp_start_and_authenticated(self):
         routes = {(r.path, tuple(sorted(r.methods))): r.endpoint.__name__ for r in self.c.app.routes
@@ -321,6 +367,33 @@ class TestControl(unittest.TestCase):
         self.assertEqual(self.cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY}).json()["status"],
                          "cancelled")
         self.assertFalse(os.path.exists(marker))
+
+    def test_cancel_always_ends_cancelled_when_cleanup_fails(self):
+        # VAR was on (its marker exists) and var_mode.py stop times out; the Bunny delete cannot run either
+        # (the sandbox env has no BUNNY_STREAM_LIB). The job must still end "cancelled", without the marker.
+        job = "f%011d" % (os.getpid() % 10 ** 11)
+        path = write_job(self.sb, "cam3", job, status="recording", phase="recording", videoId="vid-123",
+                         requested={"start": "2026-12-05 18:00:00", "end": "2026-12-05 19:00:00"})
+        open(os.path.join(self.sb, "var-only", "cam3.%s" % job), "w").write(job)
+        real_run = subprocess.run
+
+        def run(argv, *a, **kw):
+            if argv and str(argv[0]).endswith("none") and "stop" in argv:     # the rewritten var_mode.py
+                raise subprocess.TimeoutExpired(argv, 180)
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(subprocess, "run", run):
+            r = self.cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY})
+        self.assertEqual(r.status_code, 500, r.text)
+        self.assertIn("VAR stop failed", r.json()["detail"])
+        self.assertIn("Bunny delete", r.json()["detail"])
+        d = read_job(self.sb, "cam3", job)
+        self.assertEqual((d["status"], d["phase"]), ("cancelled", "cancelled"))
+        self.assertEqual(len(d["cancelProblems"]), 2, d)
+        self.assertFalse(os.path.exists(path[:-5] + ".cancelling"))
+        # asking again answers with the cancelled job
+        self.assertEqual(self.cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY}).json()["status"],
+                         "cancelled")
 
 
 if __name__ == "__main__":

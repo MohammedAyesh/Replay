@@ -823,9 +823,18 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
             os.killpg(g, _sig.SIGKILL)
         except Exception:
             pass
+    # 2026-12-04: from here on a failing step must not leave the job half-cancelled (marker on, JSON still
+    # scheduled/recording, never relaunched nor failed). Each step's failure is noted; the JSON always ends
+    # "cancelled" and the HTTP answer still reports what failed.
+    problems = []
     # VAR marker of this booking, if it was on
-    if glob.glob("/opt/reocam/var-only/%s.%s" % (short, job)):
-        subprocess.run(["/opt/replay/var_mode.py", "stop", short, job], capture_output=True, timeout=180)
+    try:
+        if glob.glob("/opt/reocam/var-only/%s.%s" % (short, job)):
+            r = subprocess.run(["/opt/replay/var_mode.py", "stop", short, job], capture_output=True, timeout=180)
+            if r.returncode != 0:
+                problems.append("VAR stop exited %s" % r.returncode)
+    except Exception as e:
+        problems.append("VAR stop failed: %s" % type(e).__name__)
     try:
         d = json.load(open(path))
     except Exception:
@@ -840,17 +849,21 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
                     env.setdefault(k, v)
             _rq.delete("https://video.bunnycdn.com/library/%s/videos/%s" % (env["BUNNY_STREAM_LIB"], vid),
                        headers={"AccessKey": env["BUNNY_STREAM_KEY"]}, timeout=30)
-        except Exception:
-            pass
+        except Exception as e:
+            problems.append("Bunny delete of %s failed: %s" % (vid, type(e).__name__))
     _sh.rmtree("/opt/reocam/rescue/job_%s" % job, ignore_errors=True)
     d.update(status="cancelled", phase="cancelled",
              message="cancelled before the match" if st == "scheduled" else "cancelled before delivery",
              updatedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if problems:
+        d["cancelProblems"] = problems
     json.dump(d, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
     try:
         os.unlink(marker)     # the JSON says cancelled now; both readers check that too
     except OSError:
         pass
+    if problems:
+        raise HTTPException(500, "cancelled, but: " + "; ".join(problems))
     return d
 
 
@@ -1116,6 +1129,10 @@ def rtmp_start(cam, body: Optional[RtmpStartBody] = None, rtmp_url: Optional[str
         raise HTTPException(422, "rtmp_url and stream_key are required")
     if cam not in CAM_PORTS:
         raise HTTPException(404, "unknown camera")
+    # 2026-12-04: this relay has never run in production (the route was never served). Off until it is tested:
+    # RTMP_RESTREAM_ENABLED=1 in this service's environment turns it on (read per call). Status/stop unaffected.
+    if os.environ.get("RTMP_RESTREAM_ENABLED", "") != "1":
+        raise HTTPException(409, "Streaming to YouTube or Facebook isn't available yet.")
     short = _short(cam)
     if _rtmp_pid_alive(cam):
         raise HTTPException(409, "RTMP relay already running for this camera")
