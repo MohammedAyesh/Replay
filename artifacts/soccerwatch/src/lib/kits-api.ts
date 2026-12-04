@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { venueCall } from "@/lib/venue-api";
 
-/** Portable cameras (Labs): client for routes/cameraKits.ts. */
+/**
+ * Portable cameras: client for routes/cameraKits.ts. Replay Cameras v2 (docs/portable-cameras/CONTRACT-2026-12-04.md
+ * §3) adds ownership (claim by the sticker token), the link/cloud connection, live streams, pitch dots and Analyse.
+ */
 
 export type KitSetupStatus = "setting_up" | "recording" | "measuring" | "measured" | "needs_look" | "approved" | "failed" | "cancelled";
 export type KitSetupKind = "match" | "training" | "session";
@@ -17,7 +20,32 @@ export type Kit = {
   token?: string;
   role: "manage" | "use" | null;
   latest: { id: number; status: KitSetupStatus; placeName: string | null; pitchId: number | null; createdAt: string; startedAt: string | null; endsAt: string | null } | null;
+  /** v2 (contract §3): the user who claimed it; academy kits have none. */
+  ownerUserId?: number | null;
+  uid?: string | null;
+  linkN?: number | null;
+  /** "link" = our firmware dials vps1 (records); "cloud" = Reolink's cloud only (live picture only); "none" = not set up yet. */
+  connection?: KitConnection;
 };
+
+export type KitConnection = "link" | "cloud" | "none";
+
+/** Contract §2: the dots someone placed on a still, and vps1's verdict on them. */
+export type PitchMarks = {
+  points: { x: number; y: number }[];
+  imageWidth: number;
+  imageHeight: number;
+  lengthM: number;
+  widthM: number;
+  mastHeightM: number;
+  verdict: "pass" | "review" | "fail";
+  rmsPx: number | null;
+  fix: string | null;
+  at: string;
+  source: "live" | "game";
+};
+
+export type PitchMarksBody = Pick<PitchMarks, "points" | "imageWidth" | "imageHeight" | "lengthM" | "widthM" | "mastHeightM" | "source">;
 
 export type Measured = { lengthM: number; widthM: number; setups: number; mastHeightM: number; at: string };
 
@@ -71,6 +99,11 @@ export type KitSetup = {
   wifiSsid: string | null;
   wifiPassword: string | null;
   localUrl: string | null;
+  /** v2 (contract §3); optional until the API branch lands. */
+  analyse?: boolean;
+  pitchMarks?: PitchMarks | null;
+  share?: { url: string; expiresAt: string } | null;
+  videoId?: string | null;
 };
 
 export type KitRecordingPlayback = {
@@ -82,7 +115,18 @@ export type KitRecordingPlayback = {
   fieldName: string | null;
 };
 
-export type KitStatus = { online: boolean; reason?: "unsupported" | "offline" | "unreachable" | "cloud"; ssid?: string | null; signal?: number | null; battery?: number | null };
+export type KitStatus = {
+  online: boolean;
+  reason?: "unsupported" | "offline" | "unreachable" | "cloud";
+  ssid?: string | null;
+  signal?: number | null;
+  battery?: number | null;
+  /** v2 (contract §3) */
+  link?: boolean;
+  recording?: boolean | null;
+  sd?: { totalGB: number; freeGB: number } | null;
+  firmware?: string | null;
+};
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 const apiBase = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/api`;
@@ -91,6 +135,13 @@ export function kitSnapshotUrl(setupId: number, bust: number): string {
   return `${apiBase}/kits/setups/${setupId}/snapshot?t=${bust}`;
 }
 
+/** A JPEG straight from the camera (contract §3: `main` is full size, for marking the pitch). 409 = cloud-only. */
+export function kitStillUrl(kitId: number, q: "sub" | "main", bust: number): string {
+  return `${apiBase}/kits/${kitId}/still?q=${q}&t=${bust}`;
+}
+
+export { apiBase as kitsApiBase };
+
 export function useKitAccess(enabled = true) {
   return useQuery({
     queryKey: ["kits", "access"],
@@ -98,6 +149,8 @@ export function useKitAccess(enabled = true) {
       enabled: boolean;
       isAdmin: boolean;
       manageableAcademies: Array<{ id: number; name: string }>;
+      /** v2: true when the user owns a camera (then `enabled` is true without Labs). */
+      ownsCameras?: boolean;
     }>("/kits/access"),
     enabled,
     retry: false,
@@ -126,12 +179,40 @@ export function useKitPlaces(kitId: number | null) {
   });
 }
 
-export function useKitStatus(kitId: number | null, poll = false) {
+export function useKitStatus(kitId: number | null, poll: boolean | number = false) {
   return useQuery({
     queryKey: ["kits", kitId, "status"],
     queryFn: () => venueCall<KitStatus>(`/kits/${kitId}/status`),
     enabled: kitId != null,
-    refetchInterval: poll ? 10_000 : false,
+    refetchInterval: poll === true ? 10_000 : poll || false,
+  });
+}
+
+/** Claim a camera with the token from its sticker (contract §3). 404 unknown, 409 `{error:"claimed"}` = someone else's. */
+export function useClaimKit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (token: string): Promise<Kit> => {
+      // The contract says the response is a `Kit`; accept `{kit}` too, like the other kit endpoints.
+      const r = await venueCall<Kit | { kit: Kit }>("/kits/claim", { method: "POST", ...json({ token }) });
+      return "kit" in r ? r.kit : r;
+    },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["kits"] }); },
+  });
+}
+
+/** Send the dots; vps1 fits the lens and answers pass / review / fail with one fix (contract §3, P5). */
+export function usePitchFit(setupId: number | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: PitchMarksBody): Promise<PitchMarks> => {
+      const r = await venueCall<PitchMarks | { pitchMarks: PitchMarks }>(`/kits/setups/${setupId}/pitch`, { method: "POST", ...json(body) });
+      return "pitchMarks" in r ? r.pitchMarks : r;
+    },
+    onSuccess: (marks) => {
+      qc.setQueryData(["kits", "setup", setupId], (old: { setup: KitSetup; role: "manage" | "use" } | undefined) => (old ? { ...old, setup: { ...old.setup, pitchMarks: marks } } : old));
+      void qc.invalidateQueries({ queryKey: ["kits", "setup", setupId] });
+    },
   });
 }
 
@@ -175,7 +256,7 @@ function useSetupMutation<T>(setupId: number | null, path: string, method = "POS
   });
 }
 
-export const usePatchSetup = (id: number | null) => useSetupMutation<{ mastHeightM?: number; viewConfirmed?: boolean; kind?: KitSetupKind; title?: string | null }>(id, "", "PATCH");
+export const usePatchSetup = (id: number | null) => useSetupMutation<{ mastHeightM?: number; viewConfirmed?: boolean; kind?: KitSetupKind; title?: string | null; analyse?: boolean }>(id, "", "PATCH");
 export const useStartSetup = (id: number | null) => useSetupMutation<{ minutes: number; kind: KitSetupKind; title?: string | null }>(id, "/start");
 export const useStopSetup = (id: number | null) => useSetupMutation<Record<string, never>>(id, "/stop");
 export const useCancelSetup = (id: number | null) => useSetupMutation<Record<string, never>>(id, "/cancel");
@@ -258,18 +339,19 @@ export function localFileUrl(localUrl: string, name: string): string {
   return `${localUrl.replace(/\/$/, "")}/api/file?name=${encodeURIComponent(name)}`;
 }
 
-// ─── Low-quality live preview (vps1 kit_preview.py) ──────────────────────────
+// ─── Live view (vps1: the link relay for Replay-link cameras, kit_preview.py for cloud ones) ──
 
-export type KitPreview = { state: "starting" | "ready" | "failed" | "stopped" | "unsupported"; via: "direct" | "cloud" | null; message: string | null };
+export type KitPreviewStream = "sub" | "main";
+export type KitPreview = { state: "starting" | "ready" | "failed" | "stopped" | "unsupported"; via: "direct" | "cloud" | "link" | null; message: string | null; stream?: KitPreviewStream };
 
-export function startKitPreview(kitId: number): Promise<KitPreview> {
-  return venueCall<KitPreview>(`/kits/${kitId}/preview`, { method: "POST" });
+export function startKitPreview(kitId: number, stream: KitPreviewStream = "sub"): Promise<KitPreview> {
+  return venueCall<KitPreview>(`/kits/${kitId}/preview?stream=${stream}`, { method: "POST" });
 }
 
-export function kitPreviewState(kitId: number): Promise<KitPreview> {
-  return venueCall<KitPreview>(`/kits/${kitId}/preview`);
+export function kitPreviewState(kitId: number, stream: KitPreviewStream = "sub"): Promise<KitPreview> {
+  return venueCall<KitPreview>(`/kits/${kitId}/preview?stream=${stream}`);
 }
 
-export function kitPreviewUrl(kitId: number): string {
-  return `${apiBase}/kits/${kitId}/preview/index.m3u8`;
+export function kitPreviewUrl(kitId: number, stream: KitPreviewStream = "sub"): string {
+  return `${apiBase}/kits/${kitId}/preview/index.m3u8?stream=${stream}`;
 }

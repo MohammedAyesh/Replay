@@ -50,7 +50,7 @@ export default function Account() {
   const { isGuest, user: authUser, isAdmin } = useAuth();
   const { t, locale } = useTranslation();
   const venueMemberships = useVenueMemberships(Boolean(authUser) && !isGuest);
-  // Labs: portable cameras, for whoever it is switched on for.
+  // Replay Cameras: anyone who owns a camera, or has Labs switched on (contract §3 /kits/access).
   const kitAccess = useKitAccess(Boolean(authUser) && !isGuest);
   const kitCopy = useKitCopy();
   const legal = useLegalCopy();
@@ -282,9 +282,9 @@ export default function Account() {
                 {supportHref && <a href={supportHref} className={accountRowClass}><span className={`${iconBox} bg-raised text-muted-text`}><Mail className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{legal.contactSupport}</span>{renderChevron()}</a>}
               </AccountGroup>
 
-              {!isGuest && ((displayUser?.ownedFieldIds?.length ?? 0) > 0 || isAdmin || (venueMemberships.data?.memberships.length ?? 0) > 0) && <AccountGroup title={t.account.controlPanels}>
+              {!isGuest && ((displayUser?.ownedFieldIds?.length ?? 0) > 0 || isAdmin || (venueMemberships.data?.memberships.length ?? 0) > 0 || kitAccess.data?.enabled) && <AccountGroup title={t.account.controlPanels}>
                 {((venueMemberships.data?.memberships.length ?? 0) > 0 || venueMemberships.data?.canSetUp) && <Link href="/field" data-testid="link-field-console" className={accountRowClass}><span className={`${iconBox} bg-floodlight/15 text-floodlight`}><Trophy className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{locale === "ar" ? "لوحة الملعب" : "Field console"}</span>{renderChevron()}</Link>}
-                {kitAccess.data?.enabled && <Link href="/kit" data-testid="link-kit-setup" className={accountRowClass}><span className={`${iconBox} bg-turf/15 text-turf`}><Camera className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{kitCopy.me}</span>{renderChevron()}</Link>}
+                {kitAccess.data?.enabled && <Link href="/kit" data-testid="link-kit-setup" className={accountRowClass}><span className={`${iconBox} bg-turf/15 text-turf`}><Camera className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{kitCopy.hub.me}</span>{renderChevron()}</Link>}
                 {(displayUser?.ownedFieldIds?.length ?? 0) > 0 && <Link href="/owner" data-testid="link-owner-console" className={accountRowClass}><span className={`${iconBox} bg-[#7B5CFF]/15 text-[#B9A8FF]`}><Video className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{t.account.ownerConsole}</span>{renderChevron()}</Link>}
                 {isAdmin && <Link href="/admin" data-testid="link-admin-console" className={accountRowClass}><span className={`${iconBox} bg-[#7B5CFF]/15 text-[#B9A8FF]`}><Shield className="h-[18px] w-[18px]" /></span><span className="flex-1 text-[15px] font-semibold">{t.account.adminPanel}</span>{renderChevron()}</Link>}
               </AccountGroup>}
