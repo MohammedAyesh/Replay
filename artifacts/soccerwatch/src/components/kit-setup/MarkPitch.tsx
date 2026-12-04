@@ -94,7 +94,7 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
             img.onerror = () => resolve(null);
             img.src = url!;
           });
-          if (!dims || !alive) continue;
+          if (!dims || !alive) { URL.revokeObjectURL(url); url = null; continue; }
           setStill({ state: "ok", url, width: dims.w, height: dims.h });
           return;
         } catch { /* try the next one */ }

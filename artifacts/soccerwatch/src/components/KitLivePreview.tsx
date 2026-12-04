@@ -47,8 +47,13 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
     setPlaying(false);
     setBehind(null);
     const started = Date.now();
-    const poll = (p: Promise<KitPreview>) => p.then((s) => {
+    const known: readonly string[] = ["starting", "ready", "failed", "stopped", "unsupported"];
+    const poll = (p: Promise<KitPreview>) => p.then((raw) => {
       if (!alive) return;
+      // vps1 can also answer "offline" or "error": anything this view doesn't know is a failure the person can retry.
+      const s: KitPreview = known.includes(raw.state)
+        ? raw
+        : { ...raw, state: "failed", message: (raw.state as string) === "offline" ? "offline" : raw.message };
       setInfo(s);
       if (s.state === "starting" || (s.state === "stopped" && Date.now() - started < 5_000)) {
         if (Date.now() - started > 120_000) { setInfo({ ...s, state: "failed" }); return; }
