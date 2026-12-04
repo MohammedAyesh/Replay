@@ -31,29 +31,62 @@ export const STALE_HEARTBEAT_MS = 15 * 60 * 1000;
  */
 export const MAX_ATTEMPTS = 3;
 
-/**
- * How long a job waits after its worker payload could not be built (first retry; doubles after).
- */
+/** First wait after a job's worker payload could not be built; doubles each time, up to the cap. */
 export const CLAIM_PREPARE_BACKOFF_MS = 5 * 60 * 1000;
+export const CLAIM_PREPARE_BACKOFF_MAX_MS = 60 * 60 * 1000;
+/** A job whose payload has failed to build for this long is failed. */
+export const CLAIM_PREPARE_GIVE_UP_MS = 24 * 60 * 60 * 1000;
+/**
+ * Where the preparation-failure clock lives: a key in the job's params JSON (no schema change).
+ * It is internal - stripped from what the worker receives, cleared once a payload is built and
+ * when an operator retries the job.
+ */
+export const PREPARATION_FAILURE_PARAM = "preparationFailure";
+
+export type PreparationFailure = { since: string; count: number };
 
 export type ClaimPreparationOutcome =
-  | { action: "requeue"; notBefore: Date; error: string }
+  | { action: "requeue"; notBefore: Date; error: string; preparationFailure: PreparationFailure }
   | { action: "fail"; error: string };
+
+export function preparationFailureOf(params: unknown): PreparationFailure | null {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const value = (params as Record<string, unknown>)[PREPARATION_FAILURE_PARAM];
+  if (!value || typeof value !== "object") return null;
+  const { since, count } = value as Record<string, unknown>;
+  if (typeof since !== "string" || !Number.isFinite(Date.parse(since))) return null;
+  return { since, count: Number.isSafeInteger(count) && (count as number) > 0 ? count as number : 1 };
+}
 
 /**
  * A claimed job whose worker payload could not be built for a reason that is about the job
  * (no playable rendition, a roster lookup that failed), not a dropped database connection.
  * Restoring that claim exactly would hand the same oldest job to every claim after it and the
- * jobs behind it would never run. So the attempt counts, the job waits behind the others, and
- * at the attempt limit it fails - the same rule as a failure the worker reports.
+ * jobs behind it would never run. So it waits behind the others (5 min, doubling, at most an
+ * hour) without using up a GPU attempt - a Bunny outage must not cost the job its runs - and
+ * fails only once its payload has been failing to build for 24 hours.
  */
-export function claimPreparationOutcome(attempts: number, reason: string, now: Date): ClaimPreparationOutcome {
+export function claimPreparationOutcome(
+  previous: PreparationFailure | null,
+  reason: string,
+  now: Date,
+): ClaimPreparationOutcome {
   const error = `Could not prepare this job for a worker: ${reason}`.slice(0, 2000);
-  if (attempts >= MAX_ATTEMPTS) {
-    return { action: "fail", error: `${error} Not retrying again after ${attempts} attempts.`.slice(0, 2000) };
+  const since = previous ? new Date(previous.since) : now;
+  if (now.getTime() - since.getTime() >= CLAIM_PREPARE_GIVE_UP_MS) {
+    return {
+      action: "fail",
+      error: `${error} It has not been possible since ${since.toISOString()}; not retrying again.`.slice(0, 2000),
+    };
   }
-  const delay = CLAIM_PREPARE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1);
-  return { action: "requeue", notBefore: new Date(now.getTime() + delay), error };
+  const count = (previous?.count ?? 0) + 1;
+  const delay = Math.min(CLAIM_PREPARE_BACKOFF_MS * 2 ** (count - 1), CLAIM_PREPARE_BACKOFF_MAX_MS);
+  return {
+    action: "requeue",
+    notBefore: new Date(now.getTime() + delay),
+    error,
+    preparationFailure: { since: since.toISOString(), count },
+  };
 }
 
 /** How long since a ping before the console should call the workstation offline. */

@@ -824,27 +824,32 @@ describe("claiming", () => {
     }
   });
 
-  it("keeps the attempt and backs off when a job's payload can't be built, so a younger job is not blocked", async () => {
-    // The oldest job's recording has no usable playlist. Restoring that claim exactly would hand
-    // the same job to every claim after it and the job behind it would never run.
+  it("backs a job off without using its attempts when its payload can't be built, so a younger job is not blocked", async () => {
+    // The oldest job's recording has no usable playlist (or Bunny is down). Restoring that claim
+    // exactly would hand the same job to every claim after it and the job behind it would never run.
     await queueJob({ sourceRecordingIds: [recA] }).expect(201);
     await request(app).post("/api/admin/analysis-jobs")
       .send({ recordingId: recB, sourceRecordingIds: [recB], matchStartSeconds: 0 })
       .expect(201);
     const [broken] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
     const realDescribe = analysisJobsModule.describeSourceForWorker;
+    let playlistMissing = true;
     const sourceSpy = vi.spyOn(analysisJobsModule, "describeSourceForWorker")
       .mockImplementation(async (recording) => {
-        if (recording.id === recA) throw new Error(`Storage recording ${recA} has no H.264 or 4K playlist for analysis`);
+        if (recording.id === recA && playlistMissing) {
+          throw new Error(`Storage recording ${recA} has no H.264 or 4K playlist for analysis`);
+        }
         return realDescribe(recording);
       });
+    const minutesUntil = (date: Date | null) => (date!.getTime() - Date.now()) / 60_000;
     try {
       const first = await asWorker("/api/worker/analysis/claim", "w3").expect(503);
       expect(first.body.error).toContain("Could not prepare");
       const [afterFirst] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
-      expect(afterFirst).toMatchObject({ status: "queued", workerId: null, attempts: 1, claimedAt: null, heartbeatAt: null });
+      expect(afterFirst).toMatchObject({ status: "queued", workerId: null, attempts: 0, claimedAt: null, heartbeatAt: null });
       expect(afterFirst.error).toContain("no H.264 or 4K playlist");
-      expect(afterFirst.notBefore!.getTime()).toBeGreaterThan(Date.now());
+      expect(minutesUntil(afterFirst.notBefore)).toBeGreaterThan(4);
+      expect(minutesUntil(afterFirst.notBefore)).toBeLessThanOrEqual(5);
       const [worker] = await db.select().from(analysisWorkersTable).where(eq(analysisWorkersTable.id, "w3"));
       expect(worker).toMatchObject({ status: "idle", currentJobId: null });
 
@@ -852,17 +857,47 @@ describe("claiming", () => {
       const second = await asWorker("/api/worker/analysis/claim", "w3").expect(200);
       expect(second.body.job.recordingId).toBe(recB);
 
-      // Each retry counts; at the limit the job fails instead of coming back.
-      for (let attempt = 2; attempt <= analysisJobsModule.MAX_ATTEMPTS; attempt++) {
+      // Retried with growing gaps (10, 20, 40 minutes, then at most an hour), never using attempts.
+      const gaps: number[] = [];
+      for (let retry = 0; retry < 5; retry++) {
         await db.update(analysisJobsTable).set({ notBefore: new Date(Date.now() - 1000) })
           .where(eq(analysisJobsTable.id, broken.id));
         await asWorker("/api/worker/analysis/claim", "w4").expect(503);
+        const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+        expect(row).toMatchObject({ status: "queued", attempts: 0 });
+        gaps.push(Math.round(minutesUntil(row.notBefore)));
       }
+      expect(gaps).toEqual([10, 20, 40, 60, 60]);
+
+      // Failing for 24 hours: the job fails, still without having used a GPU attempt.
+      const [stuck] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      const since = new Date(Date.now() - 24 * 60 * 60_000 - 60_000).toISOString();
+      await db.update(analysisJobsTable).set({
+        notBefore: new Date(Date.now() - 1000),
+        params: { ...stuck.params, preparationFailure: { since, count: 6 } },
+      }).where(eq(analysisJobsTable.id, broken.id));
+      await asWorker("/api/worker/analysis/claim", "w4").expect(503);
       const [final] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
-      expect(final.status).toBe("failed");
-      expect(final.attempts).toBe(analysisJobsModule.MAX_ATTEMPTS);
+      expect(final).toMatchObject({ status: "failed", attempts: 0 });
       expect(final.error).toContain("no H.264 or 4K playlist");
       await asWorker("/api/worker/analysis/claim", "w4").expect(200).expect((r) => expect(r.body.job).toBeNull());
+
+      // An operator retry starts a fresh clock; once the payload builds, the worker never sees it.
+      await request(app).post(`/api/admin/analysis-jobs/${broken.id}/retry`).send({}).expect(200);
+      const [retried] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(retried.params).not.toHaveProperty("preparationFailure");
+      await asWorker("/api/worker/analysis/claim", "w4").expect(503);
+      const [again] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(again.status).toBe("queued");
+      expect(again.params).toHaveProperty("preparationFailure");
+      playlistMissing = false;
+      await db.update(analysisJobsTable).set({ notBefore: new Date(Date.now() - 1000) })
+        .where(eq(analysisJobsTable.id, broken.id));
+      const claimed = await asWorker("/api/worker/analysis/claim", "w4").expect(200);
+      expect(claimed.body.job.id).toBe(broken.id);
+      expect(claimed.body.job.params).not.toHaveProperty("preparationFailure");
+      const [recovered] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(recovered.params).not.toHaveProperty("preparationFailure");
     } finally {
       sourceSpy.mockRestore();
     }
@@ -988,7 +1023,7 @@ describe("roster hints for analysis", () => {
     expect(claim.body.job.params.rosterHints).toEqual(override);
   });
 
-  it("puts the job back with a delay, counting the attempt, when roster hint building fails", async () => {
+  it("puts the job back with a delay, without using an attempt, when roster hint building fails", async () => {
     await queueJob({ sourceRecordingIds: [recA] }).expect(201);
     const [before] = await db.select().from(analysisJobsTable)
       .where(eq(analysisJobsTable.recordingId, recA));
@@ -1003,7 +1038,7 @@ describe("roster hints for analysis", () => {
       expect(job).toMatchObject({
         status: "queued",
         workerId: null,
-        attempts: before.attempts + 1,
+        attempts: before.attempts,
         claimedAt: null,
         startedAt: null,
         heartbeatAt: null,

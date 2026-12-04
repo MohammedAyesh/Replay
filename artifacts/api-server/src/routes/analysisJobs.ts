@@ -47,6 +47,8 @@ import {
   describeSourceForWorker,
   isWorkerOnline,
   normaliseParams,
+  PREPARATION_FAILURE_PARAM,
+  preparationFailureOf,
   queuePosition,
   reclaimDecision,
   validateMatchStart,
@@ -809,11 +811,15 @@ async function adminSetStatus(
     res.status(409).json({ error: `An analysis job that is ${job.status} cannot be set to ${next}.` });
     return;
   }
+  // A job put back by an operator gets a fresh preparation clock.
+  const clearPreparation = next === "queued" && preparationFailureOf(job.params)
+    ? { params: Object.fromEntries(Object.entries(job.params).filter(([key]) => key !== PREPARATION_FAILURE_PARAM)) }
+    : {};
   // Only from the status checked above: a worker that finished or failed the job in between
   // must not be overwritten.
   const [updated] = await db
     .update(analysisJobsTable)
-    .set({ status: next, updatedAt: new Date(), ...extra })
+    .set({ status: next, updatedAt: new Date(), ...extra, ...clearPreparation })
     .where(and(eq(analysisJobsTable.id, id), eq(analysisJobsTable.status, job.status)))
     .returning();
   if (!updated) {
@@ -992,6 +998,7 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
       return describeSourceForWorker(recording);
     }))).filter((source): source is SourceDescriptor => source !== null);
     const params = { ...claimed.params };
+    delete params[PREPARATION_FAILURE_PARAM];
     const suppliedRosterHints = params.rosterHints;
     if (typeof suppliedRosterHints !== "object" || suppliedRosterHints === null || Array.isArray(suppliedRosterHints)) {
       delete params.rosterHints;
@@ -1002,6 +1009,18 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
         { propagateError: true },
       );
       if (rosterHints) params.rosterHints = rosterHints;
+    }
+    if (preparationFailureOf(claimed.params)) {
+      // The payload builds again: the next preparation failure starts a fresh 24-hour clock.
+      const { [PREPARATION_FAILURE_PARAM]: _cleared, ...kept } = claimed.params;
+      await db
+        .update(analysisJobsTable)
+        .set({ params: kept })
+        .where(and(
+          eq(analysisJobsTable.id, claimed.id),
+          eq(analysisJobsTable.status, "claimed"),
+          eq(analysisJobsTable.workerId, workerId),
+        ));
     }
     logger.info({ jobId: claimed.id, workerId }, "Analysis job claimed");
     res.json({
@@ -1018,11 +1037,12 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
     if (claimed) {
       // A dropped database connection says nothing about the job: put the claim back exactly.
       // Anything else is about the job itself, and restoring it exactly would hand the same
-      // oldest job to every later claim and block the whole queue; that attempt counts instead.
+      // oldest job to every later claim and block the whole queue. It waits behind the others
+      // instead, without using up a GPU attempt, and fails after 24 hours of this.
       const preparation = isTransientConnectionError(error)
         ? null
         : claimPreparationOutcome(
-          claimed.attempts,
+          preparationFailureOf(claimed.params),
           error instanceof Error ? error.message : String(error),
           now,
         );
@@ -1042,15 +1062,23 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
           ? {
               status: "queued" as const,
               workerId: null,
+              attempts: sql`GREATEST(${analysisJobsTable.attempts} - 1, 0)`,
               claimedAt: null,
               startedAt: null,
               heartbeatAt: null,
               stage: null,
               notBefore: preparation.notBefore,
               error: preparation.error,
+              params: { ...claimed.params, [PREPARATION_FAILURE_PARAM]: preparation.preparationFailure },
               updatedAt: new Date(),
             }
-          : { status: "failed" as const, error: preparation.error, finishedAt: new Date(), updatedAt: new Date() };
+          : {
+              status: "failed" as const,
+              attempts: sql`GREATEST(${analysisJobsTable.attempts} - 1, 0)`,
+              error: preparation.error,
+              finishedAt: new Date(),
+              updatedAt: new Date(),
+            };
       let rollbackError: unknown;
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
