@@ -13,10 +13,12 @@ A camera already on a Replay link can be checked with --link N (ports 20000+100N
 Steps (each checks the real state first, so a rerun skips what is done and resumes where it stopped):
   preflight      our firmware (boot hook + device md5 from manifest), NT17 board, UID (GetP2p)
   link-number    camera's own CAMN, else the number reserved for this UID, else --link-number, else the next free >= 10
-  reserve        /etc/replay/kitpass/camN.json (mode 600): admin password, uid, Wi-Fi name/password, claim token
+  reserve        /etc/replay/kitpass/camN.json (mode 600): the camera's OWN admin password (generated), uid,
+                 Wi-Fi name/password, claim token
   camera-files   /mnt/para/replay/{tun.sh,tun_start.sh,tun.conf,tunhome/.ssh/known_hosts} (vps1 host key pinned)
   camera-key     the camera's own ed25519 link key, generated ON the camera (dropbearkey); only the public half leaves
   camera-keeper  /mnt/para/replay_keeper.sh starts the link every 45 s (created, or 2 lines appended once)
+  admin-password ModifyUser: replace the bench password with the camera's own; used for everything after
   vps-camtun     /root/setup_camtun_vps1.sh camN "<pubkey>" (its own backup; the key may only open camN's ports)
   autoupgrade    Reolink auto-update off (SetAutoUpgrade enable 0, read back)
   link-up        wait for vps1 127.0.0.1:<base+9> and <base+80>
@@ -24,14 +26,17 @@ Steps (each checks the real state first, so a rerun skips what is done and resum
   vps-kits       /etc/replay/kits.json camN = {"uid","user","via":"link","link":N,"passFile"} (backup first)
   verify         over the link: UID matches, snapshot is a JPEG, recordings list (reolink-cli vod search, else shell)
   wifi           LAST: camera Wi-Fi -> "Replay-<code>" + per-camera password (the camera then leaves the bench Wi-Fi)
+                 verified only when link N drops and comes back with the same UID and the new SSID
   sticker        claim token, UID, Wi-Fi name + password, QR payload /kit?k=<token>, JSON line for the app
 
 --dry-run reads everything and prints each command it WOULD run; it writes nothing anywhere.
-cam1, cam2 and cam3 (links 1-3) are production: never written by this tool.
+cam1, cam2 and cam3 are production: refused by link number AND by identity (UID/serial/board from the manifest),
+whatever port they are reached on. The bench password is never stored; only the camera's own password is.
 """
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -56,6 +61,7 @@ KEEPER = "/mnt/para/replay_keeper.sh"
 KEEPER_LINES = ["# Replay link to vps1 (provision.py; off: touch /mnt/para/replay/tun_disable)",
                 "[ -x /mnt/para/replay/tun_start.sh ] && /mnt/para/replay/tun_start.sh"]
 WIFI_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+ADMIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
 
 class Stop(Exception):
@@ -343,13 +349,17 @@ class Vps:
 
 class Provision:
     def __init__(self, target, shell, vps, password, manifest, dry=False, link_number=None, out=print,
-                 link_wait_s=180, poll=3, do_wifi=True, uid_ok_elsewhere=False):
+                 link_wait_s=180, poll=3, do_wifi=True, uid_ok_elsewhere=False, wifi_wait_s=300):
         self.t, self.shell, self.vps, self.pw, self.man = target, shell, vps, password, manifest
         self.dry, self.want_n, self.out = dry, link_number, out
         self.link_wait_s, self.poll, self.do_wifi = link_wait_s, poll, do_wifi
         self.uid_ok_elsewhere = uid_ok_elsewhere
+        self.wifi_wait_s = wifi_wait_s
         self.n = self.cam = self.uid = self.st = None
         self.secrets = None
+        self.protected = None
+        self.bootstrap = password
+        self.wifi_status = None
         self.report = []
 
     # -- helpers
@@ -381,29 +391,60 @@ class Provision:
         self.say(step, "REFUSE", "apply would stop here: " + msg)
 
     def writable(self, step):
-        if self.n in PROTECTED_LINKS:
+        if self.protected:
+            self.refuse(step, self.protected)
+        elif self.n in PROTECTED_LINKS:
             self.refuse(step, "link %d is production camera cam%d: this tool never writes to it" % (self.n, self.n))
 
     # -- steps
+    def login_ok(self, pw):
+        cam = fw.Camera(self.t, pw)
+        try:
+            cam.login()
+        except fw.CamError:
+            return False
+        cam.logout()
+        return True
+
+    def pick_password(self):
+        """The camera's own password once provisioning set it (kitpass of its CAMN), else the bench password.
+        At most two login attempts per run."""
+        camn = self.st.get("camn")
+        kp = self.vps.kitpass("cam%s" % camn) if camn else None
+        if kp and kp.get("password") and kp.get("password") != self.bootstrap and self.login_ok(kp["password"]):
+            return kp["password"], "the camera's own (kitpass cam%s)" % camn
+        if self.login_ok(self.bootstrap):
+            return self.bootstrap, "the bench password"
+        raise Stop("neither the camera's kitpass password nor the bench password logs in")
+
     def preflight(self):
-        det = fw.detect(self.t, self.pw, self.man)
+        self.st = self.shell.state()
+        self.pw, which = self.pick_password()
+        try:
+            det = fw.detect(self.t, self.pw, self.man)      # refuses cam1 outside its gaps and cam2 by identity
+        except fw.Refused as e:
+            raise Stop(str(e))
         hv = det["hardVer"]
+        self.uid = det.get("uid")
+        if not self.uid or not re.fullmatch(r"[0-9A-Z]{16}", self.uid):
+            raise Stop("could not read the camera's UID (GetP2p): %r" % self.uid)
+        try:
+            fw.check_identity(self.man, det, "write")       # protected by IDENTITY, whatever port or CAMN it has
+        except fw.Refused as e:
+            self.protected = str(e)
+            self.refuse("preflight", str(e))
         board = self.man["boards"].get(hv) or {}
         if board.get("family") != "NT17":
             raise Stop("board %s: bench provisioning supports NT17 (%s) only; NT15 is cam1's line"
                        % (hv, "IPC_NT17NA616MPW"))
-        self.st = self.shell.state()
         if int(self.st.get("hook") or 0) < 1:
             raise Stop("the boot hook does not run replay_keeper.sh: flash our firmware first")
         want = board["build"]["expected_files_md5"]["/mnt/app/device"]
         if self.st.get("device") != want:
             raise Stop("/mnt/app/device md5 %s is not our build %s (%s)" % (
                 self.st.get("device"), want, board.get("known_devices_md5", {}).get(self.st.get("device"), "unknown")))
-        self.uid = self.http_call("GetP2p").get("P2p", {}).get("uid")
-        if not self.uid or not re.fullmatch(r"[0-9A-Z]{16}", self.uid):
-            raise Stop("could not read the camera's UID (GetP2p): %r" % self.uid)
-        self.say("preflight", "ok", "%s %s, device %s…, UID %s, /mnt/para free %s KB" % (
-            hv, det["firmVer"], self.st["device"][:8], self.uid, self.st.get("para_free_kb")))
+        self.say("preflight", "ok", "%s %s, device %s…, UID %s, /mnt/para free %s KB, logged in with %s" % (
+            hv, det["firmVer"], self.st["device"][:8], self.uid, self.st.get("para_free_kb"), which))
 
     def link_number(self):
         used = self.vps.used_links()
@@ -440,7 +481,8 @@ class Provision:
         kp = self.vps.kitpass(self.cam)
         if kp and kp.get("uid") not in (None, self.uid):
             raise Stop("kitpass %s.json belongs to UID %s" % (self.cam, kp.get("uid")))
-        need = not kp or not all(k in kp for k in ("uid", "wifi", "claimToken", "password"))
+        need = (not kp or not all(k in kp for k in ("uid", "wifi", "claimToken", "password"))
+                or kp.get("password") == self.bootstrap)
         code = self.uid[-6:]
         if not need:
             self.secrets = kp
@@ -448,7 +490,9 @@ class Provision:
             return
         self.writable("reserve")
         obj = dict(kp or {})
-        obj.update(uid=self.uid, password=self.pw, link=self.n)
+        obj.update(uid=self.uid, link=self.n)
+        if not obj.get("password") or obj["password"] == self.bootstrap:
+            obj["password"] = "".join(secrets.choice(ADMIN_ALPHABET) for _ in range(20))
         obj.setdefault("wifi", {"ssid": "Replay-%s" % code,
                                 "password": "".join(secrets.choice(WIFI_ALPHABET) for _ in range(12))})
         obj.setdefault("claimToken", secrets.token_urlsafe(18))
@@ -456,7 +500,8 @@ class Provision:
         self.vps.write_kitpass(self.cam, obj)
         self.secrets = obj if not self.dry else {"uid": self.uid, "wifi": {"ssid": "Replay-%s" % code,
                                                                           "password": "<generated at apply>"},
-                                                 "claimToken": "<generated at apply>"}
+                                                 "claimToken": "<generated at apply>",
+                                                 "password": "<generated at apply>"}
         self.say("reserve", "WOULD" if self.dry else "done", "kitpass %s.json (mode 600)" % self.cam)
         self.would_flush()
 
@@ -579,7 +624,11 @@ class Provision:
                 self.say("verify", "WOULD", "UID, snapshot and recordings over link %d once it is up" % self.n)
                 return
             raise Stop("link %d is down" % self.n)
-        uid = self.http_call("GetP2p", target=lt).get("P2p", {}).get("uid")
+        try:
+            uid = self.http_call("GetP2p", target=lt).get("P2p", {}).get("uid")
+        except fw.CamError as e:
+            raise Stop("over link %d the camera refuses this camera's own password (%s): wrong camera on this link?"
+                       % (self.n, e))
         if uid != self.uid:
             raise Stop("over link %d the camera says UID %r, the bench camera is %r: wrong camera on this link"
                        % (self.n, uid, self.uid))
@@ -591,6 +640,28 @@ class Provision:
             raise Stop("no recordings listed over link %d (reolink-cli vod search and shell both empty)" % self.n)
         self.say("verify", "ok", "UID %s over the link, snapshot %d B JPEG, %s" % (uid, len(jpg), rec))
 
+    def admin_password(self):
+        want = (self.secrets or {}).get("password")
+        if want and self.pw == want:
+            self.say("admin-password", "done", "the camera uses its own password (kitpass)")
+            return
+        self.writable("admin-password")
+        if self.dry:
+            self.shell.would.append('camera HTTP: ModifyUser {"User": {"userName": "admin", "password": <per-camera, '
+                                    'from kitpass>}}, then log in with it (untested on Duo 3)')
+            self.say("admin-password", "WOULD", "replace the bench password with the camera's own")
+            self.would_flush()
+            return
+        try:
+            self.http_call("ModifyUser", {"User": {"userName": "admin", "password": want}})
+        except fw.CamError as e:
+            raise Stop("the camera refused ModifyUser: %s" % e)
+        if not self.login_ok(want):
+            raise Stop("after ModifyUser the camera's own password does not log in: its admin password is now "
+                       "UNKNOWN (bench or kitpass); check by hand before continuing")
+        self.pw = want
+        self.say("admin-password", "done", "set; only kitpass %s.json knows it" % self.cam)
+
     def wifi(self):
         if not self.do_wifi:
             self.say("wifi", "skipped", "--no-wifi")
@@ -598,6 +669,7 @@ class Provision:
         want = self.secrets["wifi"]
         cur = self.http_call("GetWifi").get("Wifi", {})
         if cur.get("ssid") == want["ssid"] and cur.get("password") == want["password"]:
+            self.wifi_status = "set earlier (read back from the camera)"
             self.say("wifi", "done", "camera Wi-Fi is %s" % want["ssid"])
             return
         self.writable("wifi")
@@ -606,13 +678,49 @@ class Provision:
         if self.dry:
             self.shell.would.append("camera HTTP: SetWifi {\"Wifi\": <current object with ssid=%s, password=<per-camera>>}"
                                     " (LAST step: the camera leaves the bench Wi-Fi; untested on Duo 3)" % want["ssid"])
-        else:
+            self.shell.would.append("vps1: wait up to %d s to see link %d drop and come back with the same UID and "
+                                    "GetWifi ssid %s" % (self.wifi_wait_s, self.n, want["ssid"]))
+            self.say("wifi", "WOULD", "%r -> %s" % (cur.get("ssid"), want["ssid"]))
+            self.would_flush()
+            return
+        try:
+            self.http_call("SetWifi", {"Wifi": new})
+            self.say("wifi", "sent", "%r -> %s" % (cur.get("ssid"), want["ssid"]))
+        except fw.CamError as e:
+            raise Stop("the camera refused SetWifi: %s" % e)
+        except (OSError, http.client.HTTPException) as e:
+            # only a dropped connection is the expected "camera is switching networks"
+            self.say("wifi", "sent", "connection dropped while switching (%s)" % e.__class__.__name__)
+        self.wifi_status = self.watch_new_wifi(want["ssid"])
+        self.say("wifi", "done" if self.wifi_status.startswith("verified") else "unverified", self.wifi_status)
+
+    def watch_new_wifi(self, ssid):
+        """Verified only when link N drops, comes back, and the camera behind it has our UID and the new SSID."""
+        ports = (base(self.n) + 9, base(self.n) + 80)
+        lt = self.vps.link_target(self.n)
+        t0, saw_down = time.time(), False
+        while time.time() - t0 < self.wifi_wait_s:
+            up = all(self.vps.listening(p) for p in ports)
+            if not up:
+                saw_down = True
+            elif saw_down:
+                try:
+                    uid = self.http_call("GetP2p", target=lt).get("P2p", {}).get("uid")
+                    got = self.http_call("GetWifi", target=lt).get("Wifi", {}).get("ssid")
+                except (fw.CamError, OSError, http.client.HTTPException):
+                    uid = got = None
+                if uid == self.uid and got == ssid:
+                    return "verified: link %d came back from %s" % (self.n, ssid)
+            time.sleep(self.poll)
+        if not saw_down:
             try:
-                self.http_call("SetWifi", {"Wifi": new})
-            except Exception as e:  # noqa: BLE001 - the camera may drop us as it switches networks
-                self.say("wifi", "note", "connection ended while switching (%s)" % e.__class__.__name__)
-        self.say("wifi", "WOULD" if self.dry else "done", "%r -> %s" % (cur.get("ssid"), want["ssid"]))
-        self.would_flush()
+                got = self.http_call("GetWifi", target=lt).get("Wifi", {}).get("ssid")
+            except (fw.CamError, OSError, http.client.HTTPException):
+                got = None
+            if got == ssid:
+                return ("set, not yet verified: the camera reports %s but never left its current connection "
+                        "(wired bench?)" % ssid)
+        return "set, not yet verified: link %d was not seen back on %s within %d s" % (self.n, ssid, self.wifi_wait_s)
 
     def sticker(self):
         s = json.loads(json.dumps(self.secrets or {}))
@@ -620,25 +728,28 @@ class Provision:
             s.setdefault("wifi", {})["password"] = "<per-camera, from kitpass>"
             s["claimToken"] = "<claim token, from kitpass>"
         tok = s.get("claimToken", "<generated at apply>")
+        wifi_state = self.wifi_status or ("not changed (--no-wifi)" if not self.do_wifi else "not set")
+        verified = wifi_state.startswith("verified") or wifi_state.startswith("set earlier")
         line = {"uid": self.uid, "linkN": self.n, "name": s.get("wifi", {}).get("ssid"), "claimToken": tok,
-                "wifiSsid": s.get("wifi", {}).get("ssid")}
-        self.say("sticker", "ok" if not self.dry else "preview", "")
+                "wifiSsid": s.get("wifi", {}).get("ssid"), "wifiVerified": verified}
+        status = "preview" if self.dry else ("ok" if verified else "UNVERIFIED")
+        self.say("sticker", status, "" if verified or self.dry else "Wi-Fi " + wifi_state)
         self.out("   UID:        %s" % self.uid)
-        self.out("   Wi-Fi:      %s" % s.get("wifi", {}).get("ssid"))
+        self.out("   Wi-Fi:      %s   [%s]" % (s.get("wifi", {}).get("ssid"), wifi_state))
         self.out("   Wi-Fi pass: %s" % s.get("wifi", {}).get("password"))
         self.out("   Claim QR:   https://replayjo.com/kit?k=%s" % tok)
         self.out("   APP LINE (POST /kits/manage, body shape assumed): %s" % json.dumps(line))
         return line
 
-    STEPS = ("preflight", "link_number", "reserve", "camera_files", "camera_key", "camera_keeper", "vps_camtun",
-             "autoupgrade", "link_up", "vps_alias", "vps_kits", "verify", "wifi", "sticker")
+    STEPS = ("preflight", "link_number", "reserve", "camera_files", "camera_key", "camera_keeper", "admin_password",
+             "vps_camtun", "autoupgrade", "link_up", "vps_alias", "vps_kits", "verify", "wifi", "sticker")
 
     def run(self):
         self.pub = None
         for name in self.STEPS:
             try:
                 getattr(self, name)()
-            except Stop as e:
+            except (Stop, fw.Refused, fw.CamError) as e:
                 self.say(name.replace("_", "-"), "STOP", str(e))
                 return False
         return True
@@ -687,13 +798,15 @@ def main(argv=None):
             ap.error("give --link N, or --ssh-port and --http-port")
         target = fw.Target("http://%s:%d" % (a.cam_host, a.http_port), a.cam_host, a.ssh_port, "host")
         ssh_host, ssh_port = a.cam_host, a.ssh_port
-    pw = os.environ.get("CAM_PASS")
+    # The bench password opens a fresh unit once: the admin-password step replaces it with the camera's own
+    # (kitpass, mode 600); it is never stored. BENCH_CAM_PASS, else the legacy CAM_PASS.
+    pw = os.environ.get("BENCH_CAM_PASS") or os.environ.get("CAM_PASS")
     if not pw:
         for line in open(a.env_file, encoding="utf-8"):
             if line.startswith("CAM_PASS="):
                 pw = line.split("=", 1)[1].strip().strip('"').strip("'")
     if not pw:
-        print("no CAM_PASS")
+        print("no bench password (BENCH_CAM_PASS or CAM_PASS)")
         return 2
     shell = CamShell(ssh_host, ssh_port, a.fleet_key, dry=a.dry_run)
     vps = Vps(root=a.root, dry=a.dry_run, fleet_key=a.fleet_key)

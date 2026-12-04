@@ -40,9 +40,12 @@ Output is JSON. Exit codes: 0 ok, 2 refused (nothing written), 3 failed, 4 abort
 
 ## Safety checks (in order)
 
-1. **Protected targets** (manifest `protected_targets`): cam1 (link 1, 192.168.66.101) is read only in its Amman
-   gaps 02:00–08:00 and 12:00–16:00 and never flashed by this tool (a1-patch owns cam1 writes). cam2 is blocked.
-   Amman time is computed from UTC + 3 h, never the host clock.
+1. **Protected cameras** (manifest `protected_cameras`), matched by address (link N, field LAN IP) before any
+   contact AND by identity after reading it (UID from GetP2p, serial and board from GetDevInfo), whatever host,
+   port or link it is reached on. cam1 (UID `9527000IO6BZ1XD0`): read only in its Amman gaps 02:00–08:00 and
+   12:00–16:00, never written (a1-patch owns cam1). cam2: never contacted; its UID is not recorded anywhere we can
+   read, so it is matched by its board `IPC_NT15NA416MP`. cam3 (UID `9527000LG5VXLIM6`, serial `272870403932160`):
+   read-only. A change to a camera whose UID cannot be read is refused. Amman time = UTC + 3 h, never the host clock.
 2. **Board**: the camera's `hardVer` must be in the manifest with a build; `detail` must start with `hardVer`;
    `--board` / `--confirm-board` must equal it.
 3. **The pak file itself**: sha256 and size must be the manifest's build for that exact board, and the pak's CRC
@@ -57,9 +60,15 @@ Output is JSON. Exit codes: 0 ok, 2 refused (nothing written), 3 failed, 4 abort
    mid-upload aborts.
 7. **Proof**: dropped connections are never "accepted". The flash must see the camera go down and come back, then
    prove the build: file md5s over SSH, or (stock → Replay only) root SSH now answering where none did before.
-   An update without an SSH key is reported as not proven.
-8. **API**: `POST /firmware/{cam}/update` needs `confirm: true` and `board` equal to the camera's hardVer, refuses
-   while vps1 is pulling the SD card, holding it live or in VAR, allows one flash per host at a time.
+   A camera already on Replay firmware is not flashed unless its running build was read (file md5s with
+   `--ssh-key`); only a camera proven stock (no Replay SSH, not on a link) is flashed without the key. If the final
+   chunk gets error replies, the outcome is UNKNOWN (never "kept old firmware"): the reboot watch and verify decide.
+8. **API**: `POST /firmware/{cam}/update` needs `confirm: true` and `board` equal to the camera's hardVer. It
+   refuses while an SD pull holds the camera's lock, a live or VAR hold exists, any HQ job in
+   `/opt/replay/jobs/hq/<cam>/` is not done/failed/cancelled, or a booked window is within 30 min of now. The flash
+   runs as its own process (`systemd-run --unit replay-fw-<cam>`, `fwjob.py`), not inside replay-control; it holds
+   the per-camera and host-wide locks and writes `/run/replay-fw/<cam>.json`. A job still "running" whose unit is
+   gone reads as `lost` (camera state unknown: run verify). The camera's own password (kitpass) is used when it has one.
 
 ## How a new camera gets our firmware
 
@@ -115,20 +124,24 @@ vps1:      python3 -I provision.py --ssh-port 19022 --http-port 19080 --fleet-ke
 Steps, each checking the real state first (a rerun skips what is done and resumes after a crash):
 preflight (our device md5, boot hook, NT17, UID) → link number (camera's own `CAMN`, else the number reserved for
 this UID, else the next free ≥ 10 across camtun keys, reolink-cli aliases, kits.json and kitpass) → reserve
-`/etc/replay/kitpass/camN.json` (600: admin password, uid, Wi-Fi `Replay-<last 6 of UID>` + 12-char password,
+`/etc/replay/kitpass/camN.json` (600: the camera's own generated admin password, uid, Wi-Fi `Replay-<last 6 of UID>` + 12-char password,
 claim token) → camera `/mnt/para/replay/{tun.sh,tun_start.sh,tun.conf,tunhome/.ssh/known_hosts}` → camera's own
-key (dropbearkey on the camera) → keeper starts the link → `setup_camtun_vps1.sh camN "<pubkey>"` → auto-update off
+key (dropbearkey on the camera) → keeper starts the link → admin password: `ModifyUser` replaces the bench password
+with the camera's own, used for every later step and the alias (the bench password is never stored) → `setup_camtun_vps1.sh camN "<pubkey>"` → auto-update off
 → wait for the link → reolink-cli alias at `127.0.0.1:<base+9>` (`--password-stdin`) → kits.json
 `{"uid","user","via":"link","link":N,"passFile"}` → verify over the link (UID, JPEG snapshot, `vod search` or
-the shell's recording folder) → Wi-Fi (last; the camera leaves the bench network) → sticker (UID, Wi-Fi, QR
+the shell's recording folder) → Wi-Fi (last; a refusal fails the step, only a dropped connection counts as switching;
+"verified" only when link N drops and comes back with the same UID and the new SSID, e.g. on a phone hotspot named
+`Replay-<code>` at the bench) → sticker, marked "set, not yet verified" when the camera was not seen on it (UID, Wi-Fi, QR
 `/kit?k=<token>`, a JSON line for the app).
 
-`--dry-run` reads everything and prints every command it would run. Links 1–3 (cam1–cam3) are never written; an
+`--dry-run` reads everything and prints every command it would run. Protected cameras are refused by link number and
+by identity (preflight, before any write, even with no `CAMN`); an
 existing alias or kits.json entry pointing elsewhere is never overwritten; a UID already in kits.json under another
 camera stops the run. There is no API endpoint: a bench camera is not yet a `camN`, and the run needs the bench
 PC's port forward.
 
-Not yet proven on a real unit: `SetWifi` on a Duo 3 (it may test-join the new SSID and refuse while it is absent),
+Not yet proven on a real unit: `ModifyUser` and `SetWifi` on a Duo 3 4989 (parameter forms from the HTTP API docs), `SetWifi` (it may test-join the new SSID and refuse while it is absent),
 and the keeper created from scratch on a camera that has none (cam3's has camera tuning in it; a new unit gets only
 the link lines).
 

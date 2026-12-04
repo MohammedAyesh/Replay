@@ -41,7 +41,8 @@ class FakeCam:
     def __init__(self, hardver, firmver, replay=False, files=None, identities=None, password="pw",
                  chunk_delay=0.0, refuse_names=False, drop_once=(), drop_always_from=None,
                  reboot_after_s=0.2, reboot_down_s=0.6, comes_back="new", never_reboot=False,
-                 devinfo_fail=False, detail=None, uid="9527000TESTUID01"):
+                 devinfo_fail=False, detail=None, uid="9527000TESTUID01", serial="111122223333444",
+                 final_error=None, wifi_drop_s=0.0, setwifi_refuse=False, modify_refuse=False):
         self.hardver, self.firmver, self.replay = hardver, firmver, replay
         self.files = dict(files or {})
         self.identities = identities or {}
@@ -57,6 +58,9 @@ class FakeCam:
         self.autoupgrade = 1
         self.wifi = {"freq": 1, "freqPolicy": 1, "password": "benchpass", "protocol": 3, "ssid": "Bench"}
         self.http_writes = []
+        self.serial = serial
+        self.final_error = final_error      # None | "reject" (error reply, keeps old) | "took" (error reply, flashes)
+        self.wifi_drop_s, self.setwifi_refuse, self.modify_refuse = wifi_drop_s, setwifi_refuse, modify_refuse
         self.detail = detail or hardver + "S38E1WF11000000"
         self.sessions = {}
         self.logins = 0
@@ -197,7 +201,7 @@ class FakeCam:
             if self.devinfo_fail:
                 return self.err(cmd, -4, "param error")
             return self.ok(cmd, {"DevInfo": {"hardVer": self.hardver, "firmVer": self.firmver, "detail": self.detail,
-                                             "model": "Reolink Duo 3 WiFi", "itemNo": "W750", "name": "Fake"}})
+                                             "model": "Reolink Duo 3 WiFi", "itemNo": "W750", "name": "Fake", "serial": self.serial}})
         if cmd == "GetP2p":
             return self.ok(cmd, {"P2p": {"enable": 1, "uid": self.uid}})
         if cmd == "GetAutoUpgrade":
@@ -209,8 +213,19 @@ class FakeCam:
         if cmd == "GetWifi":
             return self.ok(cmd, {"Wifi": dict(self.wifi)})
         if cmd == "SetWifi":
+            if self.setwifi_refuse:
+                return self.err(cmd, -4, "param error")
             self.http_writes.append(cmd)
             self.wifi = dict(json.loads(body)[0]["param"]["Wifi"])
+            if self.wifi_drop_s:
+                self.down_from = time.time() + 0.15
+                self.down_until = self.down_from + self.wifi_drop_s
+            return self.ok(cmd)
+        if cmd == "ModifyUser":
+            if self.modify_refuse:
+                return self.err(cmd, -4, "param error")
+            self.http_writes.append(cmd)
+            self.password = json.loads(body)[0]["param"]["User"]["password"]
             return self.ok(cmd)
         if cmd == "UpgradePrepare":
             self.prepare_calls += 1
@@ -247,6 +262,8 @@ class FakeCam:
                 sha = hashlib.sha256(blob).hexdigest()
                 self.flashed_sha = sha
                 ident = self.identities.get(sha)
+                if self.final_error == "reject":
+                    return self.err(cmd, -1, "upgrade failed")
                 if self.never_reboot:
                     self.prepare_pending = None
                     return self.ok(cmd)
@@ -256,6 +273,8 @@ class FakeCam:
                     self.files = dict(ident["files"])
                     self.last_name = int(re.match(r"^.*?\.(\d+)_", name).group(1))
                 self._reboot()
+                if self.final_error == "took":
+                    return self.err(cmd, -1, "upgrade failed")
                 return "DROP"  # device reboots to flash; the final response is usually lost
             return self.ok(cmd)
         return self.err(cmd, -9, "not supported")

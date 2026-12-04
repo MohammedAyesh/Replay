@@ -141,20 +141,50 @@ class Target:
         return {"kind": self.kind, "http": self.http_base, "ssh": "%s:%d" % (self.ssh_host, self.ssh_port), "link": self.link}
 
 
-def check_protected(manifest, target, action, now_utc=None):
-    """Refuse targets the manifest protects. action: 'read' or 'flash'."""
-    p = manifest.get("protected_targets", {}).get(target.key)
-    if not p:
+def _protected(manifest):
+    return {k: v for k, v in manifest.get("protected_cameras", {}).items() if not k.startswith("_")}
+
+
+def _apply_rule(name, p, how, action, now_utc):
+    """action: 'read', or 'flash'/'write' (any change to the camera)."""
+    if action == "read":
+        rule = p.get("read", True)
+        if rule is False:
+            raise Refused("%s is %s: never contacted. %s" % (how, name, p.get("why")))
+        if rule == "windows" and not in_windows(p.get("amman_windows", []), now_utc):
+            _, now_s = amman_hhmm(now_utc)
+            raise Refused("%s is %s, which may only be contacted in its Amman gaps %s; it is %s Amman now. %s"
+                          % (how, name, ", ".join(p.get("amman_windows", [])), now_s, p.get("why")))
         return
-    if p.get("blocked"):
-        raise Refused("%s (%s) is blocked: %s" % (target.key, p.get("camera"), p.get("why")))
-    if action == "flash" and p.get("flash") is False:
-        raise Refused("%s (%s) is never flashed by this tool: %s" % (target.key, p.get("camera"), p.get("why")))
-    wins = p.get("amman_windows")
-    if wins and not in_windows(wins, now_utc):
-        _, now_s = amman_hhmm(now_utc)
-        raise Refused("%s (%s) may only be contacted in its Amman gaps %s; it is %s Amman now. %s"
-                      % (target.key, p.get("camera"), ", ".join(wins), now_s, p.get("why")))
+    if p.get("write") is False:
+        raise Refused("%s is %s: never flashed or written by these tools. %s" % (how, name, p.get("why")))
+
+
+def check_protected(manifest, target, action, now_utc=None):
+    """Address check, before any contact: link N or field LAN IP of a protected camera."""
+    host = urllib.parse.urlsplit(target.http_base).hostname
+    for name, p in _protected(manifest).items():
+        if (target.kind == "link" and target.link in p.get("links", [])) or \
+                (target.kind == "host" and host in p.get("hosts", [])):
+            _apply_rule(name, p, target.key, action, now_utc)
+
+
+def check_identity(manifest, det, action, now_utc=None):
+    """Identity check, after reading the camera: UID (GetP2p), serial / hardVer (GetDevInfo), wherever it was reached.
+    For a change (flash/write) an unknown UID is refused too: we cannot prove it is not a production camera."""
+    for name, p in _protected(manifest).items():
+        hits = []
+        if det.get("uid") and det["uid"] in p.get("uids", []):
+            hits.append("UID %s" % det["uid"])
+        if det.get("serial") and det["serial"] in p.get("serials", []):
+            hits.append("serial %s" % det["serial"])
+        if det.get("hardVer") and det["hardVer"] in p.get("hardVers", []):
+            hits.append("board %s" % det["hardVer"])
+        if hits:
+            _apply_rule(name, p, "this camera (%s)" % ", ".join(hits), action, now_utc)
+    if action != "read" and not det.get("uid"):
+        raise Refused("the camera's UID could not be read (GetP2p), so it cannot be told apart from a production "
+                      "camera; not changing it")
 
 
 class Camera:
@@ -333,12 +363,16 @@ def check_pak_for_board(path, manifest, hardver, role="build"):
 
 # ---------------------------------------------------------------- detect / plan
 
-def detect(target, password, manifest, key_path=None, now_utc=None):
+def detect(target, password, manifest, key_path=None, now_utc=None, md5_probe=None):
     check_protected(manifest, target, "read", now_utc)
     cam = Camera(target, password)
     cam.login()
     try:
         di = cam.dev_info()
+        try:
+            uid = (cam.call("GetP2p").get("P2p") or {}).get("uid")
+        except CamError:
+            uid = None
     finally:
         cam.logout()
     hv = di.get("hardVer")
@@ -348,6 +382,7 @@ def detect(target, password, manifest, key_path=None, now_utc=None):
         "target": target.describe(),
         "hardVer": hv, "detail": di.get("detail"), "model": di.get("model"), "itemNo": di.get("itemNo"),
         "firmVer": di.get("firmVer"), "build": parse_build(di.get("firmVer")), "name": di.get("name"),
+        "uid": uid, "serial": di.get("serial"),
         "board_known": bool(board), "family": board.get("family") if board else None,
         "ssh_banner": banner,
         "replay_firmware": bool(banner and banner.startswith("SSH-2.0-dropbear")) or target.kind == "link",
@@ -360,9 +395,10 @@ def detect(target, password, manifest, key_path=None, now_utc=None):
         out["replay_evidence"].append("reached over Replay link %d: only our firmware dials vps1" % target.link)
     if di.get("detail") and hv and not di["detail"].startswith(hv):
         out["warning"] = "detail %s does not start with hardVer %s" % (di["detail"], hv)
-    if board and board.get("build") and key_path and out["replay_firmware"]:
+    check_identity(manifest, out, "read", now_utc)
+    if board and board.get("build") and (key_path or md5_probe) and out["replay_firmware"]:
         want = board["build"]["expected_files_md5"]
-        got = ssh_md5(target, key_path, list(want))
+        got = md5_probe() if md5_probe else ssh_md5(target, key_path, list(want))
         if got is not None:
             out["files_md5"] = got
             dev = got.get("/mnt/app/device")
@@ -377,6 +413,7 @@ def plan(det, manifest, board_override=None, pak_path=None, throughput_mbps=None
     hv = det["hardVer"]
     if target is not None:
         check_protected(manifest, target, "flash", now_utc)
+    check_identity(manifest, det, "flash", now_utc)
     if hv not in manifest["boards"]:
         raise Refused("unknown board %r: no Replay build for it. Known: %s" % (hv, ", ".join(manifest["boards"])))
     board = manifest["boards"][hv]
@@ -405,6 +442,11 @@ def plan(det, manifest, board_override=None, pak_path=None, throughput_mbps=None
                                                                      board["base_firmver"]))
     if det.get("is_current_build") and not reflash:
         raise Refused("camera already runs this build (file md5s match); nothing to do")
+    if det.get("replay_firmware") and det.get("is_current_build") is None:
+        raise Refused("the camera runs Replay firmware but its build could not be read (no --ssh-key, or the md5 read "
+                      "failed), so a flash could not be proven afterwards and might repeat the running build. Give the "
+                      "fleet key with --ssh-key. Only a camera proven stock (no Replay SSH, not on a link) is flashed "
+                      "without it.")
     b = board["build"]
     n = max(board["name_min"], build + 1)
     name = board["name_template"].format(n=n)
@@ -445,11 +487,16 @@ def _noop(_msg):
     pass
 
 
-def wait_reboot(target, down_timeout, up_timeout, poll, log):
+def wait_reboot(target, down_timeout, up_timeout, poll, log, state_unknown=False):
     """Must SEE the camera go down and then come back. Returns seconds until back."""
     t0 = time.time()
     while http_alive(target, timeout=min(5, poll + 2)):
         if time.time() - t0 > down_timeout:
+            if state_unknown:
+                raise FlashFailed("STATE UNKNOWN: the final chunk got error replies and the camera did not reboot "
+                                  "within %d s. It may or may not have taken the image. Do not power-cycle; run "
+                                  "replayfw.py verify (with --ssh-key) before anything else; a new UpgradePrepare "
+                                  "may return -31 until it reboots." % down_timeout)
             raise FlashFailed("camera never went down within %d s after the upload: the image was not taken "
                               "(it rejects incomplete or bad images and keeps its old firmware)" % down_timeout)
         time.sleep(poll)
@@ -514,7 +561,7 @@ def flash(target, password, manifest, pak_path, confirm_board, throughput_mbps=N
     check_protected(manifest, target, "flash", now_utc)
     if not pak_path or not os.path.isfile(pak_path):
         raise Refused("pak file not found: %r" % pak_path)
-    det = detect(target, password, manifest, key_path=key_path, now_utc=now_utc)
+    det = detect(target, password, manifest, key_path=key_path, now_utc=now_utc, md5_probe=md5_probe)
     log("camera: %s %s (%s), replay firmware now: %s" % (det["hardVer"], det["firmVer"], det["model"],
                                                          det["replay_firmware"]))
     if confirm_board != det["hardVer"]:
@@ -568,7 +615,8 @@ def flash(target, password, manifest, pak_path, confirm_board, throughput_mbps=N
                             ok = True
                             break
                         log("chunk %d/%d try %d: %s, retrying" % (c + 1, n, attempt, e.__class__.__name__))
-                        time.sleep(min(attempt, 3))
+                        if attempt < chunk_retries:
+                            time.sleep(min(attempt, 3))
                         continue
                     if "please login first" in txt:
                         raise FlashFailed("session lost at chunk %d/%d (not re-logging in: it would leak sessions "
@@ -579,7 +627,16 @@ def flash(target, password, manifest, pak_path, confirm_board, throughput_mbps=N
                         break
                     except (ValueError, CamError) as e:
                         log("chunk %d/%d try %d: %s" % (c + 1, n, attempt, str(e)[:120]))
-                        time.sleep(min(attempt, 3))
+                        if attempt < chunk_retries:
+                            time.sleep(min(attempt, 3))
+                if not ok and last:
+                    # every byte has been sent; an error reply on the final chunk does not tell us what the camera
+                    # did with the image. Never claim "kept old firmware" here: the reboot watch and verify decide.
+                    result["final_chunk_error"] = True
+                    result["outcome"] = "unknown until verified"
+                    log("final chunk %d/%d got error replies %d times: state UNKNOWN, watching for a reboot and "
+                        "verifying" % (c + 1, n, chunk_retries))
+                    ok = True
                 if not ok:
                     raise FlashFailed("chunk %d/%d failed after %d tries; aborting before the final chunk (the camera "
                                       "keeps its old firmware)" % (c + 1, n, chunk_retries))
@@ -614,7 +671,8 @@ def flash(target, password, manifest, pak_path, confirm_board, throughput_mbps=N
     try:
         result["stage"] = "reboot"
         log("upload done in %.0f s; waiting for the camera to go down and come back" % result["upload_s"])
-        result["reboot_s"] = round(wait_reboot(target, down_timeout, up_timeout, poll, log), 1)
+        result["reboot_s"] = round(wait_reboot(target, down_timeout, up_timeout, poll, log,
+                                               state_unknown=bool(result.get("final_chunk_error"))), 1)
         result["stage"] = "verify"
         v = verify(target, password, manifest, det["hardVer"], key_path=key_path, before=det, md5_probe=md5_probe,
                    settle=settle)
