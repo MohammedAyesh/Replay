@@ -442,7 +442,8 @@ const PREVIEW_FILE = /^(?!\.)[A-Za-z0-9_.-]{1,80}$/;
 const PREVIEW_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
 const PREVIEW_TYPES = new Set(["application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "video/mp4", "audio/mp4", "video/iso.segment", "video/mp2t"]);
 type PreviewStream = "sub" | "main";
-type PreviewState = { state: "starting" | "ready" | "failed" | "stopped" | "unsupported"; via: "direct" | "cloud" | "link" | null; message: string | null; stream: PreviewStream };
+type PreviewState = { state: "starting" | "ready" | "failed" | "stopped" | "unsupported"; via: "direct" | "cloud" | "link" | null; message: string | null; reason: string | null; stream: PreviewStream };
+const PREVIEW_REASONS = new Set(["password", "offline", "unreachable", "relay"]);
 
 function previewStream(value: unknown): PreviewStream | null {
   if (value === undefined || value === "" || value === "sub") return "sub";
@@ -453,7 +454,10 @@ function previewState(body: unknown, stream: PreviewStream): PreviewState {
   const b = (body ?? {}) as Record<string, unknown>;
   const state = ["starting", "ready", "failed", "stopped"].includes(String(b.state)) ? (b.state as PreviewState["state"]) : "failed";
   const via = b.via === "direct" || b.via === "cloud" || b.via === "link" ? b.via : null;
-  return { state, via, message: typeof b.message === "string" ? b.message : null, stream: b.stream === "main" || b.stream === "sub" ? b.stream : stream };
+  // vps1 sends a stable `reason` code next to its sentence; its own "offline" / "error" states become "failed".
+  const reason = typeof b.reason === "string" && PREVIEW_REASONS.has(b.reason) ? b.reason
+    : b.state === "offline" ? "offline" : b.state === "error" ? "relay" : null;
+  return { state, via, message: typeof b.message === "string" ? b.message : null, reason, stream: b.stream === "main" || b.stream === "sub" ? b.stream : stream };
 }
 
 /**
@@ -501,7 +505,7 @@ async function previewCall(req: Request, res: Response, method: "POST" | "GET" |
   res.setHeader("Cache-Control", "no-store");
   try {
     const r = await controlFetch(`/kit/${encodeURIComponent(k.kit.cameraId)}/preview?stream=${stream}`, { method }, 15_000);
-    if (r.status === 404) { res.json({ state: "unsupported", via: null, message: null, stream } satisfies PreviewState); return; }
+    if (r.status === 404) { res.json({ state: "unsupported", via: null, message: null, reason: null, stream } satisfies PreviewState); return; }
     if (!r.ok) { res.status(502).json({ error: "The preview didn't start." }); return; }
     res.json(previewState(r.body, stream));
   } catch {

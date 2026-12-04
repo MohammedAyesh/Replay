@@ -345,7 +345,15 @@ export function localFileUrl(localUrl: string, name: string): string {
 // ─── Live view (vps1: the link relay for Replay-link cameras, kit_preview.py for cloud ones) ──
 
 export type KitPreviewStream = "sub" | "main";
-export type KitPreview = { state: "starting" | "ready" | "failed" | "stopped" | "unsupported"; via: "direct" | "cloud" | "link" | null; message: string | null; stream?: KitPreviewStream };
+export type KitPreview = {
+  state: "starting" | "ready" | "failed" | "stopped" | "unsupported";
+  via: "direct" | "cloud" | "link" | null;
+  /** A sentence from vps1 (English). */
+  message: string | null;
+  /** Stable code for the app's own wording: "password" | "offline" | "unreachable" | "relay". */
+  reason?: string | null;
+  stream?: KitPreviewStream;
+};
 
 export function startKitPreview(kitId: number, stream: KitPreviewStream = "sub"): Promise<KitPreview> {
   return venueCall<KitPreview>(`/kits/${kitId}/preview?stream=${stream}`, { method: "POST" });

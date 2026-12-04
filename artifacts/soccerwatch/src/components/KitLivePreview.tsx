@@ -53,7 +53,7 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
       // vps1 can also answer "offline" or "error": anything this view doesn't know is a failure the person can retry.
       const s: KitPreview = known.includes(raw.state)
         ? raw
-        : { ...raw, state: "failed", message: (raw.state as string) === "offline" ? "offline" : raw.message };
+        : { ...raw, state: "failed", reason: raw.reason ?? ((raw.state as string) === "offline" ? "offline" : "relay") };
       setInfo(s);
       if (s.state === "starting" || (s.state === "stopped" && Date.now() - started < 5_000)) {
         if (Date.now() - started > 120_000) { setInfo({ ...s, state: "failed" }); return; }
@@ -125,7 +125,9 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
   }, [playing]);
 
   const failedNow = info.state === "failed" || info.state === "stopped" || info.state === "unsupported";
-  const outcome: KitPreviewOutcome = info.state === "ready" && playing ? "playing" : failedNow ? (info.message === "password" ? "password" : "failed") : "connecting";
+  // The stable code (vps1 `reason`); older vps1 builds sent the code as the message itself.
+  const why = info.reason ?? info.message;
+  const outcome: KitPreviewOutcome = info.state === "ready" && playing ? "playing" : failedNow ? (why === "password" ? "password" : "failed") : "connecting";
   useEffect(() => { onOutcome?.(outcome); }, [outcome, onOutcome]);
 
   const p = c.preview;
@@ -162,7 +164,7 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
         )}
         {(failed || info.state === "unsupported") && (
           <div className="absolute inset-0 flex items-center justify-center bg-raised px-4 text-center text-xs text-muted-text" role="alert">
-            <Video className="me-2 h-4 w-4 shrink-0" />{info.state === "unsupported" ? p.unsupported : info.message === "password" ? p.badPassword : info.message === "offline" ? p.cloudOffline : p.failed}
+            <Video className="me-2 h-4 w-4 shrink-0" />{info.state === "unsupported" ? p.unsupported : why === "password" ? p.badPassword : why === "offline" ? p.cloudOffline : p.failed}
           </div>
         )}
         {info.state === "ready" && playing && (
