@@ -471,8 +471,6 @@ describe("customers", () => {
 });
 
 describe("a camera pitch", () => {
-  let cameraBookingId = 0;
-
   it("books Replay's camera with a confirmed booking, on the owner's footage ledger", async () => {
     const [camField] = await db.insert(fieldsTable).values({ name: `Cam field ${tag}`, cameraId: `cam-${tag}` }).returning({ id: fieldsTable.id });
     await db.insert(fieldOwnersTable).values({ userId: ownerId, fieldId: camField.id });
@@ -483,33 +481,43 @@ describe("a camera pitch", () => {
     const [footage] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, b.footageRequestId!));
     expect(footage).toMatchObject({ fieldId: camField.id, academyId: null, requestedBy: ownerId, startLocal: `${tomorrow} 21:00`, endLocal: `${tomorrow} 22:30` });
     expect(footage.rateFils).toBeGreaterThan(0);
-    cameraBookingId = b.id;
   });
 
   it("moves and cancels even when the camera can't be given back, and the stray recording is never charged", async () => {
-    const [b] = await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, cameraBookingId));
-    const oldFootageId = b.footageRequestId!;
+    // Its own camera field, pitch and booking, two Amman days ahead: independent of the
+    // other tests and of the time of day the suite runs at.
+    const day = addDays(ammanLocal(new Date()).slice(0, 10), 2);
+    const cameraId = `cam-stray-${tag}`;
     const footage = async (id: number) => (await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, id)))[0];
-    const booking = async () => (await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, b.id)))[0];
     const video = "7e1f0c2a-5b3d-4c6e-9f80-1a2b3c4d5e6f";
-    // The camera server holds a job for the booking, and can't cancel jobs right now.
-    await db.update(footageRequestsTable).set({ vpsJobId: `job-old-${tag}` }).where(eq(footageRequestsTable.id, oldFootageId));
+    // The camera server takes new jobs, but can't cancel any right now.
     const realFetch = globalThis.fetch;
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    let jobs = 0;
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.host !== "127.0.0.1:9") return realFetch(input, init);
       const method = (init?.method ?? "GET").toUpperCase();
       if (method === "DELETE") throw new TypeError("fetch failed: connect ECONNREFUSED 127.0.0.1:9");
-      if (method === "POST") return json({ jobId: `job-new-${tag}`, status: "scheduled" });
+      if (method === "POST") return json({ jobId: `job-stray-${tag}-${++jobs}`, status: "scheduled" });
       return json({ status: "done", message: "ready", videoId: video });
     });
     try {
+      const [camField] = await db.insert(fieldsTable).values({ name: `Stray cam field ${tag}`, cameraId }).returning({ id: fieldsTable.id });
+      await db.insert(fieldOwnersTable).values({ userId: ownerId, fieldId: camField.id });
+      const pitch = await request(app).post(`${base()}/pitches`).set(auth(ownerId)).send({ name: "Camera pitch 2", pricePerHourFils: 20000, fieldId: camField.id, recordBookings: true }).expect(201);
+      const made = await request(app).post(`${base()}/bookings`).set(auth(ownerId)).send({ pitchId: pitch.body.pitch.id, startLocal: `${day} 18:00`, minutes: 90, payWith: "none", notify: false }).expect(201);
+      const bookingId = made.body.bookings[0].id as number;
+      const booking = async () => (await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, bookingId)))[0];
+      const b = await booking();
+      const oldFootageId = b.footageRequestId!;
+      expect(await footage(oldFootageId)).toMatchObject({ status: "scheduled", vpsJobId: `job-stray-${tag}-1`, startLocal: `${day} 18:00` });
+
       // Moved: the move stands and books the camera for the new time; the old time's job, which
       // couldn't be stopped, is made free.
-      await request(app).patch(`${base()}/bookings/${b.id}`).set(auth(ownerId)).send({ startLocal: `${tomorrow} 19:00` }).expect(200);
+      await request(app).patch(`${base()}/bookings/${b.id}`).set(auth(ownerId)).send({ startLocal: `${day} 20:00` }).expect(200);
       const moved = await booking();
-      expect(moved).toMatchObject({ status: "confirmed", startLocal: `${tomorrow} 19:00` });
+      expect(moved).toMatchObject({ status: "confirmed", startLocal: `${day} 20:00` });
       expect(moved.footageRequestId).not.toBe(oldFootageId);
       expect(await footage(oldFootageId)).toMatchObject({
         status: "scheduled", rateFils: 0, amountFils: 0,
@@ -517,7 +525,7 @@ describe("a camera pitch", () => {
       });
       const newFootageId = moved.footageRequestId!;
       const fresh = await footage(newFootageId);
-      expect(fresh).toMatchObject({ status: "scheduled", vpsJobId: `job-new-${tag}`, startLocal: `${tomorrow} 19:00` });
+      expect(fresh).toMatchObject({ status: "scheduled", vpsJobId: `job-stray-${tag}-2`, startLocal: `${day} 20:00` });
       expect(fresh.rateFils).toBeGreaterThan(0);
 
       // Cancelled: the cancel stands too, and its camera job is made free the same way.
@@ -529,7 +537,7 @@ describe("a camera pitch", () => {
       });
 
       // vps1 records and delivers the stray recording anyway: it is ready, and charged nothing.
-      await refreshOwnerRequest(await footage(oldFootageId), `cam-${tag}`);
+      await refreshOwnerRequest(await footage(oldFootageId), cameraId);
       expect(await footage(oldFootageId)).toMatchObject({ status: "ready", amountFils: 0 });
     } finally {
       spy.mockRestore();
