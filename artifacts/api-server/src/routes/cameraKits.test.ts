@@ -794,21 +794,35 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     expect(row.pitchMarks).toMatchObject({ mode: "4k", imageWidth: 7680 });
     await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "16k" }).expect(400);
 
-    // A failed fit says what to fix (with vps1's drawing aids) and keeps the dots that passed.
-    const polylines = [[{ x: 10, y: 20 }, { x: 30, y: 40 }], [{ x: 50, y: 60 }, { x: 70, y: 80 }, { x: 90, y: 100 }]];
-    reply = {
-      verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner",
-      fixPoint: { x: 3900, y: 900 }, polylines, perPointPx: [1, 2, 3, 40], lengthM: null, widthM: null, pitchModel: null,
+    // A pass keeps the fitted lines as the panorama bends them (pitch_fit.py's named segments), so the
+    // saved picture redraws curved, never as straight lines between the dots.
+    const polylines = {
+      farTouchline: [[[900, 300], [2000, 280], [3100, 300]]],
+      nearTouchline: [[[100, 900], [3900, 900]]],
+      leftGoalLine: [[[100, 900], [900, 300]]],
+      rightGoalLine: [[[3100, 300], [3900, 900]]],
+      halfwayLine: [],
     };
-    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
+    reply = { verdict: "pass", rmsPx: 2.4, fix: null, lengthM: 58.5, widthM: 34, pitchModel: model(58.5, 34), polylines };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "8k" }).expect(200)
+      .expect((r) => expect(r.body.polylines).toEqual(polylines));
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchMarks?.polylines).toEqual(polylines);
+
+    // A failed fit says what to fix (the dot's index and the lens's lines) and keeps the dots that passed.
+    reply = {
+      verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "dot_off:2",
+      fixPoint: 2, polylines, perPointPx: [1, 2, 3, 40], lengthM: null, widthM: null, pitchModel: null,
+    };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "8k" }).expect(200)
       .expect((r) => expect(r.body).toMatchObject({
-        verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner", fixPoint: { x: 3900, y: 900 }, polylines,
+        verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "dot_off:2", fixPoint: 2, polylines,
       }));
-    reply = { ...reply, fixCode: "<script>", fixPoint: "here", polylines: [[{ x: "1", y: 2 }]] };
-    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
+    reply = { ...reply, fixCode: "<script>", fixPoint: "here", polylines: { farTouchline: [[["1", 2]]] } };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "8k" }).expect(200)
       .expect((r) => expect(r.body).toMatchObject({ fixCode: null, fixPoint: null, polylines: null }));
     [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
-    expect(row.pitchMarks).toMatchObject({ verdict: "pass", imageWidth: 7680 });
+    expect(row.pitchMarks).toMatchObject({ verdict: "pass", imageWidth: 7680, polylines });
     reply = { verdict: "maybe" };
     await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(502);
     reply = { verdict: "pass", rmsPx: 1, fix: null, lengthM: 50, widthM: 30, pitchModel: { nonsense: true } };

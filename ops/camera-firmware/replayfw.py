@@ -693,6 +693,9 @@ def read_password(args):
         pw = sys.stdin.readline().rstrip("\r\n")
     elif os.environ.get("CAM_PASS"):
         pw = os.environ["CAM_PASS"]
+    elif getattr(args, "password_file", None):
+        with open(args.password_file, encoding="utf-8") as f:
+            pw = json.load(f).get("password")
     elif getattr(args, "env_file", None):
         pw = None
         with open(args.env_file, encoding="utf-8") as f:
@@ -709,7 +712,7 @@ def read_password(args):
 def make_target(args):
     if bool(args.host) == bool(args.link):
         raise Refused("give exactly one of --host http://IP or --link N")
-    return Target.from_link(args.link) if args.link else Target.from_host(args.host)
+    return Target.from_link(args.link) if args.link else Target.from_host(args.host, ssh_port=args.ssh_port)
 
 
 def main(argv=None):
@@ -719,6 +722,8 @@ def main(argv=None):
     common.add_argument("--link", type=int, help="Replay link number N (vps1 127.0.0.1:20000+100N+80)")
     common.add_argument("--password-stdin", action="store_true")
     common.add_argument("--env-file", help="read CAM_PASS from this env file at runtime (e.g. /opt/replay/env)")
+    common.add_argument("--password-file", help="JSON file with {\"password\"} (0600), e.g. /run/replay-unbox/<UID>.json")
+    common.add_argument("--ssh-port", type=int, default=22, help="camera SSH port for --host (a forwarded port in jump mode)")
     common.add_argument("--ssh-key", help="existing SSH identity for read-only md5 checks on our firmware")
     ap = argparse.ArgumentParser(prog="replayfw", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
