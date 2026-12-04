@@ -158,7 +158,7 @@ duration checked) before the ordinary Bunny upload and status-4 polling. The job
   that has to wait shows `paused: "scale-queue"` and "waiting to prepare: another game is being made 3840 wide first
   (N min so far)"; it gives up after 24 h (`LINKPULL_SCALE_WAIT_HOURS`). Time limit per scaling = max(6 h, 5 × the
   footage): a 3-hour game gets 15 h. cam1–cam3 never reach this code.
-- Preview states, every one with a plain `message` except `ready`: link cameras `ready | starting | offline | error`,
+- Preview states (every response also has `reason`: `"password" | "offline" | "unreachable" | "relay" | null`, a stable code for the app), every one with a plain `message` except `ready`: link cameras `ready | starting | offline | error`,
   cloud cameras `ready | starting | failed | stopped`, DELETE `stopped` (`kit_api.PREVIEW_STATES`). Treat any other
   state as failed with a retry.
 - `/frame`'s recording-mode lookup is cached per video id (a hit for good, a miss for 2 minutes).

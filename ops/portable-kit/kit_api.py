@@ -692,12 +692,21 @@ def _preview_state(short):
         s = {"state": "starting" if active in ("active", "activating") else "stopped"}
     if active not in ("active", "activating") and s.get("state") in ("starting", "ready"):
         s["state"], s["message"] = "stopped", None
-    msg = s.get("message")
-    if msg == "password":
+    raw = s.get("message")
+    # reason: a stable code for the app ("password" | "offline" | "unreachable" | "relay" | null); message: a sentence
+    if raw in ("password", "offline"):
+        reason = raw
+    elif raw and ("reachable" in raw or "didn't answer" in raw):
+        reason = "unreachable"
+    else:
+        reason = None
+    if raw == "password":
         msg = "The camera refused its password. Enter it again under ID & password."
-    elif msg == "offline" or (msg is None and s.get("state") != "ready"):
-        msg = _PREVIEW_SAY.get("offline" if msg else s.get("state"))
-    return {"state": s.get("state"), "via": s.get("via"), "message": msg, "stream": "sub"}
+    elif raw == "offline" or (raw is None and s.get("state") != "ready"):
+        msg = _PREVIEW_SAY.get("offline" if raw else s.get("state"))
+    else:
+        msg = raw
+    return {"state": s.get("state"), "via": s.get("via"), "message": msg, "reason": reason, "stream": "sub"}
 
 
 def _stream(stream):
@@ -725,6 +734,7 @@ def _relay_get(path, timeout):
 # Every state the preview routes return (POST/GET/DELETE /kit/{cam}/preview), each with a plain-words message
 # except "ready": link cameras: ready | starting | offline | error; cloud cameras (kit_preview.py): ready | starting |
 # failed | stopped; DELETE: stopped. A caller should treat any state it does not know as failed, with a retry.
+# Every response also has "reason", a stable code: "password" | "offline" | "unreachable" | "relay" | null.
 PREVIEW_STATES = ("ready", "starting", "offline", "error", "failed", "stopped")
 _PREVIEW_SAY = {
     "starting": "Starting the live picture. This takes a few seconds.",
@@ -738,13 +748,13 @@ _PREVIEW_SAY = {
 def _link_preview_state(link, stream, timeout):
     out = {"via": "link", "stream": stream}
     if not _relay_has(link["n"]):
-        return {**out, "state": "error", "message": _PREVIEW_SAY["error"]}
+        return {**out, "state": "error", "message": _PREVIEW_SAY["error"], "reason": "relay"}
     if not _link_up(link):
-        return {**out, "state": "offline", "message": _PREVIEW_SAY["offline"]}
+        return {**out, "state": "offline", "message": _PREVIEW_SAY["offline"], "reason": "offline"}
     code, _, data = _relay_get("/%s/index.m3u8" % _relay_path(link, stream), timeout)
     if code == 200 and data.startswith(b"#EXTM3U"):
-        return {**out, "state": "ready", "message": None}
-    return {**out, "state": "starting", "message": _PREVIEW_SAY["starting"]}
+        return {**out, "state": "ready", "message": None, "reason": None}
+    return {**out, "state": "starting", "message": _PREVIEW_SAY["starting"], "reason": None}
 
 
 @router.post("/kit/{cam}/preview")
@@ -766,7 +776,7 @@ def kit_preview_start(cam: str, stream: str = Query("sub"), x_api_key: str = Hea
         except OSError:
             pass
         subprocess.run([SYSTEMCTL, "start", "--no-block", f"replay-kitpreview@{short}"], check=True, timeout=15)
-        state = {"state": "starting", "via": None, "message": _PREVIEW_SAY["starting"], "stream": "sub"}
+        state = {"state": "starting", "via": None, "message": _PREVIEW_SAY["starting"], "reason": None, "stream": "sub"}
     return state
 
 
@@ -788,10 +798,10 @@ def kit_preview_stop(cam: str, stream: str = Query("sub"), x_api_key: str = Head
     stream = _stream(stream)
     if _link(cam):
         # nothing to stop: the relay drops the camera 30 s after its last viewer
-        return {"state": "stopped", "via": "link", "stream": stream, "message": _PREVIEW_SAY["stopped"]}
+        return {"state": "stopped", "via": "link", "stream": stream, "message": _PREVIEW_SAY["stopped"], "reason": None}
     short = _preview_cam(cam)
     subprocess.run([SYSTEMCTL, "stop", "--no-block", f"replay-kitpreview@{short}"], timeout=15)
-    return {"state": "stopped", "stream": "sub", "message": _PREVIEW_SAY["stopped"]}
+    return {"state": "stopped", "stream": "sub", "message": _PREVIEW_SAY["stopped"], "reason": None}
 
 
 def _tag_stream(playlist, stream):

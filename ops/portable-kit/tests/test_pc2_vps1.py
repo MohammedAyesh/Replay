@@ -198,7 +198,7 @@ class TestLinkCameras(KitApiBase):
 
     def test_preview_link(self):
         r = self.post("/kit/cam10/preview", params={"stream": "sub"}).json()
-        self.assertEqual(r, {"via": "link", "stream": "sub", "state": "ready", "message": None})
+        self.assertEqual(r, {"via": "link", "stream": "sub", "state": "ready", "message": None, "reason": None})
         self.assertEqual(self.post("/kit/cam10/preview").json()["stream"], "sub")       # sub by default
         self.assertEqual(self.get("/kit/cam10/preview", params={"stream": "main"}).json()["state"], "ready")
         m = self.get("/kit/cam10/preview/index.m3u8", params={"stream": "sub"})
@@ -229,9 +229,33 @@ class TestLinkCameras(KitApiBase):
             r = self.post("/kit/cam10/preview").json()
             self.assertEqual(r["state"], "error")
             self.assertIn("Ask Replay", r["message"])
+            self.assertEqual(r["reason"], "relay")
             self.assertIn(r["state"], self.ka.PREVIEW_STATES)
         finally:
             open(self.ka.RELAY_CFG, "w").write(cfg)
+
+    def test_preview_reasons(self):
+        ka = self.ka
+        ka.PREVIEW_ROOT = os.path.join(self.d, "preview")
+        os.makedirs(os.path.join(ka.PREVIEW_ROOT, "cam11"), exist_ok=True)
+        for raw, reason in (("password", "password"), ("offline", "offline"),
+                            ("The camera didn't answer", "unreachable"),
+                            ("The camera isn't reachable and its Reolink UID isn't known yet", "unreachable"),
+                            ("The stream dropped", None), (None, None)):
+            json.dump({"state": "failed", "via": "cloud", "message": raw},
+                      open(os.path.join(ka.PREVIEW_ROOT, "cam11", "state.json"), "w"))
+            r = self.get("/kit/cam11/preview").json()
+            self.assertEqual((r["state"], r["reason"]), ("failed", reason), raw)
+            self.assertTrue(r["message"] and r["message"] not in ("password", "offline"), r)    # a sentence
+        old = ka.LINK_BASE
+        try:
+            ka.LINK_BASE = old + 300                     # tunnel down
+            r = self.post("/kit/cam10/preview").json()
+            self.assertEqual((r["state"], r["reason"]), ("offline", "offline"))
+        finally:
+            ka.LINK_BASE = old
+        r = self.c.delete("/kit/cam10/preview", headers={"x-api-key": KEY}).json()
+        self.assertEqual((r["state"], r["reason"]), ("stopped", None))
 
     def test_preview_cloud_main_refused(self):
         self.assertEqual(self.post("/kit/cam11/preview", params={"stream": "main"}).status_code, 409)

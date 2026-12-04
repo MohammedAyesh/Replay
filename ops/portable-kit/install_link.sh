@@ -22,12 +22,12 @@ mkdir -p "$STAGE/lenses"
 
 # source (in the repo) | staged name | md5 tested (LF)
 SRC=(
-  "portable-kit/kit_api.py|kit_api.py|8358b7366c8c68f100d28ac0189e86bc"
+  "portable-kit/kit_api.py|kit_api.py|996252636a4a375b2536ceffd9cbc8fe"
   "portable-kit/linkpull.py|linkpull.py|63eabba59fd683d9a65d30fa8ad5811f"
   "vps1-pull/sdpull_cli_job.py|sdpull_cli_job.py|c04f6e0f6d7e0b8aa41125093de2c604"
   "vps1-pull/scheduled_pull.py|scheduled_pull.py|808d7801bf4ff2853fdda9680cf9bf30"
   "onboard/onboard_model.py|onboard_model.py|daa453d93c05adcc5146328ff5db1665"
-  "onboard/pitch_fit.py|pitch_fit.py|812ba1a53539e497e4aeda7232be0053"
+  "onboard/pitch_fit.py|pitch_fit.py|7f4c29c1629ab067e6e52fe3a4136a38"
   "onboard/make_lens_profile.py|make_lens_profile.py|2790a73517071467b5171b4a88b1ced8"
   "onboard/lenses/cam3_8k.json|lenses/cam3_8k.json|27894f9083c0f43b6dc97fa675b97b07"
 )
