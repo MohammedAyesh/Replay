@@ -86,7 +86,7 @@ link number; `provision` writes it). Replay's own cam1–cam3 are never treated 
 | `POST /kit/camN/provision {uid, link}` | admin: key present, link up, UID read over the link (Baichuan 114, else HTTP GetP2p) must match, then reolink-cli alias `camN → 127.0.0.1:<base+9>` (`device add/update --password-stdin`, password from `/etc/replay/kitpass/camN.json`, else CAM_PASS) and the kits.json entry. Idempotent (`alias: "kept"`). Refuses cam1–cam3, a UID in use, a name that is not `cam<link>`. Says when the relay has no `link<N>` path yet (`systemctl restart replay-live-relay`). | — |
 | `POST/GET/DELETE /kit/camN/preview?stream=sub\|main` | MediaMTX relay `127.0.0.1:8898/link<N>[sub]/` (on demand). `{state: ready\|starting\|offline\|error, via:"link", message, stream}`. DELETE is a no-op (the relay drops the camera 30 s after its last viewer). | neolink (kit_preview.py), sub only; `main` → 409 |
 | `GET /kit/camN/preview/<file>?stream=&session=` | proxies the relay (`^[A-Za-z0-9_.-]{1,80}$`, no `..`), follows MediaMTX's cookie-check redirect, passes `session` (hex/dash only). Playlists are rewritten so every URI carries `stream=<s>`: the player's relative requests keep saying which stream they are. | `index.m3u8`, `seg_NNNNNN.ts` as before |
-| `POST /kit/camN/pitch-fit` | the app's dots → `kit_pitch_fit.py` (onboard_model's Duo 3 lens fit; lens profile `/opt/replay/onboard/lenses/<cam>_<mode>.json`, else `width_7680.json` in 8K, else the built-in lens) → `{verdict, rmsPx, fix, fixCode, lengthM, widthM, pitchModel, ...}`. pitchModel = the app's 65×193 grid. Two fits at a time (409 busy). | same |
+| `POST /kit/camN/pitch-fit` | the app's dots (a list in the contract order: near-left, far-left, far-right, near-right[, far halfway]; a dict is converted) → pc2-calib's `/opt/replay/onboard/pitch_fit.py` with `cam` and `mode` (mode from the body; else pitch_fit takes it from a full-size still's width). It picks the lens itself (`lenses/<cam>_<mode>.json`, then the defaults) and its answer `{verdict, rmsPx (3840-frame px), fix, fixCode, fixPoint, lengthM, widthM, pitchModel, polylines, ...}` goes to the app unchanged. 400 for a malformed body (or pitch_fit's exit 2), 409 busy (two fits at a time), 502 if it crashes. | same |
 | `GET /kit/camN/frame?video=<guid>&t=<s>` | JPEG of the Stream recording at t: master playlist read with the Stream Referer, the largest rendition's media playlist handed to system ffmpeg 6.1.1. `X-Recording-Mode: 8k\|4k` when the pull job recorded the camera's geometry (a 3840-wide frame of an 8K game must be fitted in 8K mode). | same |
 
 `register` on a link camera keeps it on its link (only its password changes, and the alias gets it too).
@@ -115,10 +115,14 @@ duration checked) before the ordinary Bunny upload and status-4 polling. The job
   takes as is: no scaling at all) or scaling on a rented GPU is the real fix (see risks in the final report).
 
 **Tests** (no camera, no systemctl, nothing outside a temp dir; see the docstrings):
-- `tests/test_pc2_vps1.py`: 26 tests, kit_api routes against fake camera / relay / reolink-cli / shell, the real
-  onboard pitch model on projected dots, linkpull, and `sdpull_cli_job.py` + `scheduled_pull.py` run end to end as
-  sandboxed copies (shell fallback, 8K scaled, resume without rescaling, cam2/cam3 unchanged).
+- `tests/test_pc2_vps1.py`: 26 tests, kit_api routes against fake camera / relay / reolink-cli / shell, pitch-fit
+  through pc2-calib's pitch_fit.py (a copy of ops/onboard in `/tmp/pc2-vps1/onboard`, temp lens dir) on projected
+  dots, linkpull, and `sdpull_cli_job.py` + `scheduled_pull.py` run end to end as sandboxed copies (shell fallback,
+  8K scaled, resume without rescaling, cam2/cam3 unchanged).
   `cd /tmp/pc2-vps1 && /opt/replay/venv/bin/python3 tests/test_pc2_vps1.py -v`
+- `tests/live_pitch_fit.py <still.jpg> <dots.json>`: the route on a real still and real dots (read-only). cam3, live
+  7680×2160 still + the 1 Dec game dots: pass, rms 14.94 px, correction 2.29 m (4 corners: pass 16.03); the 3840 game
+  frame with mode 8k: same answer; far-right dot 150 px off: fail, `dot_off:2`, rms 38.36.
 - `tests/live_cam3_check.py` (read-only, real camera): `LINK_N=3 ... [--main 3 --bench]`;
   cam1 only in its gaps (12:00–16:00, 02:00–08:00 Amman; the script refuses otherwise, and refuses main pulls):
   `LINK_N=1 /opt/replay/venv/bin/python3 tests/live_cam3_check.py --no-shell`. `--frame <guid>` checks `/frame`.
@@ -126,20 +130,17 @@ duration checked) before the ordinary Bunny upload and status-4 polling. The job
 
 ### Deploy (coordinator, after Mohammed's OK)
 
-1. On the laptop, export the five files with LF endings (a Windows checkout has CRLF, which breaks the shebangs):
-   ```
-   B=pc2-vps1; D=/tmp/pc2-vps1-deploy; mkdir -p $D
-   for f in kit_api.py kit_pitch_fit.py linkpull.py; do git show $B:ops/portable-kit/$f > $D/$f; done
-   for f in sdpull_cli_job.py scheduled_pull.py; do git show $B:ops/vps1-pull/$f > $D/$f; done
-   git show $B:ops/portable-kit/install_link.sh > $D/install_link.sh
-   scp -r $D root@169.58.73.17:/tmp/
-   ```
-2. On vps1: `bash /tmp/pc2-vps1-deploy/install_link.sh /tmp/pc2-vps1-deploy`. It refuses if the live
-   `kit_api.py` / `sdpull_cli_job.py` / `scheduled_pull.py` are not the versions this was built on (md5 in the
-   script), backs each up as `*.bak-YYYYMMDD-HHMMSS-link`, installs `kit_api.py` (0644), `linkpull.py` (0644),
-   `kit_pitch_fit.py`, `sdpull_cli_job.py`, `scheduled_pull.py` (0755) into /opt/replay, `systemctl restart
-   replay-control`, and prints the rollback line. control.py is not changed (its 2026-12-04 link rule is what
-   routes link cameras to these scripts). Pulls already running keep the code they started with.
+1. On the laptop, copy the repo's `ops/` folder as it is in the branch (CRLF is fine: the script strips CR and checks
+   every file's md5 against the tested version, so a wrong or edited file is refused):
+   `scp -r ops root@169.58.73.17:/tmp/pc2-vps1-deploy-ops` (or `git archive <branch> ops | ssh ... tar -x -C ...`).
+2. On vps1: `bash /tmp/pc2-vps1-deploy-ops/portable-kit/install_link.sh /tmp/pc2-vps1-deploy-ops`. It refuses if the
+   live `kit_api.py` / `sdpull_cli_job.py` / `scheduled_pull.py` / `onboard/onboard_model.py` are not the versions this
+   was built on, or if any new file already exists; backs each replaced file up as `*.bak-YYYYMMDD-HHMMSS-link`;
+   installs `kit_api.py`, `linkpull.py`, `sdpull_cli_job.py`, `scheduled_pull.py` into /opt/replay and
+   `onboard_model.py`, `pitch_fit.py`, `make_lens_profile.py`, `lenses/cam3_8k.json` into /opt/replay/onboard;
+   restarts replay-control and prints the rollback line. control.py and the autocal worker are not changed here.
+   Pulls already running keep the code they started with. Afterwards pc2-calib's check:
+   `bash ops/onboard/tests/no_change.sh` (expects 21 SAME).
 3. Per camera, once it dials in (`setup_camtun_vps1.sh camN` / `prepare_replay_link.sh` already done):
    `systemctl restart replay-live-relay` if the relay has no `link<N>` yet, then
    `curl -X POST -H "x-api-key: $KEY" -H 'Content-Type: application/json' -d '{"uid":"<UID>","link":N}' http://127.0.0.1:8080/kit/camN/provision`.

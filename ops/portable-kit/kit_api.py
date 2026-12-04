@@ -64,8 +64,7 @@ CAMTUN_KEYS = "/var/lib/camtun/.ssh/authorized_keys"
 LINK_BASE = 20000
 RELAY = "http://127.0.0.1:8898"
 RELAY_CFG = "/run/replay-live/replay-live.yml"
-LENS_DIR = "/opt/replay/onboard/lenses"
-PITCH_FIT = os.path.join(HERE, "kit_pitch_fit.py")
+PITCH_FIT = "/opt/replay/onboard/pitch_fit.py"   # pc2-calib (ops/onboard/pitch_fit.py)
 JOBS_DIR = "/opt/replay/jobs/hq"
 FFMPEG = "/usr/bin/ffmpeg"                 # system 6.1.1: /opt/ffmpeg7 segfaults on Bunny HLS
 STREAM_CDN_DEFAULT = "vz-03425ccd-3d0.b-cdn.net"
@@ -783,10 +782,13 @@ def kit_preview_file(cam: str, name: str, stream: str = Query("sub"), session: s
     return Response(content=data, media_type=kind, headers={"Cache-Control": "no-store"})
 
 
-# ── Mark the pitch: fit the dots with the camera's lens (kit_pitch_fit.py, onboard_model.py) ──
+# ── Mark the pitch: pc2-calib's single fitter, /opt/replay/onboard/pitch_fit.py ─────────
+# It resolves the lens itself (lenses/<cam>_<mode>.json, the 8K/4K defaults) from cam + mode, and answers
+# {verdict, rmsPx (3840-frame px), fix, fixCode, fixPoint, lengthM, widthM, pitchModel, polylines, ...}: passed to
+# the app unchanged. docs/portable-cameras/calibration-2026-12-04.md.
 
 _fits = threading.BoundedSemaphore(2)       # ~10 s of CPU each; vps1 is shared with production
-_PITCH_NAMES = ("nearLeft", "farLeft", "farRight", "nearRight", "halfwayFar")   # the order the app sends them in
+_PITCH_NAMES = ("nearLeft", "farLeft", "farRight", "nearRight", "halfwayFar")   # the contract order
 
 
 def _num(body, k, lo, hi):
@@ -799,22 +801,12 @@ def _num(body, k, lo, hi):
     return v
 
 
-def _lens_for(short, mode):
-    """(lens dict or None, where from). <cam>_<mode>.json (measured for this camera, pc2-calib), else the Duo 3
-    default for the mode: width_7680.json in 8K, the built-in lens (measured on a 4K panorama) in 4K."""
-    for name in ("%s_%s.json" % (short, mode),) + (("width_7680.json",) if mode == "8k" else ()):
-        p = os.path.join(LENS_DIR, name)
-        if os.path.exists(p):
-            try:
-                return json.load(open(p)), name
-            except (OSError, ValueError):
-                continue
-    return None, "Duo 3 default"
-
-
 @router.post("/kit/{cam}/pitch-fit")
 def kit_pitch_fit(cam: str, body: dict = Body(...), x_api_key: str = Header(None)):
-    """The user's dots -> {verdict: pass|review|fail, rmsPx, fix, lengthM, widthM, pitchModel, ...}."""
+    """The user's dots -> pitch_fit.py's answer, unchanged. Body: {points: [{x,y}] x4|5 in the contract order
+    (near-left, far-left, far-right, near-right[, far halfway]), imageWidth, imageHeight, lengthM, widthM,
+    mastHeightM, source, mode?}. mode ("8k"|"4k") is needed for a picture that does not name it (a 3840-wide frame
+    of the game: see the frame route's X-Recording-Mode); a full-size still names it by its width."""
     _auth(x_api_key)
     short = _short(cam)
     if not re.fullmatch(r"cam\d{1,3}", short):
@@ -824,33 +816,28 @@ def kit_pitch_fit(cam: str, body: dict = Body(...), x_api_key: str = Header(None
     L = _num(body, "lengthM", 15, 120)
     Wd = _num(body, "widthM", 10, 90)
     Hc = _num(body, "mastHeightM", 1, 20)
-    if Wd > L:
-        raise HTTPException(400, "widthM must not be more than lengthM")
+    if Wd >= L:
+        raise HTTPException(400, "widthM must be less than lengthM")
     raw = body.get("points")
     if isinstance(raw, dict):
-        pairs = [(k, raw.get(k)) for k in _PITCH_NAMES if raw.get(k) is not None]
-    elif isinstance(raw, list) and 4 <= len(raw) <= 5:
-        pairs = list(zip(_PITCH_NAMES, raw))
-    else:
+        raw = [raw.get(k) for k in _PITCH_NAMES if raw.get(k) is not None]
+    if not isinstance(raw, list) or not 4 <= len(raw) <= 5:
         raise HTTPException(400, "points: the four corners (near left, far left, far right, near right) [+ far halfway]")
-    points = {}
-    for k, p in pairs:
+    points = []
+    for k, p in zip(_PITCH_NAMES, raw):
         try:
             x, y = float(p["x"]), float(p["y"])
         except (KeyError, TypeError, ValueError):
             raise HTTPException(400, "points.%s needs x and y" % k)
-        if not (-60 <= x <= W + 60 and -60 <= y <= H + 60):
-            raise HTTPException(400, "points.%s is outside the picture" % k)
-        points[k] = {"x": x, "y": y}
-    if not all(k in points for k in _PITCH_NAMES[:4]):
-        raise HTTPException(400, "all four corners are needed")
-    mode = body.get("mode") or ("8k" if W >= 6000 else "4k")
-    if mode not in ("8k", "4k"):
-        raise HTTPException(400, "mode must be 8k or 4k")
-    lens, lens_src = _lens_for(short, mode)
+        if x != x or y != y:
+            raise HTTPException(400, "points.%s needs x and y" % k)
+        points.append({"x": x, "y": y})
     req = {"cam": short, "imageWidth": W, "imageHeight": H, "points": points, "lengthM": L, "widthM": Wd,
-           "cameraHeightM": Hc, "mode": mode, "mainWidth": 7680 if mode == "8k" else 4096,
-           "lens": lens, "lensSource": lens_src, "source": body.get("source")}
+           "mastHeightM": Hc, "source": body.get("source")}
+    if body.get("mode") is not None:
+        if body["mode"] not in ("8k", "4k"):
+            raise HTTPException(400, "mode must be 8k or 4k")
+        req["mode"] = body["mode"]
     if not _fits.acquire(blocking=False):
         raise HTTPException(409, "busy: another pitch is being fitted, try again in a few seconds")
     d = tempfile.mkdtemp(prefix="kit-pitch-")
@@ -861,8 +848,14 @@ def kit_pitch_fit(cam: str, body: dict = Body(...), x_api_key: str = Header(None
             r = subprocess.run(["nice", "-n", "5", PY, PITCH_FIT, rq, out], capture_output=True, text=True, timeout=90)
         except subprocess.TimeoutExpired:
             raise HTTPException(504, "the pitch fit took too long")
+        if r.returncode == 2:
+            try:
+                err = json.load(open(out)).get("error")
+            except (OSError, ValueError):
+                err = None
+            raise HTTPException(400, err or "bad request")
         if r.returncode != 0 or not os.path.exists(out):
-            raise HTTPException(422, "could not fit these points: " + (r.stderr or r.stdout).strip()[-300:])
+            raise HTTPException(502, "the pitch fit failed: " + (r.stderr or r.stdout).strip()[-300:])
         return json.load(open(out))
     finally:
         _fits.release()
