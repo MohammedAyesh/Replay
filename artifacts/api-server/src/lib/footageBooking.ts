@@ -190,7 +190,7 @@ export async function startCameraJob(row: FootageRequest, cameraId: string, opti
       ? "sd"
       : await chooseFootageSource(cameraId, remoteStart, remoteEnd, (date) => getAvailability(cameraId, date));
     // The FTP gap store does not support the recording-time analysis marker.
-    const analyse = source === "sd" && await shouldAnalyseBooking(row.fieldId);
+    const analyse = source === "sd" && await shouldAnalyseBooking(row);
     const path = source === "ftp"
       ? gapPullPath(cameraId, remoteStart, remoteEnd, title)
       : (() => {

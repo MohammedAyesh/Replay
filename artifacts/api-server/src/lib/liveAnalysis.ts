@@ -89,6 +89,7 @@ export async function ensureRecordingForVideoWithStatus(
   videoId: string,
   seconds: number,
   streamlessStorage = false,
+  options: { isVisible?: boolean } = {},
 ): Promise<{ id: number; created: boolean }> {
   const [date, time = ""] = row.startLocal.trim().split(/\s+/);
   return ensureRecordingRowForVideo(videoId, {
@@ -100,7 +101,7 @@ export async function ensureRecordingForVideoWithStatus(
     videoUrl: streamlessStorage
       ? storageRenditionPlaylistUrl(videoId, "8k")
       : `https://${BUNNY_CDN_HOSTNAME}/${videoId}/playlist.m3u8`,
-    isVisible: row.academyId === null,
+    isVisible: options.isVisible ?? row.academyId === null,
   });
 }
 
@@ -109,8 +110,9 @@ export async function ensureRecordingForVideo(
   videoId: string,
   seconds: number,
   streamlessStorage = false,
+  options: { isVisible?: boolean } = {},
 ): Promise<number> {
-  const result = await ensureRecordingForVideoWithStatus(row, videoId, seconds, streamlessStorage);
+  const result = await ensureRecordingForVideoWithStatus(row, videoId, seconds, streamlessStorage, options);
   // Existing visibility choices remain authoritative; the caller's default
   // applies only when the media has not been added to the library yet.
   return result.id;
@@ -126,8 +128,31 @@ export async function liveAnalysisEnabled(fieldId: number): Promise<boolean> {
   }
 }
 
-/** A booking will be analysed when its field setting is on or it belongs to a portable kit. */
-export async function shouldAnalyseBooking(fieldId: number): Promise<boolean> {
+/** The analyse choice of the portable-camera game a booking was made for; null when it isn't one. */
+async function kitGameAnalyse(requestId: number): Promise<boolean | null> {
+  try {
+    const [setup] = await db.select({ analyse: cameraSetupsTable.analyse })
+      .from(cameraSetupsTable)
+      .where(eq(cameraSetupsTable.footageRequestId, requestId))
+      .orderBy(desc(cameraSetupsTable.id))
+      .limit(1);
+    return setup ? setup.analyse : null;
+  } catch {
+    return null; // a database without 0086
+  }
+}
+
+/**
+ * Will a booking be analysed? A portable-camera game follows its own choice (on by default);
+ * any other booking is analysed when its field setting is on or it is on a portable kit's field.
+ * Given only a field id, the field rule answers.
+ */
+export async function shouldAnalyseBooking(booking: number | Pick<FootageRequest, "id" | "fieldId">): Promise<boolean> {
+  if (typeof booking !== "number") {
+    const choice = await kitGameAnalyse(booking.id);
+    if (choice !== null) return choice;
+  }
+  const fieldId = typeof booking === "number" ? booking : booking.fieldId;
   return (await liveAnalysisEnabled(fieldId)) || (await isKitField(fieldId));
 }
 
@@ -242,7 +267,7 @@ export async function queueLiveAnalysisForBooking(
   }
 
   if (!videoId || !row.vpsJobId) return { queued: false, reason: "no video or no VPS job" };
-  if (!(await shouldAnalyseBooking(row.fieldId))) return { queued: false, reason: "setting off for this field" };
+  if (!(await shouldAnalyseBooking(row))) return { queued: false, reason: "setting off for this field" };
 
   recordingId ??= await ensureRecordingForVideo(
     row,

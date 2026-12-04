@@ -16,6 +16,7 @@ import {
   venuePitchesTable,
 } from "@workspace/db";
 import { getLocalUserRecord } from "./clerkUserBridge";
+import { kitRoleForRecording, kitRoleForVideo } from "./cameraKitAccess";
 import { matchesRecordingSchedule, type RecordingVisibilitySchedule } from "./recordingVisibility";
 
 export type PublicFootageViewer = NonNullable<Awaited<ReturnType<typeof getLocalUserRecord>>> | null;
@@ -251,7 +252,15 @@ export async function canCreateClipFromVideo(req: Request, videoId: string): Pro
 
   // Owners and coaches clip their own academy's recordings in the academy
   // console (Recordings), public or not.
-  return isAcademyMemberVideo(context.viewer, videoId);
+  if (await isAcademyMemberVideo(context.viewer, videoId)) return true;
+  // A portable camera's game: whoever can use that game clips it.
+  return isKitGameVideo(context.viewer, videoId);
+}
+
+/** Is `videoId` exactly the footage of a portable-camera game this signed-in viewer can use? */
+async function isKitGameVideo(viewer: PublicFootageViewer, videoId: string): Promise<boolean> {
+  if (!viewer || viewer.isGuest || viewer.isDisabled) return false;
+  return (await kitRoleForVideo(videoId, { id: viewer.id, isAdmin: viewer.isAdmin === true })) != null;
 }
 
 /** Is `videoId` a recording attached to an academy this signed-in viewer is a member of? */
@@ -284,6 +293,10 @@ export async function canViewBunnyVideo(req: Request, videoId: string): Promise<
 
   const viewer = context.viewer;
   if (!viewer || viewer.isGuest || viewer.isDisabled) return false;
+
+  // A portable camera's game: its owner, and the academy it was recorded for, watch it
+  // (exact video id of the game's own footage).
+  if (await isKitGameVideo(viewer, videoId)) return true;
 
   const ownerRequests = await db
     .select({
@@ -420,6 +433,7 @@ export async function canViewRecording(req: Request, recordingId: number): Promi
   if (isPublicRecordingInContext(record.recording, record.field, context)) return true;
   const viewer = context.viewer;
   if (!viewer || viewer.isGuest || viewer.isDisabled) return false;
+  if ((await kitRoleForRecording(recordingId, { id: viewer.id, isAdmin: viewer.isAdmin === true })) != null) return true;
   const attached = await db
     .select({
       academyId: academyRecordingsTable.academyId,
