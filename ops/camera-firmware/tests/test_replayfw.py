@@ -454,6 +454,42 @@ class TestApi(Base):
         self.assertEqual(r.status_code, 409)
         self.assertIn("busy", r.json()["detail"])
 
+    def test_busy_real_hold_markers(self):
+        # livehold.py writes <cam>.live, var_mode.py <cam>.<jobId>, the gap store <cam>.gapstore (2026-12-04)
+        c = self.cam(NT17)
+        cl = self.client(c)
+        for d in ("live-hold", "var-only"):
+            os.makedirs(os.path.join(self.state, d), exist_ok=True)
+        for d, name in (("live-hold", "cam15.live"), ("var-only", "cam15.0123abcd4567"), ("live-hold", "cam15.gapstore")):
+            p = os.path.join(self.state, d, name)
+            open(p, "w").close()
+            why = api_busy(self.state, "cam15")
+            self.assertTrue(any(name in w for w in why), (name, why))
+            r = cl.post("/firmware/cam15/update", json={"confirm": True, "board": NT17})
+            self.assertEqual(r.status_code, 409, name)
+            os.unlink(p)
+        # cam1 is not cam15; a leftover state note alone is not a hold
+        open(os.path.join(self.state, "live-hold", "cam15.live"), "w").close()
+        open(os.path.join(self.state, "var-only", "cam1.bunnylive-was-active"), "w").close()
+        self.assertEqual(api_busy(self.state, "cam1"), [])
+        self.assertEqual(c.prepare_calls, 0)
+
+    def test_busy_partial_and_test_assembled_jobs_are_finished(self):
+        c = self.cam(NT17)
+        self.client(c)
+        for st in ("partial", "test-assembled"):
+            self.job("cam15", "d4.json", status=st, requested={"start": "2026-01-01 18:00:00", "end": "2026-01-01 19:00:00"})
+            self.assertEqual(api_busy(self.state, "cam15"), [], st)
+
+    def test_busy_booking_ending_24_00(self):
+        import api
+        c = self.cam(NT17)
+        self.client(c)
+        self.job("cam15", "e5.json", status="done", requested={"start": "2026-01-01 23:00:00", "end": "2026-01-01 24:00:00"})
+        now = api._amman_epoch("2026-01-01 23:50:00") + 20 * 60          # 00:10 Amman, inside the 30 min margin
+        why = api.busy_reasons("cam15", self.state, self.state, self.state, now=now)
+        self.assertTrue(any("booked window" in w for w in why), why)
+
     def test_busy_hq_job_not_finished(self):
         c = self.cam(NT17)
         cl = self.client(c)

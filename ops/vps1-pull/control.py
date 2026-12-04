@@ -1,5 +1,7 @@
 import os, subprocess, uuid, json, glob, time
+from typing import Optional
 from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel
 
 KEY = ""
 for line in open('/opt/replay/env'):
@@ -24,6 +26,28 @@ class _DropExportClipOk(_logging.Filter):
 
 
 _logging.getLogger("uvicorn.access").addFilter(_DropExportClipOk())
+
+
+import re as _re_redact
+
+
+class _RedactStreamKey(_logging.Filter):
+    """2026-12-04: a customer's RTMP stream key sent as ?stream_key= must not reach the journal."""
+    _KEY = _re_redact.compile(r"(stream_key=)[^&\s\"']*")
+
+    def filter(self, record):
+        try:
+            if isinstance(record.args, tuple):
+                record.args = tuple(self._KEY.sub(r"\1REDACTED", a) if isinstance(a, str) else a
+                                    for a in record.args)
+            if isinstance(record.msg, str) and "stream_key=" in record.msg:
+                record.msg = self._KEY.sub(r"\1REDACTED", record.msg)
+        except Exception:
+            pass
+        return True
+
+
+_logging.getLogger("uvicorn.access").addFilter(_RedactStreamKey())
 
 
 def _audit(event, **kw):
@@ -764,6 +788,16 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
         raise HTTPException(409, "already delivered")
     if st in ("cancelled", "failed"):
         return d
+    # 2026-12-04: say "cancelling" BEFORE killing anything. Until the JSON says cancelled (after VAR stop and the
+    # Bunny delete, which can take minutes) the job looked like a dead scheduled/recording pull, so
+    # scheduled_resume.py could relaunch it and publish the cancelled match. scheduled_resume.py skips a job with
+    # this marker, and scheduled_pull.py will not write over it (or over a cancelled JSON).
+    marker = path[:-len(".json")] + ".cancelling"
+    try:
+        with open(marker, "w") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    except OSError:
+        pass
     # every process whose argv carries this job id
     pgids = set()
     for pid in os.listdir("/proc"):
@@ -789,9 +823,18 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
             os.killpg(g, _sig.SIGKILL)
         except Exception:
             pass
+    # 2026-12-04: from here on a failing step must not leave the job half-cancelled (marker on, JSON still
+    # scheduled/recording, never relaunched nor failed). Each step's failure is noted; the JSON always ends
+    # "cancelled" and the answer (200, as before) lists what failed in cancelProblems.
+    problems = []
     # VAR marker of this booking, if it was on
-    if glob.glob("/opt/reocam/var-only/%s.%s" % (short, job)):
-        subprocess.run(["/opt/replay/var_mode.py", "stop", short, job], capture_output=True, timeout=180)
+    try:
+        if glob.glob("/opt/reocam/var-only/%s.%s" % (short, job)):
+            r = subprocess.run(["/opt/replay/var_mode.py", "stop", short, job], capture_output=True, timeout=180)
+            if r.returncode != 0:
+                problems.append("VAR stop exited %s" % r.returncode)
+    except Exception as e:
+        problems.append("VAR stop failed: %s" % type(e).__name__)
     try:
         d = json.load(open(path))
     except Exception:
@@ -806,13 +849,22 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
                     env.setdefault(k, v)
             _rq.delete("https://video.bunnycdn.com/library/%s/videos/%s" % (env["BUNNY_STREAM_LIB"], vid),
                        headers={"AccessKey": env["BUNNY_STREAM_KEY"]}, timeout=30)
-        except Exception:
-            pass
+        except Exception as e:
+            problems.append("Bunny delete of %s failed: %s" % (vid, type(e).__name__))
     _sh.rmtree("/opt/reocam/rescue/job_%s" % job, ignore_errors=True)
     d.update(status="cancelled", phase="cancelled",
              message="cancelled before the match" if st == "scheduled" else "cancelled before delivery",
              updatedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if problems:
+        d["cancelProblems"] = problems
     json.dump(d, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+    try:
+        os.unlink(marker)     # the JSON says cancelled now; both readers check that too
+    except OSError:
+        pass
+    if problems:
+        # the cancel itself is done: answer 200 as before (the app reads any non-2xx as "couldn't cancel")
+        print("CANCEL %s/%s cancelled with problems: %s" % (short, job, "; ".join(problems)), flush=True)
     return d
 
 
@@ -1034,8 +1086,6 @@ def _rtmp_pid_alive(cam):
         return None
 
 
-@app.post("/live/rtmp/start/{cam}")
-
 def _pan_live_edge_time(cam):
     """Return UTC epoch of the last EXT-X-PROGRAM-DATE-TIME tag in the pan playlist."""
     short = _short(cam)
@@ -1055,15 +1105,35 @@ def _pan_live_edge_time(cam):
         pass
     return None
 
-def rtmp_start(cam, rtmp_url: str, stream_key: str, x_api_key: str = Header(None)):
+
+class RtmpStartBody(BaseModel):
+    rtmp_url: Optional[str] = None
+    stream_key: Optional[str] = None
+
+
+# 2026-12-04: the decorator sat on _pan_live_edge_time (an unauthenticated route), so this was never served.
+# The key now comes in a JSON body {"rtmp_url", "stream_key"} so it stays out of the access log; the query
+# parameters still work for older callers (and are redacted from the access log, see _RedactStreamKey).
+@app.post("/live/rtmp/start/{cam}")
+def rtmp_start(cam, body: Optional[RtmpStartBody] = None, rtmp_url: Optional[str] = None,
+               stream_key: Optional[str] = None, x_api_key: str = Header(None)):
     """Start an RTMP relay from the live feed to an external platform.
 
     Picks the pan variant if its playlist is fresh (<30 s old), else the hevc
     variant.  The stream key is passed in-flight and is never written to disk.
     """
     auth(x_api_key)
+    if body is not None:
+        rtmp_url = body.rtmp_url or rtmp_url
+        stream_key = body.stream_key or stream_key
+    if not rtmp_url or not stream_key:
+        raise HTTPException(422, "rtmp_url and stream_key are required")
     if cam not in CAM_PORTS:
         raise HTTPException(404, "unknown camera")
+    # 2026-12-04: this relay has never run in production (the route was never served). Off until it is tested:
+    # RTMP_RESTREAM_ENABLED=1 in this service's environment turns it on (read per call). Status/stop unaffected.
+    if os.environ.get("RTMP_RESTREAM_ENABLED", "") != "1":
+        raise HTTPException(409, "Streaming to YouTube or Facebook isn't available yet.")
     short = _short(cam)
     if _rtmp_pid_alive(cam):
         raise HTTPException(409, "RTMP relay already running for this camera")

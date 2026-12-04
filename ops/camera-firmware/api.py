@@ -30,7 +30,7 @@ import replayfw as fw
 
 CAM_RE = re.compile(r"^cam([0-9]{1,2})$")
 HERE = os.path.dirname(os.path.abspath(__file__))
-INACTIVE_JOB = {"done", "failed", "cancelled", "stopped", "error", "test", "test-deleted"}
+INACTIVE_JOB = {"done", "partial", "failed", "cancelled", "stopped", "error", "test", "test-assembled", "test-deleted"}
 BOOKING_MARGIN_S = 30 * 60
 
 
@@ -57,7 +57,9 @@ def _flock_free(path):
 
 
 def _amman_epoch(s):
-    """'2026-12-02 18:00:00' in Amman local time (UTC+3) -> epoch seconds."""
+    """'2026-12-02 18:00:00' in Amman local time (UTC+3) -> epoch seconds. '... 24:00:00' is next-day midnight."""
+    if s.endswith(" 24:00:00"):
+        return calendar.timegm(time.strptime(s[:10], "%Y-%m-%d")) + 86400 - fw.AMMAN_OFFSET_S
     return calendar.timegm(time.strptime(s, "%Y-%m-%d %H:%M:%S")) - fw.AMMAN_OFFSET_S
 
 
@@ -67,9 +69,16 @@ def busy_reasons(cam, lock_dir="/run/lock", reocam="/opt/reocam", jobs_dir="/opt
     lk = os.path.join(lock_dir, "sdpull-%s.pull.lock" % cam)
     if not _flock_free(lk):
         why.append("an SD pull holds %s" % lk)
+    # The holders write "<cam>.<suffix>": livehold.py <cam>.live, var_mode.py <cam>.<jobId>, gapstore <cam>.gapstore.
+    # Matched like gapstore.hold_present (cam1 must not match cam10), but the gap store's own marker counts here:
+    # its FTP push is still using the camera.
     for d in ("live-hold", "var-only"):
-        if os.path.exists(os.path.join(reocam, d, cam)):
-            why.append("%s/%s/%s exists" % (reocam, d, cam))
+        for path in sorted(glob.glob(os.path.join(reocam, d, cam + "*"))):
+            name = os.path.basename(path)
+            if name.endswith(".bunnylive-was-active"):
+                continue
+            if name == cam or not name[len(cam)].isdigit():
+                why.append("%s/%s/%s exists" % (reocam, d, name))
     for path in sorted(glob.glob(os.path.join(jobs_dir, cam, "*.json"))):
         try:
             with open(path, encoding="utf-8") as f:

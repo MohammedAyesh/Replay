@@ -125,6 +125,7 @@ class FakeCamera(http.server.BaseHTTPRequestHandler):
 
 class FakeBunny(http.server.BaseHTTPRequestHandler):
     videos: dict = {}
+    fail_gets = 0          # answer this many status polls with a 502 / a non-JSON body first
 
     def log_message(self, *a):
         pass
@@ -162,6 +163,17 @@ class FakeBunny(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         guid = self.path.rsplit("/", 1)[-1]
+        if FakeBunny.fail_gets > 0:
+            FakeBunny.fail_gets -= 1
+            if FakeBunny.fail_gets % 2:
+                self._json({"error": "bad gateway"}, code=502)
+            else:
+                data = b"<html>upstream timeout</html>"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            return
         v = self.videos[guid]
         v["status"] = min(4, v["status"] + 2)   # 1 -> 3 -> 4
         self._json({"guid": guid, "status": v["status"], "encodeProgress": 50})
@@ -401,6 +413,30 @@ class GapStoreTests(unittest.TestCase):
         self.assertEqual(len(flashes), 12)                          # one per 5 s, none repeated
         for f in flashes:
             self.assertLess(min(abs(b - f) for b in beeps), 1.0 / FPS + 0.02)
+
+    def test_9b_transient_bunny_error_while_encoding_keeps_polling(self):
+        # 2026-12-04: one bad status poll after the upload was accepted used to fail the job and delete out.mp4
+        base = self.base + 2 * 3600   # the clips test_9 stored
+        job = gs.create_job("cam1", gs.utc_to_amman_wall(base), gs.utc_to_amman_wall(base + 30), "blip")
+        FakeBunny.fail_gets = 2       # one 502, then one non-JSON 200
+        try:
+            gs.pull(gs.load_config(), job["jobId"])
+        finally:
+            FakeBunny.fail_gets = 0
+        done = gs.read_job(job["jobId"])
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual(FakeBunny.videos[done["videoId"]]["status"], 4)
+        self.assertFalse(os.path.exists(os.path.join(gs.ROOT, "work", job["jobId"])))
+
+    def test_0_end_of_day_24_00(self):
+        # the admin hour grid sends "24:00:00" for the 23:00 hour (control.py's parse_dt accepts it)
+        midnight = gs.amman_wall_to_utc("2026-10-26 00:00:00")
+        self.assertEqual(gs.amman_wall_to_utc("2026-10-25 24:00:00"), midnight)
+        self.assertEqual(gs.amman_wall_to_utc("2026-10-25 24:00"), midnight)
+        self.assertEqual(gs.amman_wall_to_utc("2026-10-31T24:00:00"), gs.amman_wall_to_utc("2026-11-01 00:00"))
+        self.assertEqual(gs.amman_wall_to_utc("2026-10-25 23:00:00"), midnight - 3600)
+        with self.assertRaises(ValueError):
+            gs.amman_wall_to_utc("2026-10-25 25:00:00")
 
     def test_7_api_routes(self):
         from fastapi import FastAPI
