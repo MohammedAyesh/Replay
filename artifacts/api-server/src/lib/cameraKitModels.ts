@@ -48,7 +48,7 @@ export async function setupModelsForRecordings(
 }
 
 
-/** A portable kit's hidden field. Its recordings are always analysed: the pitch can't be measured without the player boxes. */
+/** A portable kit's hidden field. Bookings on it are analysed unless they belong to a game (set-up) that chose not to be (lib/liveAnalysis.ts shouldAnalyseBooking). */
 export async function isKitField(fieldId: number): Promise<boolean> {
   try {
     const [kit] = await db.select({ id: cameraKitsTable.id }).from(cameraKitsTable).where(eq(cameraKitsTable.fieldId, fieldId)).limit(1);

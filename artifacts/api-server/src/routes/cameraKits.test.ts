@@ -3,10 +3,11 @@
  * height, Stop keeps what was played, and a measurement only reaches the stats when
  * it agrees with the saved size or the owner approves it.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import express, { type Express } from "express";
-import { and, eq } from "drizzle-orm";
+import express, { type Express, type Request } from "express";
+import { and, eq, like } from "drizzle-orm";
 import {
   academiesTable,
   academyMembersTable,
@@ -22,6 +23,8 @@ import {
   venuePitchesTable,
 } from "@workspace/db";
 
+// bunny.ts reads its CDN host when it loads, before the assignments below run.
+vi.hoisted(() => { process.env.BUNNY_CDN_HOSTNAME ??= "vz-kit-test.b-cdn.net"; });
 process.env.CONTABO_CONTROL_KEY = "test-control-key";
 process.env.CONTABO_CONTROL_URL = "http://127.0.0.1:9";
 process.env.ANALYSIS_WORKER_KEY = "kit-worker-key";
@@ -42,13 +45,24 @@ vi.mock("../lib/clerkUserBridge", () => ({
   }),
 }));
 
-const control = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string }>, registered: [] as Array<{ path: string; uid: string; password: string }> }));
+type ControlReply = { ok: boolean; status: number; body: unknown };
+const control = vi.hoisted(() => ({
+  calls: [] as Array<{ path: string; method: string; body?: string }>,
+  registered: [] as Array<{ path: string; uid: string; password: string }>,
+  /** A test's own vps1 answer for controlFetch; undefined falls through to the defaults. */
+  respond: null as null | ((path: string, opts: RequestInit) => ControlReply | undefined),
+  /** A test's own vps1 answer for controlResponse (relay files and JPEGs). */
+  raw: null as null | ((path: string) => Response | undefined),
+  rawCalls: [] as string[],
+}));
 vi.mock("./contabo", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./contabo")>();
   return {
     ...actual,
     controlFetch: vi.fn(async (path: string, opts: RequestInit = {}) => {
-      control.calls.push({ path, method: String(opts.method ?? "GET") });
+      control.calls.push({ path, method: String(opts.method ?? "GET"), body: typeof opts.body === "string" ? opts.body : undefined });
+      const own = control.respond?.(path, opts);
+      if (own) return own;
       if (path.startsWith("/record-hq/") && opts.method === "POST") return { ok: true, status: 200, body: { jobId: `job-${control.calls.length}`, status: "scheduled" } };
       if (opts.method === "DELETE") return { ok: true, status: 200, body: { status: "cancelled" } };
       if (path.endsWith("/register")) {
@@ -60,13 +74,20 @@ vi.mock("./contabo", async (importOriginal) => {
       if (path.startsWith("/kit/")) return { ok: false, status: 404, body: null };
       return { ok: true, status: 200, body: {} };
     }),
-    controlResponse: vi.fn(async () => new Response(JSON.stringify({ detail: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } })),
+    controlResponse: vi.fn(async (path: string) => {
+      control.rawCalls.push(path);
+      return control.raw?.(path) ?? new Response(JSON.stringify({ detail: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
+    }),
   };
 });
 
-import kitsRouter from "./cameraKits";
+import kitsRouter, { resetKitClaimLimits } from "./cameraKits";
 import recordingsRouter from "./recordings";
+import ballPathRouter from "./ballPath";
+import { refreshOwnerRequest } from "./owner";
+import { resolveOwnerShare } from "./share";
 import { invalidateSettingsCache } from "../lib/settings";
+import { canViewBunnyVideo, canViewRecording } from "../lib/publicFootage";
 import { decide, kitRoleForRecording, rescaleModel, sizeDisagreement } from "../lib/cameraKits";
 import { cameraForRecording } from "../lib/cameraPitchModel";
 
@@ -101,6 +122,7 @@ beforeAll(async () => {
   app.use(express.json({ limit: "5mb" }));
   app.use("/api", kitsRouter);
   app.use("/api", recordingsRouter);
+  app.use("/api", ballPathRouter);
   const users = await db.insert(usersTable).values([
     { email: `kit-admin-${tag}@t.test`, name: "Admin", isAdmin: true },
     { email: `kit-owner-${tag}@t.test`, name: "Owner" },
@@ -174,8 +196,8 @@ describe("portable cameras", () => {
 
   it("starts the live preview through vps1 and only serves its own files", async () => {
     await request(app).post(`/api/kits/${kitId}/preview`).set(auth(coachId)).expect(200)
-      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null }));
-    expect(control.calls.some((c) => c.path === "/kit/camera9/preview" && c.method === "POST")).toBe(true);
+      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, stream: "sub" }));
+    expect(control.calls.some((c) => c.path === "/kit/camera9/preview?stream=sub" && c.method === "POST")).toBe(true);
     await request(app).post(`/api/kits/${kitId}/preview`).set(auth(strangerId)).expect(404);
     await request(app).get(`/api/kits/${kitId}/preview/..%2Fstate.json`).set(auth(coachId)).expect(404);
     await request(app).get(`/api/kits/${kitId}/preview/index.m3u8`).set(auth(strangerId)).expect(404);
@@ -395,5 +417,495 @@ describe("portable cameras", () => {
     }).returning({ id: recordingsTable.id });
     expect(await kitRoleForRecording(unrelatedRecording.id, { id: strangerId, isAdmin: false })).toBeNull();
     await request(app).get(`/api/recordings/${unrelatedRecording.id}`).set(auth(strangerId)).expect(404);
+  });
+});
+
+describe("Replay Cameras v2: a camera someone owns", () => {
+  let buyerId: number;
+  let rivalId: number;
+  let plainId: number;
+  let buyerKit: { id: number; token: string };
+  let rivalKit: { id: number; token: string };
+  let gameId: number;
+  let pitchGameId: number;
+  const VIDEO = "abcdef01-2345-4678-9abc-def012345678";
+  const uidFor = (n: number) => `K${n}${String(tag).slice(-13)}`;
+  const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
+  const jpeg = () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
+  const k = (path = "") => `/api/kits/${buyerKit.id}${path}`;
+  // MediaMTX fMP4 HLS, as the link relay serves it.
+  const MULTIVARIANT = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:9",
+    "#EXT-X-INDEPENDENT-SEGMENTS",
+    "",
+    '#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS="avc1.640028",RESOLUTION=1536x432,FRAME-RATE=20.000',
+    "main_stream.m3u8",
+    "",
+  ].join("\n");
+  const MEDIA = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:9",
+    "#EXT-X-TARGETDURATION:2",
+    "#EXT-X-MEDIA-SEQUENCE:17",
+    '#EXT-X-MAP:URI="7a1f_main_init.mp4"',
+    "#EXTINF:2.00000,",
+    "7a1f_main_seg17.mp4",
+    "#EXTINF:2.00000,",
+    "7a1f_main_seg18.mp4?session=relay-own",
+    "#EXTINF:2.00000,",
+    "https://cdn.example/abs_seg19.mp4",
+    "",
+  ].join("\n");
+  const asText = (res: unknown, done: (err: Error | null, body: string) => void) => {
+    const stream = res as NodeJS.ReadableStream;
+    let text = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk: string) => { text += chunk; });
+    stream.on("end", () => done(null, text));
+  };
+  const g = (id: number, path = "") => `/api/kits/setups/${id}${path}`;
+
+  beforeAll(async () => {
+    resetKitClaimLimits();
+    const users = await db.insert(usersTable).values([
+      { email: `kit-buyer-${tag}@t.test`, name: "Buyer" },
+      { email: `kit-rival-${tag}@t.test`, name: "Rival" },
+      { email: `kit-plain-${tag}@t.test`, name: "Plain" },
+    ]).returning({ id: usersTable.id });
+    [buyerId, rivalId, plainId] = users.map((u) => u.id);
+    const a = await request(app).post("/api/kits/manage").set(auth(adminId))
+      .send({ name: "Buyer cam", cameraId: "camera21", uid: uidFor(21).toLowerCase(), linkN: 21 }).expect(201);
+    expect(a.body.kit).toMatchObject({ uid: uidFor(21), linkN: 21, connection: "link", ownerUserId: null, academyId: null });
+    buyerKit = { id: a.body.kit.id, token: a.body.kit.token };
+    const b = await request(app).post("/api/kits/manage").set(auth(adminId))
+      .send({ name: "Rival cam", cameraId: "camera22", uid: uidFor(22), linkN: 22 }).expect(201);
+    rivalKit = { id: b.body.kit.id, token: b.body.kit.token };
+    // A UID belongs to one camera.
+    await request(app).post("/api/kits/manage").set(auth(adminId)).send({ name: "Copy", cameraId: "camera23", uid: uidFor(21) }).expect(409);
+  });
+
+  afterEach(() => {
+    control.respond = null;
+    control.raw = null;
+  });
+
+  afterAll(() => resetKitClaimLimits());
+
+  it("claims with the sticker token: once, by one person, with no Labs switch", async () => {
+    await request(app).get("/api/kits/access").set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.body).toMatchObject({ enabled: false, ownsCameras: false }));
+    await request(app).get("/api/kits").set(auth(buyerId)).expect(404);
+    await request(app).post("/api/kits/claim").send({ token: buyerKit.token }).expect(401);
+    await request(app).post("/api/kits/claim").set(auth(buyerId)).send({ token: "nope" }).expect(404);
+    await request(app).post("/api/kits/claim").set(auth(buyerId)).send({ token: "0".repeat(24) }).expect(404);
+
+    const claimed = await request(app).post("/api/kits/claim").set(auth(buyerId)).send({ token: buyerKit.token.toUpperCase() }).expect(200);
+    expect(claimed.body.kit).toMatchObject({ id: buyerKit.id, ownerUserId: buyerId, role: "manage", connection: "link", linkN: 21, uid: uidFor(21), academyId: null });
+    const [first] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, buyerKit.id));
+    expect(first.claimedAt).toBeInstanceOf(Date);
+
+    // Idempotent for the owner; nobody else can take it.
+    await request(app).post("/api/kits/claim").set(auth(buyerId)).send({ token: buyerKit.token }).expect(200)
+      .expect((r) => expect(r.body.kit.ownerUserId).toBe(buyerId));
+    const [again] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, buyerKit.id));
+    expect(again.claimedAt?.getTime()).toBe(first.claimedAt?.getTime());
+    await request(app).post("/api/kits/claim").set(auth(rivalId)).send({ token: buyerKit.token }).expect(409)
+      .expect((r) => expect(r.body.error).toBe("claimed"));
+
+    // An academy's camera, or an archived one, can't be claimed.
+    const [academyKit] = await db.select({ token: cameraKitsTable.token }).from(cameraKitsTable).where(eq(cameraKitsTable.id, kitId));
+    await request(app).post("/api/kits/claim").set(auth(rivalId)).send({ token: academyKit.token }).expect(409)
+      .expect((r) => expect(r.body.error).toBe("academy"));
+    const archivedToken = crypto.randomBytes(12).toString("hex");
+    await db.insert(cameraKitsTable).values({ name: "Retired", cameraId: "camera29", token: archivedToken, archived: true });
+    await request(app).post("/api/kits/claim").set(auth(rivalId)).send({ token: archivedToken }).expect(404);
+    const [academyKitRow] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, kitId));
+    expect(academyKitRow.ownerUserId).toBeNull();
+
+    await request(app).get("/api/kits/access").set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.body).toMatchObject({ enabled: true, ownsCameras: true, manageableAcademies: [] }));
+    await request(app).get("/api/kits").set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.body.kits.map((kit: { id: number }) => kit.id)).toEqual([buyerKit.id]));
+    await request(app).get(`/api/kits/by-token/${buyerKit.token}`).set(auth(buyerId)).expect(200);
+    await request(app).post("/api/kits/claim").set(auth(rivalId)).send({ token: rivalKit.token }).expect(200);
+  });
+
+  it("limits claims to 10 an hour per person", async () => {
+    resetKitClaimLimits();
+    for (let i = 0; i < 10; i += 1) {
+      await request(app).post("/api/kits/claim").set(auth(plainId)).send({ token: "1".repeat(24) }).expect(404);
+    }
+    await request(app).post("/api/kits/claim").set(auth(plainId)).send({ token: buyerKit.token }).expect(429);
+    await request(app).post("/api/kits/claim").set(auth(buyerId)).send({ token: buyerKit.token }).expect(200);
+    resetKitClaimLimits();
+  });
+
+  it("never lets one owner reach another's camera", async () => {
+    const routes: Array<["get" | "post" | "patch", string]> = [
+      ["get", k("/status")], ["get", k("/still")], ["post", k("/preview")], ["get", k("/preview")],
+      ["get", k("/preview/index.m3u8")], ["get", k("/places")], ["post", k("/setups")],
+      ["patch", `/api/kits/manage/${buyerKit.id}`], ["post", `/api/kits/manage/${buyerKit.id}/wifi`],
+    ];
+    for (const [method, path] of routes) {
+      await request(app)[method](path).set(auth(rivalId)).send({}).expect(403);
+      await request(app)[method](path).set(auth(plainId)).send({}).expect(404);
+    }
+    await request(app).get(`/api/kits/by-token/${buyerKit.token}`).set(auth(rivalId)).expect(403)
+      .expect((r) => expect(r.body.code).toBe("not_yours"));
+    // An owner can't move a camera into an academy or hand it on; admins can release it.
+    await request(app).patch(`/api/kits/manage/${buyerKit.id}`).set(auth(buyerId)).send({ name: "My cam", academyId, ownerUserId: rivalId, linkN: 5 }).expect(200)
+      .expect((r) => expect(r.body.kit).toMatchObject({ name: "My cam", academyId: null, ownerUserId: buyerId, linkN: 21 }));
+  });
+
+  it("reports status and serves the still and the live relay files to the owner", async () => {
+    control.respond = (path) => path === "/kit/camera21/status"
+      ? { ok: true, status: 200, body: { online: true, link: true, recording: false, sd: { totalGB: 128, freeGB: 100.5 }, firmware: "v3.0.0.4518-r1", ssid: "ReplayKit", signal: -51 } }
+      : undefined;
+    await request(app).get(k("/status")).set(auth(buyerId)).expect(200).expect((r) => expect(r.body).toEqual({
+      online: true, ssid: "ReplayKit", signal: -51, battery: null, link: true, recording: false, sd: { totalGB: 128, freeGB: 100.5 }, firmware: "v3.0.0.4518-r1",
+    }));
+
+    control.raw = (path) => {
+      if (path.startsWith("/kit/camera21/snapshot")) return jpeg();
+      if (path.startsWith("/kit/camera21/preview/index.m3u8")) return new Response(MULTIVARIANT, { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
+      if (path.startsWith("/kit/camera21/preview/main_stream.m3u8")) return new Response(MEDIA, { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
+      if (path.startsWith("/kit/camera21/preview/")) return new Response("<b>not video</b>", { status: 200, headers: { "content-type": "text/html" } });
+      return undefined;
+    };
+    const still = await request(app).get(k("/still")).set(auth(buyerId)).expect(200);
+    expect(still.headers["content-type"]).toBe("image/jpeg");
+    expect(control.rawCalls.at(-1)).toBe("/kit/camera21/snapshot?q=main");
+    await request(app).get(k("/still?q=sub")).set(auth(buyerId)).expect(200);
+    expect(control.rawCalls.at(-1)).toBe("/kit/camera21/snapshot?q=sub");
+    await request(app).get(k("/still?q=huge")).set(auth(buyerId)).expect(400);
+
+    await request(app).post(k("/preview?stream=main")).set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, stream: "main" }));
+    expect(control.calls.at(-1)?.path).toBe("/kit/camera21/preview?stream=main");
+    control.respond = (path) => path.startsWith("/kit/camera21/preview?") ? { ok: true, status: 200, body: { state: "ready", via: "link", message: null } } : undefined;
+    await request(app).get(k("/preview")).set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.body).toEqual({ state: "ready", via: "link", message: null, stream: "sub" }));
+    await request(app).post(k("/preview?stream=4k")).set(auth(buyerId)).expect(400);
+
+    const playlist = await request(app).get(k("/preview/index.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).buffer(true).parse(asText).expect(200);
+    expect(playlist.headers["content-type"]).toMatch(/^application\/vnd\.apple\.mpegurl/);
+    expect(playlist.headers["cache-control"]).toBe("no-store");
+    expect(control.rawCalls.at(-1)).toBe("/kit/camera21/preview/index.m3u8?stream=main&session=ab-12_cd");
+    // Safari drops the query on child playlists: every relative URI carries stream and session.
+    expect(playlist.body).toBe([
+      "#EXTM3U",
+      "#EXT-X-VERSION:9",
+      "#EXT-X-INDEPENDENT-SEGMENTS",
+      "",
+      '#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS="avc1.640028",RESOLUTION=1536x432,FRAME-RATE=20.000',
+      "main_stream.m3u8?stream=main&session=ab-12_cd",
+      "",
+    ].join("\n"));
+    const media = await request(app).get(k("/preview/main_stream.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).buffer(true).parse(asText).expect(200);
+    expect(media.body).toBe([
+      "#EXTM3U",
+      "#EXT-X-VERSION:9",
+      "#EXT-X-TARGETDURATION:2",
+      "#EXT-X-MEDIA-SEQUENCE:17",
+      '#EXT-X-MAP:URI="7a1f_main_init.mp4?stream=main&session=ab-12_cd"',
+      "#EXTINF:2.00000,",
+      "7a1f_main_seg17.mp4?stream=main&session=ab-12_cd",
+      "#EXTINF:2.00000,",
+      // A parameter the relay already set is kept.
+      "7a1f_main_seg18.mp4?session=relay-own&stream=main",
+      "#EXTINF:2.00000,",
+      "https://cdn.example/abs_seg19.mp4",
+      "",
+    ].join("\n"));
+    // No query on the request: the playlist goes out as the relay wrote it.
+    await request(app).get(k("/preview/main_stream.m3u8")).set(auth(buyerId)).buffer(true).parse(asText).expect(200)
+      .expect((r) => expect(r.body).toBe(MEDIA));
+    const segment = await request(app).get(k("/preview/a1_seg12.mp4")).set(auth(buyerId)).expect(200);
+    expect(segment.headers["content-type"]).toMatch(/^video\/mp4/);
+    expect(segment.headers["x-content-type-options"]).toBe("nosniff");
+    await request(app).get(k("/preview/seg_000123.ts")).set(auth(buyerId)).expect(200)
+      .expect((r) => expect(r.headers["content-type"]).toMatch(/^video\/mp2t/));
+
+    const before = control.rawCalls.length;
+    for (const bad of ["..", ".hidden", "a".repeat(81), "seg%20one.mp4", "x%2F..%2Fy", "index.m3u8?session=a%20b", "index.m3u8?stream=4k", "index.m3u8?session=a&session=b"]) {
+      await request(app).get(k(`/preview/${bad}`)).set(auth(buyerId)).expect(404);
+    }
+    expect(control.rawCalls.length).toBe(before);
+
+    // Reached only through Reolink's cloud: no still, and the app is told why.
+    control.raw = (path) => path.startsWith("/kit/camera21/snapshot") ? new Response("", { status: 409 }) : undefined;
+    await request(app).get(k("/still")).set(auth(buyerId)).expect(409).expect((r) => expect(r.body.reason).toBe("cloud"));
+  });
+
+  it("records a personal game without analysis, keeps it private, and analyses it when switched on later", async () => {
+    const made = await request(app).post(k("/setups")).set(auth(buyerId)).send({ placeName: "Park", placeSize: "7", mastHeightM: 5, analyse: false }).expect(201);
+    gameId = made.body.setup.id;
+    expect(made.body.setup).toMatchObject({ academyId: null, analyse: false, pitchMarks: null, share: null, videoId: null, status: "setting_up" });
+
+    const gameRoutes: Array<["get" | "post" | "patch" | "delete", string]> = [
+      ["get", g(gameId)], ["patch", g(gameId)], ["post", g(gameId, "/start")], ["post", g(gameId, "/pitch")],
+      ["get", g(gameId, "/still")], ["get", g(gameId, "/snapshot")], ["post", g(gameId, "/share")], ["delete", g(gameId, "/share")],
+      ["post", g(gameId, "/cancel")], ["post", g(gameId, "/review")],
+    ];
+    for (const [method, path] of gameRoutes) {
+      await request(app)[method](path).set(auth(rivalId)).send({}).expect(403);
+      await request(app)[method](path).set(auth(plainId)).send({}).expect(404);
+    }
+
+    // Either way before kick-off.
+    await request(app).patch(g(gameId)).set(auth(buyerId)).send({ analyse: true }).expect(200).expect((r) => expect(r.body.setup.analyse).toBe(true));
+    await request(app).patch(g(gameId)).set(auth(buyerId)).send({ analyse: false, title: "Sunday" }).expect(200)
+      .expect((r) => expect(r.body.setup).toMatchObject({ analyse: false, title: "Sunday" }));
+
+    const before = control.calls.length;
+    const started = await request(app).post(g(gameId, "/start")).set(auth(buyerId)).send({ minutes: 60, kind: "match" }).expect(200);
+    expect(started.body.setup.status).toBe("recording");
+    const post = control.calls.slice(before).find((c) => c.path.startsWith("/record-hq/camera21?") && c.method === "POST");
+    expect(post?.path).toContain("ref=fr-");
+    expect(post?.path).not.toContain("analyse=1");
+
+    const [kitRow] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, buyerKit.id));
+    const [field] = await db.select().from(fieldsTable).where(eq(fieldsTable.id, kitRow.fieldId!));
+    expect(field).toMatchObject({ isHidden: true, cameraId: "camera21" });
+
+    // The footage comes in through the owner completion path.
+    const [booking] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, started.body.setup.footage.id));
+    expect(booking.academyId).toBeNull();
+    expect(booking.vpsJobId).toBeTruthy();
+    control.respond = (path, opts) => path === `/record-hq/camera21/${booking.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "done", videoId: VIDEO } }
+      : undefined;
+    await refreshOwnerRequest(booking, "camera21");
+    control.respond = null;
+    const [done] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    // Private until the owner shares it: no automatic link.
+    expect(done).toMatchObject({ status: "ready", videoId: VIDEO, shareToken: null, shareRevoked: true });
+    const [recording] = await db.select().from(recordingsTable).where(like(recordingsTable.videoUrl, `%/${VIDEO}/%`));
+    expect(recording.isVisible).toBe(false);
+    expect(await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recording.id))).toHaveLength(0);
+    await request(app).get(g(gameId)).set(auth(buyerId)).expect(200).expect((r) => expect(r.body.setup).toMatchObject({
+      status: "approved", analyse: false, videoId: VIDEO, recordingId: recording.id, analysisStatus: null, share: null,
+    }));
+
+    // The game's own recording: its owner watches it, nobody else does.
+    expect(await kitRoleForRecording(recording.id, { id: buyerId, isAdmin: false })).toBe("manage");
+    expect(await kitRoleForRecording(recording.id, { id: rivalId, isAdmin: false })).toBeNull();
+    expect(await canViewBunnyVideo(asReq(buyerId), VIDEO)).toBe(true);
+    expect(await canViewBunnyVideo(asReq(buyerId), VIDEO.replace(/-/g, ""))).toBe(true);
+    expect(await canViewBunnyVideo(asReq(rivalId), VIDEO)).toBe(false);
+    expect(await canViewBunnyVideo(asReq(plainId), VIDEO)).toBe(false);
+    expect(await canViewRecording(asReq(buyerId), recording.id)).toBe(true);
+    expect(await canViewRecording(asReq(rivalId), recording.id)).toBe(false);
+    await request(app).get(`/api/videos/${VIDEO}/ball-path`).set(auth(buyerId)).expect(404).expect((r) => expect(r.body.error).toBe("No analysed ball path"));
+    await request(app).get(`/api/videos/${VIDEO}/ball-path`).set(auth(rivalId)).expect(404).expect((r) => expect(r.body.error).toBe("Not found"));
+
+    // Switched on afterwards: the analysis is queued now and the pitch is measured from it.
+    const on = await request(app).patch(g(gameId)).set(auth(buyerId)).send({ analyse: true }).expect(200);
+    expect(on.body.setup).toMatchObject({ analyse: true, status: "measuring" });
+    const jobs = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recording.id));
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].params).toMatchObject({ footageRequestId: booking.id, liveJob: booking.vpsJobId });
+    await request(app).get(g(gameId)).set(auth(buyerId)).expect(200).expect((r) => expect(r.body.setup.analysisStatus).toBe("queued"));
+    await request(app).patch(g(gameId)).set(auth(buyerId)).send({ analyse: true }).expect(200);
+    expect(await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recording.id))).toHaveLength(1);
+    // Off only before kick-off.
+    await request(app).patch(g(gameId)).set(auth(buyerId)).send({ analyse: false }).expect(409);
+  });
+
+  it("asks vps1 to analyse an analysed game as it records", async () => {
+    const made = await request(app).post(`/api/kits/${rivalKit.id}/setups`).set(auth(rivalId)).send({ placeName: "School", mastHeightM: 4 }).expect(201);
+    expect(made.body.setup.analyse).toBe(true);
+    const before = control.calls.length;
+    await request(app).post(g(made.body.setup.id, "/start")).set(auth(rivalId)).send({ minutes: 60 }).expect(200);
+    const post = control.calls.slice(before).find((c) => c.path.startsWith("/record-hq/camera22?") && c.method === "POST");
+    expect(post?.path).toContain("analyse=1");
+  });
+
+  it("shares a game for 7 days, renews it and revokes it; academy games share too", async () => {
+    await request(app).post(g(gameId, "/share")).set(auth(rivalId)).expect(403);
+    const first = await request(app).post(g(gameId, "/share")).set(auth(buyerId)).expect(200);
+    expect(first.body.url).toMatch(/^\/w\/[0-9a-f]{32}$/);
+    const expires = Date.parse(first.body.expiresAt);
+    expect(Math.abs(expires - (Date.now() + 7 * 24 * 3600_000))).toBeLessThan(60_000);
+    const token = first.body.url.slice(3);
+    expect(await resolveOwnerShare(token)).toMatchObject({ videoId: VIDEO });
+    await request(app).get(g(gameId)).set(auth(buyerId)).expect(200).expect((r) => expect(r.body.setup.share).toEqual(first.body));
+
+    const renewed = await request(app).post(g(gameId, "/share")).set(auth(buyerId)).expect(200);
+    expect(renewed.body.url).toBe(first.body.url);
+    expect(Date.parse(renewed.body.expiresAt)).toBeGreaterThanOrEqual(expires);
+
+    await request(app).delete(g(gameId, "/share")).set(auth(buyerId)).expect(200);
+    expect(await resolveOwnerShare(token)).toBeNull();
+    await request(app).get(g(gameId)).set(auth(buyerId)).expect(200).expect((r) => expect(r.body.setup.share).toBeNull());
+    const fresh = await request(app).post(g(gameId, "/share")).set(auth(buyerId)).expect(200);
+    expect(fresh.body.url).not.toBe(first.body.url);
+
+    // An academy's game: managers share it, coaches don't; /w/<token> resolves although it has an academy.
+    const [academyGame] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.pitchId, pitchId)).limit(1);
+    await request(app).post(g(academyGame.id, "/share")).set(auth(coachId)).expect(403);
+    const shared = await request(app).post(g(academyGame.id, "/share")).set(auth(ownerId)).expect(200);
+    expect(await resolveOwnerShare(shared.body.url.slice(3))).toMatchObject({ academyId });
+    await request(app).delete(g(academyGame.id, "/share")).set(auth(ownerId)).expect(200);
+
+    // Nothing to share before the footage is in.
+    const early = await request(app).post(k("/setups")).set(auth(buyerId)).send({ placeName: "Later", mastHeightM: 5 }).expect(201);
+    await request(app).post(g(early.body.setup.id, "/share")).set(auth(buyerId)).expect(409);
+    await request(app).get(g(early.body.setup.id, "/still")).set(auth(buyerId)).expect(409);
+  });
+
+  it("marks the pitch by hand: pass keeps the dots, fail changes nothing, and the dots beat automatic measuring", async () => {
+    const made = await request(app).post(k("/setups")).set(auth(buyerId)).send({ placeName: "Club", mastHeightM: 6 }).expect(201);
+    pitchGameId = made.body.setup.id;
+    const body = {
+      points: [{ x: 100, y: 900 }, { x: 900, y: 300 }, { x: 3100, y: 300 }, { x: 3900, y: 900 }],
+      imageWidth: 4096, imageHeight: 1152, lengthM: 60, widthM: 35, mastHeightM: 6, source: "live",
+    };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(501);
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...body, points: body.points.slice(0, 3) }).expect(400);
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...body, points: [...body.points.slice(0, 3), { x: 5000, y: 900 }] }).expect(400);
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...body, source: "game" }).expect(409);
+
+    let sent: Record<string, unknown> = {};
+    let reply: Record<string, unknown> = { verdict: "pass", rmsPx: 2.4, fix: null, lengthM: 58.5, widthM: 34, pitchModel: model(58.5, 34) };
+    control.respond = (path, opts) => {
+      if (path !== "/kit/camera21/pitch-fit" || opts.method !== "POST") return undefined;
+      sent = JSON.parse(String(opts.body));
+      return { ok: true, status: 200, body: reply };
+    };
+    const pass = await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200);
+    expect(pass.body).toMatchObject({ verdict: "pass", rmsPx: 2.4, fix: null, lengthM: 58.5, widthM: 34, mastHeightM: 6, source: "live", imageWidth: 4096, imageHeight: 1152, points: body.points });
+    expect(sent).toMatchObject({ mode: "4k", lengthM: 60, widthM: 35, source: "live" });
+    let [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchMarks?.verdict).toBe("pass");
+    expect(row.calibration?.source).toBe("dots");
+    expect(row.pitchModel?.pitchWidthMetres).toBeCloseTo(58.5);
+    expect(row.status).toBe("setting_up");
+
+    const wide = { ...body, imageWidth: 7680, imageHeight: 2160 };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(wide).expect(200)
+      .expect((r) => expect(r.body.mode).toBe("8k"));
+    expect(sent.mode).toBe("8k");
+    // The app may say which geometry the still has; it is sent on and stored.
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "4k" }).expect(200);
+    expect(sent.mode).toBe("4k");
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchMarks).toMatchObject({ mode: "4k", imageWidth: 7680 });
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "16k" }).expect(400);
+
+    // A failed fit says what to fix (with vps1's drawing aids) and keeps the dots that passed.
+    const polylines = [[{ x: 10, y: 20 }, { x: 30, y: 40 }], [{ x: 50, y: 60 }, { x: 70, y: 80 }, { x: 90, y: 100 }]];
+    reply = {
+      verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner",
+      fixPoint: { x: 3900, y: 900 }, polylines, perPointPx: [1, 2, 3, 40], lengthM: null, widthM: null, pitchModel: null,
+    };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
+      .expect((r) => expect(r.body).toMatchObject({
+        verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner", fixPoint: { x: 3900, y: 900 }, polylines,
+      }));
+    reply = { ...reply, fixCode: "<script>", fixPoint: "here", polylines: [[{ x: "1", y: 2 }]] };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
+      .expect((r) => expect(r.body).toMatchObject({ fixCode: null, fixPoint: null, polylines: null }));
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchMarks).toMatchObject({ verdict: "pass", imageWidth: 7680 });
+    reply = { verdict: "maybe" };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(502);
+    reply = { verdict: "pass", rmsPx: 1, fix: null, lengthM: 50, widthM: 30, pitchModel: { nonsense: true } };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(502);
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(rivalId)).send(body).expect(403);
+    control.respond = null;
+
+    // Automatic measuring after the analysis doesn't replace dots that passed.
+    await db.update(cameraSetupsTable).set({ status: "measuring" }).where(eq(cameraSetupsTable.id, pitchGameId));
+    const posted = await request(app).post(`/api/worker/kit-setups/${pitchGameId}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: true, lengthM: 40, widthM: 20, warnings: [], pitchModel: model(40, 20) }).expect(200);
+    expect(posted.body.status).toBe("approved");
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchModel?.pitchWidthMetres).toBeCloseTo(58.5);
+    expect(row.calibration?.source).toBe("dots");
+
+    // A worker that measured from the passed dots says so; its result is stored as dots.
+    await db.update(cameraSetupsTable).set({ status: "measuring" }).where(eq(cameraSetupsTable.id, pitchGameId));
+    await request(app).post(`/api/worker/kit-setups/${pitchGameId}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: true, lengthM: 57, widthM: 33, warnings: [], pitchModel: model(57, 33), source: "dots" }).expect(200);
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchModel?.pitchWidthMetres).toBeCloseTo(57);
+    expect(row.calibration?.source).toBe("dots");
+    await db.update(cameraSetupsTable).set({ status: "measuring" }).where(eq(cameraSetupsTable.id, pitchGameId));
+    await request(app).post(`/api/worker/kit-setups/${pitchGameId}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: true, source: "guess" }).expect(400);
+    await db.update(cameraSetupsTable).set({ status: "measured" }).where(eq(cameraSetupsTable.id, pitchGameId));
+
+    // The worker sees each game's analyse choice and its marks.
+    const pending = await request(app).get("/api/worker/kit-setups/pending").set("x-worker-key", "kit-worker-key").expect(200);
+    expect(pending.body.setups.find((s: { setupId: number }) => s.setupId === gameId)).toMatchObject({ analyse: true, pitchMarks: null, videoId: VIDEO });
+  });
+
+  it("serves a frame of the game once its footage is in, and takes dots on it", async () => {
+    control.raw = (path) => path.startsWith("/kit/camera21/frame?")
+      ? new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-recording-mode": "8K" } })
+      : undefined;
+    const frame = await request(app).get(g(gameId, "/still?t=12.5")).set(auth(buyerId)).expect(200);
+    expect(frame.headers["content-type"]).toBe("image/jpeg");
+    // What the camera recorded travels with the frame, for the dots placed on it.
+    expect(frame.headers["x-recording-mode"]).toBe("8k");
+    expect(control.rawCalls.at(-1)).toBe(`/kit/camera21/frame?video=${VIDEO}&t=12.5`);
+    await request(app).get(g(gameId, "/still?t=-1")).set(auth(buyerId)).expect(400);
+    await request(app).get(g(gameId, "/still")).set(auth(rivalId)).expect(403);
+    let sent: Record<string, unknown> = {};
+    control.respond = (path, opts) => {
+      if (path !== "/kit/camera21/pitch-fit") return undefined;
+      sent = JSON.parse(String(opts.body));
+      return { ok: true, status: 200, body: { verdict: "review", rmsPx: 9, fix: "The far-left dot looks off.", lengthM: 61, widthM: 36, pitchModel: model(61, 36) } };
+    };
+    const gameDots = {
+      points: [{ x: 100, y: 900 }, { x: 900, y: 300 }, { x: 3100, y: 300 }, { x: 3700, y: 900 }, { x: 2000, y: 280 }],
+      imageWidth: 3840, imageHeight: 1080, lengthM: 60, widthM: 35, mastHeightM: 5, source: "game",
+    };
+    // A 3840-wide game frame doesn't say what was recorded: the app must.
+    await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send(gameDots).expect(400)
+      .expect((r) => expect(r.body.code).toBe("mode_required"));
+    const dots = await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send({ ...gameDots, mode: "8k" }).expect(200);
+    expect(dots.body).toMatchObject({ verdict: "review", fix: "The far-left dot looks off.", source: "game", mode: "8k" });
+    expect(sent.mode).toBe("8k");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, gameId));
+    expect(row.pitchMarks).toMatchObject({ mode: "8k", source: "game", verdict: "review" });
+  });
+
+  it("lists a person's games newest first, 20 a page, and nobody else's", async () => {
+    const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, buyerKit.id));
+    // Made before the camera was claimed (Replay testing it): never the new owner's.
+    const [old] = await db.insert(cameraSetupsTable).values({ kitId: kit.id, mastHeightM: 5, placeName: "Factory", createdAt: new Date(kit.claimedAt!.getTime() - 3600_000) }).returning();
+    await db.insert(cameraSetupsTable).values(Array.from({ length: 22 }, (_, i) => ({ kitId: kit.id, mastHeightM: 5, placeName: `Pitch ${i}` })));
+    const [cancelled] = await db.insert(cameraSetupsTable).values({ kitId: kit.id, mastHeightM: 5, placeName: "Rain", status: "cancelled" }).returning();
+
+    const first = await request(app).get("/api/kits/games").set(auth(buyerId)).expect(200);
+    expect(first.body.games).toHaveLength(20);
+    expect(typeof first.body.nextCursor).toBe("string");
+    const second = await request(app).get(`/api/kits/games?cursor=${first.body.nextCursor}`).set(auth(buyerId)).expect(200);
+    expect(second.body.nextCursor).toBeNull();
+    const all = [...first.body.games, ...second.body.games] as Array<{ id: number }>;
+    const ids = all.map((game) => game.id);
+    expect(ids).toEqual([...ids].sort((a, b) => b - a));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).not.toContain(old.id);
+    expect(ids).not.toContain(cancelled.id);
+    expect(ids).toEqual(expect.arrayContaining([gameId, pitchGameId]));
+    expect(all.find((game) => game.id === gameId)).toMatchObject({
+      kitId: kit.id, kitName: "My cam", title: "Sunday", kind: "match", analyse: true, analysisStatus: "queued",
+      videoId: VIDEO, pitch: "dots", posterUrl: expect.stringMatching(/^\/api\/hls-proxy\//),
+    });
+    expect(all.find((game) => game.id === pitchGameId)).toMatchObject({ status: "measured", videoId: null, posterUrl: null, recordingId: null, pitch: "dots" });
+    await request(app).get(g(old.id)).set(auth(buyerId)).expect(403);
+
+    const rival = await request(app).get("/api/kits/games").set(auth(rivalId)).expect(200);
+    expect((rival.body.games as Array<{ id: number }>).some((game) => ids.includes(game.id))).toBe(false);
+    await request(app).get("/api/kits/games").set(auth(plainId)).expect(200).expect((r) => expect(r.body).toEqual({ games: [], nextCursor: null }));
+    const coach = await request(app).get("/api/kits/games").set(auth(coachId)).expect(200);
+    expect((coach.body.games as Array<{ id: number }>).some((game) => ids.includes(game.id))).toBe(false);
+    expect((coach.body.games as Array<{ kitId: number }>).length).toBeGreaterThan(0);
+    await request(app).get("/api/kits/games?cursor=abc").set(auth(buyerId)).expect(400);
+    await request(app).get("/api/kits/games").expect(401);
   });
 });
