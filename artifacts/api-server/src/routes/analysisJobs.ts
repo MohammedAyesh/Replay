@@ -873,60 +873,86 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
   const workerId = requireWorker(req, res);
   if (!workerId) return;
   const now = new Date();
+  let claimed: {
+    id: number;
+    recordingId: number;
+    sourceRecordingIds: number[];
+    matchStartSeconds: number;
+    params: Record<string, unknown>;
+    attempts: number;
+    previousNotBefore: Date | null;
+    previousError: string | null;
+  } | null = null;
   try {
     await sweepStaleJobs(now);
-    const result = await db.execute(sql`
-      UPDATE analysis_jobs
-         SET status = 'claimed',
-             worker_id = ${workerId},
-             claimed_at = ${now},
-             heartbeat_at = ${now},
-             started_at = ${now},
-             not_before = NULL,
-             error = NULL,
-             attempts = attempts + 1,
-             updated_at = ${now}
-         WHERE id = (
-             SELECT id FROM analysis_jobs
-              WHERE status = 'queued'
-                AND (not_before IS NULL OR not_before <= ${now})
-              ORDER BY created_at ASC, id ASC
-              LIMIT 1
-              FOR UPDATE SKIP LOCKED
-             )
-         AND status = 'queued'
-      RETURNING id, recording_id, source_recording_ids, match_start_seconds, params, attempts
-    `);
-    const claimedRow = (result.rows as Array<{
-      id: number;
-      recording_id: number;
-      source_recording_ids: number[];
-      match_start_seconds: number;
-      params: Record<string, unknown>;
-      attempts: number;
-    }>)[0];
-    const claimed = claimedRow
-      ? {
-          id: claimedRow.id,
-          recordingId: claimedRow.recording_id,
-          sourceRecordingIds: claimedRow.source_recording_ids,
-          matchStartSeconds: Number(claimedRow.match_start_seconds),
-          params: claimedRow.params,
-          attempts: claimedRow.attempts,
-        }
-      : null;
+    claimed = await db.transaction(async (tx) => {
+      const result = await tx.execute(sql`
+        WITH candidate AS MATERIALIZED (
+          SELECT id, not_before AS previous_not_before, error AS previous_error
+            FROM analysis_jobs
+           WHERE status = 'queued'
+             AND (not_before IS NULL OR not_before <= ${now})
+           ORDER BY created_at ASC, id ASC
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED
+        )
+        UPDATE analysis_jobs AS job
+           SET status = 'claimed',
+               worker_id = ${workerId},
+               claimed_at = ${now},
+               heartbeat_at = ${now},
+               started_at = ${now},
+               not_before = NULL,
+               error = NULL,
+               attempts = attempts + 1,
+               updated_at = ${now}
+          FROM candidate
+         WHERE job.id = candidate.id
+           AND job.status = 'queued'
+        RETURNING job.id, job.recording_id, job.source_recording_ids,
+                  job.match_start_seconds, job.params, job.attempts,
+                  candidate.previous_not_before, candidate.previous_error
+      `);
+      const claimedRow = (result.rows as Array<{
+        id: number;
+        recording_id: number;
+        source_recording_ids: number[];
+        match_start_seconds: number;
+        params: Record<string, unknown>;
+        attempts: number;
+        previous_not_before: Date | null;
+        previous_error: string | null;
+      }>)[0];
+      const resultClaim = claimedRow
+        ? {
+            id: claimedRow.id,
+            recordingId: claimedRow.recording_id,
+            sourceRecordingIds: claimedRow.source_recording_ids,
+            matchStartSeconds: Number(claimedRow.match_start_seconds),
+            params: claimedRow.params,
+            attempts: claimedRow.attempts,
+            previousNotBefore: claimedRow.previous_not_before,
+            previousError: claimedRow.previous_error,
+          }
+        : null;
 
-    await db
-      .insert(analysisWorkersTable)
-      .values({
-        id: workerId,
-        lastSeenAt: now,
-        status: claimed ? "busy" : "idle",
-        currentJobId: claimed?.id ?? null,
-      })
-      .onConflictDoUpdate({
-        target: analysisWorkersTable.id,
-        set: { lastSeenAt: now, status: claimed ? "busy" : "idle", currentJobId: claimed?.id ?? null },
+      await tx
+        .insert(analysisWorkersTable)
+        .values({
+          id: workerId,
+          lastSeenAt: now,
+          status: resultClaim ? "busy" : "idle",
+          currentJobId: resultClaim?.id ?? null,
+        })
+        .onConflictDoUpdate({
+          target: analysisWorkersTable.id,
+          set: {
+            lastSeenAt: now,
+            status: resultClaim ? "busy" : "idle",
+            currentJobId: resultClaim?.id ?? null,
+          },
+        });
+      return resultClaim;
       });
 
     if (!claimed) { res.json({ job: null }); return; }
@@ -956,6 +982,57 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
       },
     });
   } catch (error) {
+    if (claimed) {
+      let rollbackError: unknown;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await db.transaction(async (tx) => {
+            await tx
+              .update(analysisJobsTable)
+              .set({
+                status: "queued",
+                workerId: null,
+                attempts: sql`GREATEST(${analysisJobsTable.attempts} - 1, 0)`,
+                claimedAt: null,
+                startedAt: null,
+                heartbeatAt: null,
+                notBefore: claimed!.previousNotBefore,
+                error: claimed!.previousError,
+                updatedAt: new Date(),
+              })
+              .where(and(
+                eq(analysisJobsTable.id, claimed!.id),
+                eq(analysisJobsTable.status, "claimed"),
+                eq(analysisJobsTable.workerId, workerId),
+                eq(analysisJobsTable.claimedAt, now),
+              ));
+            await tx
+              .update(analysisWorkersTable)
+              .set({ status: "idle", currentJobId: null, lastSeenAt: new Date() })
+              .where(and(
+                eq(analysisWorkersTable.id, workerId),
+                eq(analysisWorkersTable.currentJobId, claimed!.id),
+              ));
+          });
+          rollbackError = undefined;
+          break;
+        } catch (restoreError) {
+          rollbackError = restoreError;
+          if (attempt < 3 && isTransientConnectionError(restoreError)) {
+            await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** (attempt - 1)));
+            continue;
+          }
+          break;
+        }
+      }
+      const failure = rollbackError
+        ? new AggregateError([error, rollbackError], "Claim response failed and job rollback could not be confirmed")
+        : error;
+      logHttpServerError({ logger, req, res, error: failure, status: 503 });
+      res.setHeader("Retry-After", "2");
+      res.status(503).json({ error: "Could not prepare a job. Retry this request." });
+      return;
+    }
     if (isMissingAnalysisSchema(error)) {
       logHttpServerError({ logger, req, res, error, status: 503 });
       res.status(503).json({ error: schemaMissingMessage(error) });

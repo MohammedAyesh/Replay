@@ -31,6 +31,7 @@ import {
   recordingTrackingSegmentsTable,
 } from "@workspace/db";
 import { logger } from "../lib/logger";
+import * as analysisJobsModule from "../lib/analysisJobs";
 
 const storedClaimObjects = vi.hoisted(() => new Map<string, string>());
 
@@ -213,7 +214,7 @@ const asWorker = (path: string, worker = "w1") =>
 it("logs structured diagnostics for claim 500 and 503 responses without logging the worker key", async () => {
   const queryFailure = Object.assign(new Error("claim query failed"), { code: "XX000" });
   const connectionFailure = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
-  const executeSpy = vi.spyOn(db, "execute")
+  const transactionSpy = vi.spyOn(db, "transaction")
     .mockRejectedValueOnce(queryFailure)
     .mockRejectedValueOnce(connectionFailure);
   const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
@@ -264,7 +265,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
       expect(fields).toHaveProperty("workerId", "w1");
     }
   } finally {
-    executeSpy.mockRestore();
+    transactionSpy.mockRestore();
     logSpy.mockRestore();
   }
 });
@@ -783,13 +784,42 @@ describe("claiming", () => {
 
   it("returns a retryable JSON 503 when a transient database error blocks claiming", async () => {
     const error = Object.assign(new Error("Connection terminated unexpectedly"), { code: "ECONNRESET" });
-    const executeSpy = vi.spyOn(db, "execute").mockRejectedValue(error);
+    const transactionSpy = vi.spyOn(db, "transaction").mockRejectedValue(error);
     try {
       const response = await asWorker("/api/worker/analysis/claim").expect(503);
       expect(response.body.error).toContain("temporarily unavailable");
       expect(response.headers["retry-after"]).toBe("2");
     } finally {
-      executeSpy.mockRestore();
+      transactionSpy.mockRestore();
+    }
+  });
+
+  it("restores a job and worker when claim response building fails", async () => {
+    await queueJob({ sourceRecordingIds: [recA] }).expect(201);
+    const [before] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
+    const sourceSpy = vi.spyOn(analysisJobsModule, "describeSourceForWorker")
+      .mockRejectedValue(new Error("simulated source description failure"));
+    try {
+      const response = await asWorker("/api/worker/analysis/claim", "rollback-worker").expect(503);
+      expect(response.body.error).toContain("Could not prepare");
+      expect(response.headers["retry-after"]).toBe("2");
+
+      const [after] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, before.id));
+      expect(after).toMatchObject({
+        status: "queued",
+        workerId: null,
+        attempts: before.attempts,
+        claimedAt: null,
+        startedAt: null,
+        heartbeatAt: null,
+        notBefore: before.notBefore,
+        error: before.error,
+      });
+      const [worker] = await db.select().from(analysisWorkersTable)
+        .where(eq(analysisWorkersTable.id, "rollback-worker"));
+      expect(worker).toMatchObject({ status: "idle", currentJobId: null });
+    } finally {
+      sourceSpy.mockRestore();
     }
   });
 

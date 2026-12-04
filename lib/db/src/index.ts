@@ -17,6 +17,12 @@ if (!process.env.DATABASE_URL) {
 // are retried (see transientRetry.ts).
 export const pool = withTransientRetry(new Pool({
   connectionString: process.env.DATABASE_URL,
+  // The API runs on autoscale, so each replica gets a smaller share of the
+  // managed Postgres connection budget instead of the pg default of 10.
+  max: 5,
+  // Keep warm connections across periodic worker polls without retaining them
+  // indefinitely on replicas that scale down.
+  idleTimeoutMillis: 30_000,
   keepAlive: true,
   connectionTimeoutMillis: 15_000,
   maxLifetimeSeconds: 300,
