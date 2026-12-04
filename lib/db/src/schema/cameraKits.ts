@@ -102,6 +102,8 @@ export type PitchMarks = {
   fixCode?: string | null;
   at: string;
   source: "live" | "game";
+  /** The still's geometry ("8k" 7680×2160, "4k" the stitched panorama); absent on older marks. */
+  mode?: "8k" | "4k";
 };
 
 export const cameraSetupsTable = pgTable("camera_setups", {

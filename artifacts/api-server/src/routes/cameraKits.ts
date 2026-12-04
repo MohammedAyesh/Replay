@@ -271,6 +271,12 @@ async function sendUpstreamJpeg(res: Response, path: string, timeoutMs: number, 
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    // What the camera recorded ("8k" | "4k"): the app sends it back with dots placed on this frame.
+    const recordingMode = (upstream.headers.get("x-recording-mode") ?? "").trim().toLowerCase();
+    if (recordingMode === "8k" || recordingMode === "4k") {
+      res.setHeader("X-Recording-Mode", recordingMode);
+      res.setHeader("Access-Control-Expose-Headers", "X-Recording-Mode");
+    }
     res.send(Buffer.from(await upstream.arrayBuffer()));
   } catch {
     res.status(502).json({ error: "The camera didn't answer." });
@@ -600,7 +606,26 @@ const pitchBody = z.object({
   widthM: z.number().min(5).max(100),
   mastHeightM: z.number().min(1).max(20),
   source: z.enum(["live", "game"]),
+  /** Optional: the still's geometry; when absent it follows the still's width (> 4096 is 8K). */
+  mode: z.enum(["8k", "4k"]).optional(),
 }).refine((b) => b.points.every((p) => p.x >= 0 && p.y >= 0 && p.x <= b.imageWidth && p.y <= b.imageHeight), { message: "points" });
+
+type Pt = { x: number; y: number };
+const isPt = (v: unknown): v is Pt => {
+  const p = v as Pt | null;
+  return !!p && typeof p === "object" && Number.isFinite(p.x) && Number.isFinite(p.y);
+};
+
+/** vps1's drawing aids, passed to the client as sent when they have the expected shape. */
+function fitExtras(b: Record<string, unknown>): { fixPoint: Pt | null; polylines: Pt[][] | null } {
+  const fixPoint = isPt(b.fixPoint) ? { x: b.fixPoint.x, y: b.fixPoint.y } : null;
+  const lines = b.polylines;
+  const polylines = Array.isArray(lines) && lines.length <= 64
+    && lines.every((line) => Array.isArray(line) && line.length <= 2000 && line.every(isPt))
+    ? (lines as Pt[][]).map((line) => line.map((p) => ({ x: p.x, y: p.y })))
+    : null;
+  return { fixPoint, polylines };
+}
 
 function parseFit(body: unknown): PitchFitResult | null {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -631,17 +656,28 @@ router.post("/kits/setups/:setupId/pitch", async (req, res): Promise<void> => {
   if (!body.success) { res.status(400).json({ error: "Place the four corners on the picture and type the pitch size and camera height." }); return; }
   if (s.setup.status === "failed" || s.setup.status === "cancelled") { res.status(409).json({ error: "This game has nothing to mark." }); return; }
   if (body.data.source === "game" && !footageVideoId(await footageOf(s.setup))) { res.status(409).json({ error: "The game's footage isn't ready yet." }); return; }
+  // The lens profile depends on what the camera recorded. A live still says it by its width
+  // (7680 is 8K, the 4096 panorama 4K); a game frame is scaled to ≤ 3840 for Bunny, so the app
+  // sends the mode vps1 gave with the frame (X-Recording-Mode).
+  const mode = body.data.mode
+    ?? (body.data.imageWidth > 4096 ? "8k" as const : body.data.source === "live" || body.data.imageWidth === 4096 ? "4k" as const : null);
+  if (!mode) {
+    res.status(400).json({ error: "Say whether the game was recorded in 8K or 4K (the frame's X-Recording-Mode).", code: "mode_required" });
+    return;
+  }
+  const input = { ...body.data, mode };
   try {
     const r = await controlFetch(`/kit/${encodeURIComponent(s.kit.cameraId)}/pitch-fit`, {
       method: "POST",
-      body: JSON.stringify({ ...body.data, mode: body.data.imageWidth > 4096 ? "8k" : "4k" }),
+      body: JSON.stringify(input),
     }, 30_000);
     if (r.status === 404) { res.status(501).json({ error: "Marking the pitch isn't switched on for this camera yet." }); return; }
     if (r.status === 409) { res.status(409).json({ error: "This camera is reached through Reolink's cloud: the pitch can't be measured.", reason: "cloud" }); return; }
     const fit = r.ok ? parseFit(r.body) : null;
     if (!fit) { res.status(502).json({ error: "The pitch couldn't be checked. Try again." }); return; }
-    const saved = await savePitchMarks(s.setup, body.data, fit);
-    res.json(saved.marks);
+    const saved = await savePitchMarks(s.setup, input, fit);
+    // fixPoint and polylines are drawing aids for this answer only; they aren't stored.
+    res.json({ ...saved.marks, ...fitExtras((r.body ?? {}) as Record<string, unknown>) });
   } catch (error) {
     if (error instanceof KitError) { fail(res, error, "Could not check the pitch"); return; }
     res.status(502).json({ error: "The pitch couldn't be checked. Try again." });
@@ -940,6 +976,8 @@ const calibrationBody = z.object({
   warnings: z.array(z.string().max(300)).max(20).optional(),
   overlayUrl: z.string().url().max(500).nullable().optional(),
   pitchModel: z.unknown().optional(),
+  /** "dots" when the worker measured from hand-marked dots that passed. */
+  source: z.enum(["autocal", "dots"]).optional(),
 });
 
 router.post("/worker/kit-setups/:setupId/calibration", async (req, res): Promise<void> => {

@@ -336,6 +336,8 @@ export type CalibrationInput = {
   warnings?: string[];
   overlayUrl?: string | null;
   pitchModel?: unknown;
+  /** "dots" when the worker measured from the hand-marked dots that passed. */
+  source?: "autocal" | "dots";
 };
 
 export function sizeDisagreement(measured: { lengthM: number; widthM: number }, known: { lengthM: number; widthM: number }): number {
@@ -391,9 +393,10 @@ export async function applyCalibration(setup: CameraSetup, input: CalibrationInp
     if (parsed.error || !parsed.model) throw new KitError(parsed.error ?? "Invalid pitch model");
     model = parsed.model;
   }
-  if (hasDotsModel(setup)) {
+  if (hasDotsModel(setup) && !(input.source === "dots" && input.ok && model)) {
     // Marked by hand: automatic measuring only wins when the dots are missing or failed.
-    // Its numbers are kept for the record; the dots' model and verdict stand.
+    // Its numbers are kept for the record; the dots' model and verdict stand. (A worker
+    // that measured *from* the dots, source "dots", is stored as its own result below.)
     const [row] = await db.update(cameraSetupsTable).set({
       status: setup.pitchMarks?.verdict === "pass" ? "approved" : "needs_look",
       calibration: {
@@ -419,7 +422,7 @@ export async function applyCalibration(setup: CameraSetup, input: CalibrationInp
     statureM: input.statureM ?? null,
     warnings: verdict.reasons,
     overlayUrl: input.overlayUrl ?? null,
-    source: "autocal",
+    source: input.source ?? "autocal",
   };
   const [row] = await db.update(cameraSetupsTable).set({
     status: verdict.status,
@@ -774,6 +777,8 @@ export type PitchFitInput = {
   widthM: number;
   mastHeightM: number;
   source: "live" | "game";
+  /** The still's geometry: 7680×2160 is "8k", the stitched 4K panorama "4k". */
+  mode: "8k" | "4k";
 };
 
 export type PitchFitResult = {
@@ -808,6 +813,7 @@ export async function savePitchMarks(setup: CameraSetup, input: PitchFitInput, f
     fixCode: fit.verdict === "pass" ? null : fit.fixCode ?? null,
     at: now.toISOString(),
     source: input.source,
+    mode: input.mode,
   };
   if (fit.verdict === "fail") return { marks, setup };
   const parsed = parsePitchModel(fit.pitchModel);
@@ -949,6 +955,8 @@ export async function pendingCalibrations() {
       recordingId: recording?.id ?? null,
       analysisJobId: jobs[0]?.id ?? null,
       analysisStatus: jobs[0]?.status ?? null,
+      analyse: s.analyse,
+      pitchMarks: s.pitchMarks ?? null,
     });
   }
   return out;

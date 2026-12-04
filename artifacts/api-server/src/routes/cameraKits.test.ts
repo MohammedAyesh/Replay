@@ -784,16 +784,29 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     expect(row.status).toBe("setting_up");
 
     const wide = { ...body, imageWidth: 7680, imageHeight: 2160 };
-    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(wide).expect(200);
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(wide).expect(200)
+      .expect((r) => expect(r.body.mode).toBe("8k"));
     expect(sent.mode).toBe("8k");
+    // The app may say which geometry the still has; it is sent on and stored.
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "4k" }).expect(200);
+    expect(sent.mode).toBe("4k");
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchMarks).toMatchObject({ mode: "4k", imageWidth: 7680 });
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send({ ...wide, mode: "16k" }).expect(400);
 
-    // A failed fit says what to fix and keeps the dots that passed.
-    reply = { verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner", lengthM: null, widthM: null, pitchModel: null };
+    // A failed fit says what to fix (with vps1's drawing aids) and keeps the dots that passed.
+    const polylines = [[{ x: 10, y: 20 }, { x: 30, y: 40 }], [{ x: 50, y: 60 }, { x: 70, y: 80 }, { x: 90, y: 100 }]];
+    reply = {
+      verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner",
+      fixPoint: { x: 3900, y: 900 }, polylines, perPointPx: [1, 2, 3, 40], lengthM: null, widthM: null, pitchModel: null,
+    };
     await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
-      .expect((r) => expect(r.body).toMatchObject({ verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner" }));
-    reply = { ...reply, fixCode: "<script>" };
+      .expect((r) => expect(r.body).toMatchObject({
+        verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner", fixPoint: { x: 3900, y: 900 }, polylines,
+      }));
+    reply = { ...reply, fixCode: "<script>", fixPoint: "here", polylines: [[{ x: "1", y: 2 }]] };
     await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
-      .expect((r) => expect(r.body.fixCode).toBeNull());
+      .expect((r) => expect(r.body).toMatchObject({ fixCode: null, fixPoint: null, polylines: null }));
     [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
     expect(row.pitchMarks).toMatchObject({ verdict: "pass", imageWidth: 7680 });
     reply = { verdict: "maybe" };
@@ -811,23 +824,53 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
     expect(row.pitchModel?.pitchWidthMetres).toBeCloseTo(58.5);
     expect(row.calibration?.source).toBe("dots");
+
+    // A worker that measured from the passed dots says so; its result is stored as dots.
+    await db.update(cameraSetupsTable).set({ status: "measuring" }).where(eq(cameraSetupsTable.id, pitchGameId));
+    await request(app).post(`/api/worker/kit-setups/${pitchGameId}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: true, lengthM: 57, widthM: 33, warnings: [], pitchModel: model(57, 33), source: "dots" }).expect(200);
+    [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
+    expect(row.pitchModel?.pitchWidthMetres).toBeCloseTo(57);
+    expect(row.calibration?.source).toBe("dots");
+    await db.update(cameraSetupsTable).set({ status: "measuring" }).where(eq(cameraSetupsTable.id, pitchGameId));
+    await request(app).post(`/api/worker/kit-setups/${pitchGameId}/calibration`).set("x-worker-key", "kit-worker-key")
+      .send({ ok: true, source: "guess" }).expect(400);
+    await db.update(cameraSetupsTable).set({ status: "measured" }).where(eq(cameraSetupsTable.id, pitchGameId));
+
+    // The worker sees each game's analyse choice and its marks.
+    const pending = await request(app).get("/api/worker/kit-setups/pending").set("x-worker-key", "kit-worker-key").expect(200);
+    expect(pending.body.setups.find((s: { setupId: number }) => s.setupId === gameId)).toMatchObject({ analyse: true, pitchMarks: null, videoId: VIDEO });
   });
 
   it("serves a frame of the game once its footage is in, and takes dots on it", async () => {
-    control.raw = (path) => path.startsWith("/kit/camera21/frame?") ? jpeg() : undefined;
+    control.raw = (path) => path.startsWith("/kit/camera21/frame?")
+      ? new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg", "x-recording-mode": "8K" } })
+      : undefined;
     const frame = await request(app).get(g(gameId, "/still?t=12.5")).set(auth(buyerId)).expect(200);
     expect(frame.headers["content-type"]).toBe("image/jpeg");
+    // What the camera recorded travels with the frame, for the dots placed on it.
+    expect(frame.headers["x-recording-mode"]).toBe("8k");
     expect(control.rawCalls.at(-1)).toBe(`/kit/camera21/frame?video=${VIDEO}&t=12.5`);
     await request(app).get(g(gameId, "/still?t=-1")).set(auth(buyerId)).expect(400);
     await request(app).get(g(gameId, "/still")).set(auth(rivalId)).expect(403);
-    control.respond = (path) => path === "/kit/camera21/pitch-fit"
-      ? { ok: true, status: 200, body: { verdict: "review", rmsPx: 9, fix: "The far-left dot looks off.", lengthM: 61, widthM: 36, pitchModel: model(61, 36) } }
-      : undefined;
-    const dots = await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send({
+    let sent: Record<string, unknown> = {};
+    control.respond = (path, opts) => {
+      if (path !== "/kit/camera21/pitch-fit") return undefined;
+      sent = JSON.parse(String(opts.body));
+      return { ok: true, status: 200, body: { verdict: "review", rmsPx: 9, fix: "The far-left dot looks off.", lengthM: 61, widthM: 36, pitchModel: model(61, 36) } };
+    };
+    const gameDots = {
       points: [{ x: 100, y: 900 }, { x: 900, y: 300 }, { x: 3100, y: 300 }, { x: 3700, y: 900 }, { x: 2000, y: 280 }],
       imageWidth: 3840, imageHeight: 1080, lengthM: 60, widthM: 35, mastHeightM: 5, source: "game",
-    }).expect(200);
-    expect(dots.body).toMatchObject({ verdict: "review", fix: "The far-left dot looks off.", source: "game" });
+    };
+    // A 3840-wide game frame doesn't say what was recorded: the app must.
+    await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send(gameDots).expect(400)
+      .expect((r) => expect(r.body.code).toBe("mode_required"));
+    const dots = await request(app).post(g(gameId, "/pitch")).set(auth(buyerId)).send({ ...gameDots, mode: "8k" }).expect(200);
+    expect(dots.body).toMatchObject({ verdict: "review", fix: "The far-left dot looks off.", source: "game", mode: "8k" });
+    expect(sent.mode).toBe("8k");
+    const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, gameId));
+    expect(row.pitchMarks).toMatchObject({ mode: "8k", source: "game", verdict: "review" });
   });
 
   it("lists a person's games newest first, 20 a page, and nobody else's", async () => {
@@ -853,7 +896,7 @@ describe("Replay Cameras v2: a camera someone owns", () => {
       kitId: kit.id, kitName: "My cam", title: "Sunday", kind: "match", analyse: true, analysisStatus: "queued",
       videoId: VIDEO, pitch: "dots", posterUrl: expect.stringMatching(/^\/api\/hls-proxy\//),
     });
-    expect(all.find((game) => game.id === pitchGameId)).toMatchObject({ status: "approved", videoId: null, posterUrl: null, recordingId: null, pitch: "dots" });
+    expect(all.find((game) => game.id === pitchGameId)).toMatchObject({ status: "measured", videoId: null, posterUrl: null, recordingId: null, pitch: "dots" });
     await request(app).get(g(old.id)).set(auth(buyerId)).expect(403);
 
     const rival = await request(app).get("/api/kits/games").set(auth(rivalId)).expect(200);
