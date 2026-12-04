@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, pgTable, real, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, real, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 import { academiesTable } from "./academies";
 import type { TrackingPitchModel } from "./claimMatch";
@@ -41,9 +41,22 @@ export const cameraKitsTable = pgTable("camera_kits", {
   createdBy: integer("created_by").references(() => usersTable.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /**
+   * The person who owns this camera (0086). Set when they claim it with the sticker
+   * token; they get `manage` on the kit and on its personal set-ups made since they
+   * claimed it. A personal kit has no academy.
+   */
+  ownerUserId: integer("owner_user_id").references(() => usersTable.id, { onDelete: "set null" }),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  /** The Reolink UID (16 characters). Not a secret: claiming needs the sticker token. */
+  uid: text("uid"),
+  /** Replay link number: the camera dials vps1 and is `camera<link_n>` there. */
+  linkN: integer("link_n"),
 }, (table) => [
   index("camera_kits_academy_idx").on(table.academyId),
   index("camera_kits_camera_idx").on(table.cameraId),
+  index("camera_kits_owner_idx").on(table.ownerUserId),
+  uniqueIndex("camera_kits_uid_unique").on(table.uid).where(sql`${table.uid} is not null`),
 ]);
 
 export const KIT_SETUP_KINDS = ["match", "training", "session"] as const;
@@ -69,6 +82,24 @@ export type KitCalibration = {
   warnings?: string[];
   overlayUrl?: string | null;
   source?: string | null;
+};
+
+/**
+ * The pitch marked by hand (0086): four corners (near-left, far-left, far-right,
+ * near-right) [+ far end of the halfway line], in pixels of the still they were placed on.
+ */
+export type PitchMarks = {
+  points: { x: number; y: number }[];
+  imageWidth: number;
+  imageHeight: number;
+  lengthM: number;
+  widthM: number;
+  mastHeightM: number;
+  verdict: "pass" | "review" | "fail";
+  rmsPx: number | null;
+  fix: string | null;
+  at: string;
+  source: "live" | "game";
 };
 
 export const cameraSetupsTable = pgTable("camera_setups", {
@@ -105,6 +136,10 @@ export const cameraSetupsTable = pgTable("camera_setups", {
   createdBy: integer("created_by").references(() => usersTable.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Analyse this game (0086). Off: no GPU job, no stats, no automatic pitch measuring. */
+  analyse: boolean("analyse").notNull().default(true),
+  /** The pitch marked by hand; dots that pass or need review are the set-up's pitch model. */
+  pitchMarks: jsonb("pitch_marks").$type<PitchMarks>(),
 }, (table) => [
   index("camera_setups_kit_idx").on(table.kitId, table.createdAt),
   index("camera_setups_academy_idx").on(table.academyId, table.createdAt),

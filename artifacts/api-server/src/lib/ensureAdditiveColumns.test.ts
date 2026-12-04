@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pool } from "@workspace/db";
 import fs from "node:fs";
 import { PACK_STYLES } from "@workspace/api-zod";
-import { CREATIVE_MUSIC_STATEMENTS, CREATIVE_PACK_COLUMN, CREATIVE_TEMPLATE_MUSIC_STATEMENTS, PLAYER_PHOTOS_STATEMENTS, VENUE_IG_STATEMENTS, ensureAdditiveColumns, PLAYER_FEATURES_STATEMENTS, FEATURE_SETTINGS_STATEMENTS, PLAYER_CLIPS_STATEMENTS, PHONE_MEDIA_STATEMENTS, STAGE_EVENTS_STATEMENTS, REPORT_SHARES_STATEMENTS, STAGE_TRIGGER_STATEMENTS, TRIAL_CLIPS_STATEMENTS, COLUMNS, FAVORITES_STATEMENTS, MY_TEMPLATES_STATEMENTS, PUSH_STATEMENTS, PUSH_KEYS_STATEMENTS, ACADEMY_IG_STATEMENTS, LIBRARY_TEMPLATES_STATEMENTS, COACH_NOTES_STATEMENTS, CAMERA_KITS_STATEMENTS, CAMERA_SETUPS_STATEMENTS } from "./ensureAdditiveColumns";
+import { CREATIVE_MUSIC_STATEMENTS, CREATIVE_PACK_COLUMN, CREATIVE_TEMPLATE_MUSIC_STATEMENTS, PLAYER_PHOTOS_STATEMENTS, VENUE_IG_STATEMENTS, ensureAdditiveColumns, PLAYER_FEATURES_STATEMENTS, FEATURE_SETTINGS_STATEMENTS, PLAYER_CLIPS_STATEMENTS, PHONE_MEDIA_STATEMENTS, STAGE_EVENTS_STATEMENTS, REPORT_SHARES_STATEMENTS, STAGE_TRIGGER_STATEMENTS, TRIAL_CLIPS_STATEMENTS, COLUMNS, FAVORITES_STATEMENTS, MY_TEMPLATES_STATEMENTS, PUSH_STATEMENTS, PUSH_KEYS_STATEMENTS, ACADEMY_IG_STATEMENTS, LIBRARY_TEMPLATES_STATEMENTS, COACH_NOTES_STATEMENTS, CAMERA_KITS_STATEMENTS, CAMERA_SETUPS_STATEMENTS, CAMERA_KIT_OWNER_INDEXES } from "./ensureAdditiveColumns";
 
 describe("ensureAdditiveColumns", () => {
   it("adds the nullable analysis retry time from migration 0084", async () => {
@@ -163,12 +163,38 @@ describe("ensureAdditiveColumns", () => {
     await pool.query(`DROP TABLE IF EXISTS "camera_setups"`);
     await pool.query(`DROP TABLE IF EXISTS "camera_kits"`);
     await pool.query(`ALTER TABLE "venue_pitches" DROP COLUMN IF EXISTS "length_m", DROP COLUMN IF EXISTS "width_m", DROP COLUMN IF EXISTS "auto_approve_size"`);
-    expect(await ensureAdditiveColumns(pool)).toBe(5);
+    // 2 tables + 3 venue_pitches columns, then 0086's 6 columns and 2 indexes on the new tables.
+    expect(await ensureAdditiveColumns(pool)).toBe(13);
     const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0081_portable_camera_kits.sql", import.meta.url), "utf8");
     for (const statement of [...CAMERA_KITS_STATEMENTS, ...CAMERA_SETUPS_STATEMENTS]) expect(migration).toContain(`${statement};`);
     expect(migration).toContain(`ALTER TABLE "venue_pitches" ADD COLUMN IF NOT EXISTS "auto_approve_size" boolean DEFAULT true NOT NULL;`);
     // Nothing assumes a mast height: a set-up without one, or an impossible one, is refused.
     await expect(pool.query(`INSERT INTO camera_setups (kit_id, mast_height_m) VALUES (1, 0.5)`)).rejects.toThrow();
+    expect(await ensureAdditiveColumns(pool)).toBe(0);
+  });
+
+  it("adds camera owners, UIDs, link numbers and the per-game analyse choice (0086), as the migration says", async () => {
+    const kitColumns = COLUMNS.filter((column) => column.table === "camera_kits" || column.table === "camera_setups");
+    expect(kitColumns.map((c) => c.column).sort()).toEqual(["analyse", "claimed_at", "link_n", "owner_user_id", "pitch_marks", "uid"]);
+    for (const index of CAMERA_KIT_OWNER_INDEXES) await pool.query(`DROP INDEX IF EXISTS "${index.name}"`);
+    for (const column of kitColumns) await pool.query(`ALTER TABLE "${column.table}" DROP COLUMN IF EXISTS "${column.column}"`);
+    expect(await ensureAdditiveColumns(pool)).toBe(kitColumns.length + CAMERA_KIT_OWNER_INDEXES.length);
+    const migration = fs.readFileSync(new URL("../../../../lib/db/migrations/0086_camera_kit_owners.sql", import.meta.url), "utf8");
+    for (const column of kitColumns) {
+      expect(migration).toContain(`ALTER TABLE "${column.table}" ADD COLUMN IF NOT EXISTS "${column.column}" ${column.type};`);
+    }
+    for (const index of CAMERA_KIT_OWNER_INDEXES) expect(migration).toContain(`${index.statement};`);
+    // Existing set-ups are analysed, as before; a UID belongs to one camera.
+    const uid = `9527${"B".repeat(12)}`;
+    const token = `own-${Date.now()}`;
+    await pool.query(`INSERT INTO camera_kits (name, camera_id, token, uid) VALUES ('Owned', 'camera77', $1, $2)`, [token, uid]);
+    await expect(pool.query(`INSERT INTO camera_kits (name, camera_id, token, uid) VALUES ('Owned 2', 'camera78', $1, $2)`, [`${token}-2`, uid])).rejects.toThrow();
+    const kit = await pool.query<{ id: number }>(`SELECT id FROM camera_kits WHERE token = $1`, [token]);
+    const setup = await pool.query<{ analyse: boolean; pitch_marks: unknown }>(
+      `INSERT INTO camera_setups (kit_id, mast_height_m) VALUES ($1, 5) RETURNING analyse, pitch_marks`, [kit.rows[0].id],
+    );
+    expect(setup.rows[0]).toEqual({ analyse: true, pitch_marks: null });
+    await pool.query(`DELETE FROM camera_kits WHERE token = $1`, [token]);
     expect(await ensureAdditiveColumns(pool)).toBe(0);
   });
 
