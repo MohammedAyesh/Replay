@@ -11,7 +11,8 @@ req.json:
   cam           optional, "camN": finds /opt/replay/onboard/lenses/<cam>_<mode>.json
   mode          optional, "8k" | "4k". Needed when the picture does not name it (a 3840-wide frame of the game, a
                 sub-stream still); a full-size still does (7680 -> 8k, 4096 -> 4k)
-  lensProfile   optional path of a lens profile; wins over the look-up by cam/mode
+  lensProfile   optional path of a lens profile; wins over the look-up by cam/mode. "stock": no profile at all
+                (LENS_DUO3, focal fitted), e.g. when the recording mode is unknown
 
 out.json:
   verdict "pass" | "review" | "fail", rmsPx (dots vs the camera model, px of the 3840-wide frame: the same number for
@@ -214,6 +215,9 @@ def run(req):
         return dict(base, fixCode=bad[0], fixPoint=bad[1], fix=bad[2])
     mreq = {"points": d, "lengthM": L, "widthM": W, "cameraHeightM": H, "cam": req.get("cam"),
             "mode": req.get("mode"), "lensProfile": req.get("lensProfile")}
+    if req.get("lensProfile") == "stock":          # no file look-up at all (not even width_<w>.json)
+        mreq.update(cam=None, mode=None, lensProfile=None)
+        M.LENS_DIR = "/nonexistent/stock-lens"
     fit = M.solve(mreq, w0, h0)
     fit["mode"] = mode
     sx = AW / w0; sy = AH / h0

@@ -22,6 +22,13 @@ One set-up at a time (flock); a set-up whose analysis isn't done yet is left for
     stage). Cameras without a profile run exactly as before.
   The API calls are unchanged; the worker only reads the new pending fields pitchMarks (or pitch_marks), analyse and,
   if the API sends it, recordMode ("8k" | "4k").
+2026-12-04 review:
+  * The mode comes from: the API's recordMode; the recording's own source width (sourceGeometry in its pull job under
+    /opt/replay/jobs/hq, as kit_api.py reads it); pitchMarks.mode or a full-size still's width (7680 / 4096). Unknown
+    mode -> NO profile (stock lens), never "the camera's only profile": cam3's 8K lens must not touch 4K footage.
+  * Each set-up is handled on its own: malformed pitchMarks or a refit that fails or times out falls back to
+    auto-measuring; an autocal timeout or any unexpected error posts {ok: false, error} for that set-up and the run
+    goes on to the next one.
 """
 import fcntl
 import glob
@@ -42,6 +49,9 @@ FAILED_ANALYSIS = {"failed", "cancelled"}
 LOCK = "/run/lock/kit-autocal.lock"
 SESSIONS = "/opt/replay/autocal/sessions"
 MODE_OF_WIDTH = {7680: "8k", 4096: "4k"}
+JOBS_DIR = "/opt/replay/jobs/hq"       # pull jobs (sdpull_cli_job.py): sourceGeometry = the recording's own size
+DOTS_TIMEOUT = 180
+SESSION_TIMEOUT = 1800
 
 
 def env(name):
@@ -106,15 +116,35 @@ def marks_of(s):
     return m if isinstance(m, dict) else None
 
 
-def record_mode(s):
-    """8k | 4k | None: the API's recordMode if it sends one, else the width of the still the dots were placed on
-    (a full-size live still names the mode; a 3840-wide frame of the game does not)."""
-    m = str(s.get("recordMode") or s.get("mode") or "").lower()
-    if m in ("8k", "4k"):
-        return m
-    marks = marks_of(s) or {}
-    m = str(marks.get("mode") or "").lower()
-    if m in ("8k", "4k"):
+def _mode(v):
+    v = str(v or "").lower()
+    return v if v in ("8k", "4k") else None
+
+
+def recording_mode(guid):
+    """8k | 4k | None from the recording's own source width: the pull job that made this Bunny video writes
+    sourceGeometry ("7680,2160" for an 8K recording scaled to 3840 before upload; sdpull_cli_job.py). The same look-up
+    as kit_api.py's _recording_mode."""
+    if not guid:
+        return None
+    for p in glob.glob(os.path.join(JOBS_DIR, "cam*", "*.json")):
+        try:
+            d = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and d.get("videoId") == guid and d.get("sourceGeometry"):
+            try:
+                return MODE_OF_WIDTH.get(int(str(d["sourceGeometry"]).replace("x", ",").split(",")[0]))
+            except ValueError:
+                return None
+    return None
+
+
+def marks_mode(marks):
+    """the mode of the still the dots were placed on: pitchMarks.mode, else a full-size still's width."""
+    marks = marks or {}
+    m = _mode(marks.get("mode"))
+    if m:
         return m
     try:
         return MODE_OF_WIDTH.get(int(marks.get("imageWidth")))
@@ -122,13 +152,25 @@ def record_mode(s):
         return None
 
 
+def footage_mode(s):
+    """8k | 4k | None for the recording: the API's recordMode if sent, else the recording's source width (pull job),
+    else the mode of the still the dots were placed on (same camera, same game). None -> no lens profile."""
+    return _mode(s.get("recordMode") or s.get("mode")) or recording_mode(s.get("videoId")) or marks_mode(marks_of(s))
+
+
+def dots_mode(s):
+    """the mode for refitting the dots: the still's own (pitchMarks.mode or its full-size width), else the recording's
+    (a 3840-wide frame of the game has the recording's mode)."""
+    return marks_mode(marks_of(s)) or _mode(s.get("recordMode") or s.get("mode")) or recording_mode(s.get("videoId"))
+
+
 def lens_profile(cam, mode):
-    """the camera's lens profile file, or None. Mode unknown: the camera's only profile, if it has exactly one."""
-    if mode:
-        f = os.path.join(LENSES, f"{cam}_{mode}.json")
-        return f if os.path.isfile(f) else None
-    fs = sorted(glob.glob(os.path.join(LENSES, f"{cam}_*.json")))
-    return fs[0] if len(fs) == 1 else None
+    """the camera's lens profile for this mode, or None. Mode unknown -> None (stock lens): an 8K profile on 4K
+    footage would be worse than the stock lens."""
+    if not mode:
+        return None
+    f = os.path.join(LENSES, f"{cam}_{mode}.json")
+    return f if os.path.isfile(f) else None
 
 
 def autocal_lens(profile_path, out):
@@ -151,20 +193,29 @@ def autocal_lens(profile_path, out):
 
 
 def dots_body(s, cam, mode, out, warning=None):
-    """refit the person's dots with pitch_fit.py -> (calibration body or None, verdict)"""
-    m = marks_of(s)
-    req = {"points": m["points"], "imageWidth": m["imageWidth"], "imageHeight": m["imageHeight"],
-           "lengthM": m["lengthM"], "widthM": m["widthM"], "mastHeightM": m["mastHeightM"], "cam": cam}
-    if mode:
-        req["mode"] = mode
-    os.makedirs(out, exist_ok=True)
-    rq, ro = os.path.join(out, "dots.req.json"), os.path.join(out, "dots.out.json")
-    json.dump(req, open(rq, "w"))
-    r = subprocess.run([PY, PITCH_FIT, rq, ro], capture_output=True, text=True, timeout=180)
-    if r.returncode != 0 or not os.path.exists(ro):
-        print("dots refit failed:", (r.stderr or r.stdout).strip()[-400:])
+    """refit the person's dots with pitch_fit.py -> (calibration body or None, verdict). Never raises: malformed
+    pitchMarks, a refit that crashes or takes too long all give (None, None), and the set-up is measured automatically."""
+    try:
+        m = marks_of(s)
+        req = {"points": m["points"], "imageWidth": m["imageWidth"], "imageHeight": m["imageHeight"],
+               "lengthM": m["lengthM"], "widthM": m["widthM"], "mastHeightM": m["mastHeightM"]}
+        if mode:
+            req.update(cam=cam, mode=mode)
+        else:
+            req["lensProfile"] = "stock"       # mode unknown: the stock lens, never another mode's profile
+        os.makedirs(out, exist_ok=True)
+        rq, ro = os.path.join(out, "dots.req.json"), os.path.join(out, "dots.out.json")
+        if os.path.exists(ro):
+            os.unlink(ro)
+        json.dump(req, open(rq, "w"))
+        r = subprocess.run([PY, PITCH_FIT, rq, ro], capture_output=True, text=True, timeout=DOTS_TIMEOUT)
+        if r.returncode != 0 or not os.path.exists(ro):
+            print("dots refit failed:", (r.stderr or r.stdout).strip()[-400:])
+            return None, None
+        res = json.load(open(ro))
+    except (KeyError, TypeError, ValueError, OSError, subprocess.TimeoutExpired) as e:
+        print("dots refit not possible: %s: %s" % (type(e).__name__, str(e)[:200]))
         return None, None
-    res = json.load(open(ro))
     if res.get("verdict") not in ("pass", "review") or not res.get("pitchModel"):
         return None, res.get("verdict")
     pl = res.get("placement") or {}
@@ -178,6 +229,69 @@ def dots_body(s, cam, mode, out, warning=None):
             "pitchModel": res["pitchModel"], "source": "dots"}, res["verdict"]
 
 
+def post(sid, body):
+    print(sid, api("POST", f"/worker/kit-setups/{sid}/calibration", body))
+
+
+def handle(s):
+    """one set-up. Raises only on unexpected errors; main() turns those into a posted error for this set-up."""
+    sid = s["setupId"]
+    if s.get("analyse") is False:
+        print(f"setup {sid}: analyse is off; not measured")
+        return
+    cam = str(s["cameraId"]).replace("camera", "cam")
+    out = os.path.join(SESSIONS, f"kit-setup-{sid}")
+    marks = marks_of(s)
+    dots_verdict = (marks or {}).get("verdict")
+    if dots_verdict == "pass":
+        body, v = dots_body(s, cam, dots_mode(s), out)
+        if body:
+            print(sid, "dots", v)
+            post(sid, body)
+            return
+        print(f"setup {sid}: dots passed when placed but the refit says {v}; measuring automatically")
+    status = (s.get("analysisStatus") or "").lower()
+    if status in FAILED_ANALYSIS:
+        post(sid, {"ok": False, "error": "The match analysis failed, so the pitch couldn't be measured."})
+        return
+    if status not in DONE_ANALYSIS or not s.get("analysisJobId"):
+        print(f"setup {sid}: analysis {status or 'not queued'}; later")
+        return
+    t0, t1 = window(s)
+    if t1 - t0 < 120:
+        post(sid, {"ok": False, "error": "The recording is too short to measure the pitch."})
+        return
+    cmd = [PY, SESSION, "--guid", s["videoId"], "--t0", str(t0), "--t1", str(t1), "--job", str(s["analysisJobId"]),
+           "--mast-height", str(s["mastHeightM"]), "--cam", cam, "--label", f"kit-setup-{sid}", "--out", out]
+    mode = footage_mode(s)
+    prof = lens_profile(cam, mode)
+    if prof:
+        cmd += ["--lens", autocal_lens(prof, out)]
+    print(f"setup {sid}: footage mode {mode or 'unknown'}, lens {os.path.basename(prof) if prof else 'stock'}")
+    for f in ("calibration.json", "pitchmodel.json"):        # never read a previous attempt's result
+        try:
+            os.unlink(os.path.join(out, f))
+        except OSError:
+            pass
+    print("RUN", " ".join(cmd))
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=SESSION_TIMEOUT)
+        print(r.stdout[-1500:], r.stderr[-800:])
+        tail = (r.stderr.strip().splitlines() or [""])[-1][:200]
+    except subprocess.TimeoutExpired:
+        tail = "measuring did not finish in time"
+    try:
+        body = summary(out)
+    except (OSError, ValueError, KeyError) as e:
+        body = {"ok": False, "error": "We couldn't measure the pitch: %s" % (tail or str(e)[:200])}
+    if not body.get("ok") and dots_verdict == "review":
+        dbody, _ = dots_body(s, cam, dots_mode(s), out,
+                             warning="Measured from your corner dots (they were close, not exact): check the lines.")
+        if dbody:
+            body = dbody
+    post(sid, body)
+
+
 def main():
     lock = open(LOCK, "w")
     try:
@@ -185,49 +299,19 @@ def main():
     except OSError:
         return
     for s in api("GET", "/worker/kit-setups/pending").get("setups", []):
-        sid = s["setupId"]
-        if s.get("analyse") is False:
-            print(f"setup {sid}: analyse is off; not measured")
-            continue
-        cam = s["cameraId"].replace("camera", "cam")
-        mode = record_mode(s)
-        out = os.path.join(SESSIONS, f"kit-setup-{sid}")
-        marks = marks_of(s)
-        dots_verdict = (marks or {}).get("verdict")
-        if dots_verdict == "pass":
-            body, v = dots_body(s, cam, mode, out)
-            if body:
-                print(sid, "dots", v, api("POST", f"/worker/kit-setups/{sid}/calibration", body))
-                continue
-            print(f"setup {sid}: dots passed when placed but refit says {v}; measuring automatically")
-        status = (s.get("analysisStatus") or "").lower()
-        if status in FAILED_ANALYSIS:
-            api("POST", f"/worker/kit-setups/{sid}/calibration", {"ok": False, "error": "The match analysis failed, so the pitch couldn't be measured."})
-            continue
-        if status not in DONE_ANALYSIS or not s.get("analysisJobId"):
-            print(f"setup {sid}: analysis {status or 'not queued'}; later")
-            continue
-        t0, t1 = window(s)
-        if t1 - t0 < 120:
-            api("POST", f"/worker/kit-setups/{sid}/calibration", {"ok": False, "error": "The recording is too short to measure the pitch."})
-            continue
-        cmd = [PY, SESSION, "--guid", s["videoId"], "--t0", str(t0), "--t1", str(t1), "--job", str(s["analysisJobId"]),
-               "--mast-height", str(s["mastHeightM"]), "--cam", cam, "--label", f"kit-setup-{sid}", "--out", out]
-        prof = lens_profile(cam, mode)
-        if prof:
-            cmd += ["--lens", autocal_lens(prof, out)]
-        print("RUN", " ".join(cmd))
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        print(r.stdout[-1500:], r.stderr[-800:])
+        # one set-up's bad data or failure must not stop the others (2026-12-04 review)
+        sid = s.get("setupId") if isinstance(s, dict) else None
         try:
-            body = summary(out)
-        except (OSError, ValueError) as e:
-            body = {"ok": False, "error": "We couldn't measure the pitch: %s" % (r.stderr.strip().splitlines() or [str(e)])[-1][:200]}
-        if not body.get("ok") and dots_verdict == "review":
-            dbody, v = dots_body(s, cam, mode, out, warning="Measured from your corner dots (they were close, not exact): check the lines.")
-            if dbody:
-                body = dbody
-        print(sid, api("POST", f"/worker/kit-setups/{sid}/calibration", body))
+            handle(s)
+        except Exception as e:  # noqa: BLE001
+            print(f"setup {sid}: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr)
+            if sid is None:
+                continue
+            try:
+                post(sid, {"ok": False, "error": "We couldn't measure the pitch (%s). Mark the pitch with the corner "
+                                                 "dots, or ask Replay support." % type(e).__name__})
+            except Exception as e2:  # noqa: BLE001 - API down: try again next run
+                print(f"setup {sid}: could not post the error: {e2}", file=sys.stderr)
 
 
 if __name__ == "__main__":
