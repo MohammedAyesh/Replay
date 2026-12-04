@@ -7,7 +7,7 @@ import {
   StopStreamingBody,
 } from "@workspace/api-zod";
 import { getLocalUserRecord, unauthenticatedResponse } from "../lib/clerkUserBridge";
-import { loadRoomByCode, matchPhase } from "../lib/matchRooms";
+import { loadRoomByCode, matchPhase, matchWindow } from "../lib/matchRooms";
 import { logger } from "../lib/logger";
 import { parseLiveCamera } from "../lib/liveCameras";
 import { controlFetch } from "./contabo";
@@ -47,11 +47,28 @@ async function isFieldOwner(userId: number, fieldId: number): Promise<boolean> {
 
 type AccessContext = { fieldId?: number; matchCode?: string };
 
+/** How long before kick-off a match's own stream may be started. */
+const STREAM_LEAD_MS = 30 * 60 * 1000;
+
+/**
+ * The booking is on the camera now: its VAR window is open ("live": 3 min before
+ * kick-off to 5 min after the end), or it is upcoming ("pre") and kicks off
+ * within STREAM_LEAD_MS.
+ */
+function isCurrentStreamingSlot(request: Parameters<typeof matchPhase>[0], now = Date.now()): boolean {
+  const phase = matchPhase(request, now);
+  if (phase === "live") return true;
+  if (phase !== "pre") return false;
+  const { startMs } = matchWindow(request);
+  return Number.isFinite(startMs) && startMs - now <= STREAM_LEAD_MS;
+}
+
 async function authorizeCamera(
   user: LocalUser,
   camValue: unknown,
   context: AccessContext,
   res: Response,
+  action: "start" | "stop",
 ): Promise<string | null> {
   const camera = parseLiveCamera(typeof camValue === "string" ? camValue : undefined);
   if (!camera) {
@@ -100,6 +117,13 @@ async function authorizeCamera(
     }
     if (parseLiveCamera(ctx.field.cameraId ?? undefined) !== camera) {
       res.status(403).json({ error: "Camera does not belong to this match" });
+      return null;
+    }
+    // A match code starts a stream only in that match's own slot: never for an
+    // old match (someone else's booking is on the camera now) or a far-future one.
+    // Stopping stays possible after the window, so a stream that overran can be ended.
+    if (action === "start" && !isCurrentStreamingSlot(ctx.request)) {
+      res.status(409).json({ error: "Streaming is only available during this match" });
       return null;
     }
     return camera;
@@ -252,15 +276,19 @@ router.post("/live/rtmp/start/:cam", async (req, res): Promise<void> => {
     return;
   }
 
-  const camera = await authorizeCamera(user, req.params.cam, { fieldId, matchCode }, res);
+  const camera = await authorizeCamera(user, req.params.cam, { fieldId, matchCode }, res, "start");
   if (!camera) return;
   if (missingControlConfig(res)) return;
 
   try {
-    const query = new URLSearchParams({ rtmp_url: safeRtmpUrl(rtmpUrl)!, stream_key: streamKey });
+    // In the body, not the query string: URLs end up in access logs and journald.
     const result = await controlFetch(
-      `/live/rtmp/start/${encodeURIComponent(camera)}?${query.toString()}`,
-      { method: "POST" },
+      `/live/rtmp/start/${encodeURIComponent(camera)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rtmp_url: safeRtmpUrl(rtmpUrl)!, stream_key: streamKey }),
+      },
       15_000,
       RTMP_VPS_BASE_URL,
     );
@@ -285,7 +313,7 @@ router.post("/live/rtmp/stop/:cam", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Invalid RTMP stop request" });
     return;
   }
-  const camera = await authorizeCamera(user, req.params.cam, parsed.data, res);
+  const camera = await authorizeCamera(user, req.params.cam, parsed.data, res, "stop");
   if (!camera) return;
   if (missingControlConfig(res)) return;
 

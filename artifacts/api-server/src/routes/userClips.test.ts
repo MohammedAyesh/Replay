@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import request from "supertest";
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
@@ -32,6 +32,8 @@ import {
   selectExportSource,
   ExportSourceUnavailableError,
   shouldRetryMissingClipExport,
+  resetClipEngagementCounting,
+  MISSING_EXPORT_BACKFILL_MAX_AGE_MS,
 } from "./userClips";
 
 const mockedGetLocalUserId = vi.mocked(getLocalUserId);
@@ -266,6 +268,15 @@ describe("missing clip-export backfill eligibility", () => {
     expect(shouldRetryMissingClipExport({ ...clip, videoId: "live:camera1" }, true, false)).toBe(false);
     expect(shouldRetryMissingClipExport({ ...clip, videoId: "not-a-bunny-guid" }, true, false)).toBe(false);
   });
+
+  it("stops retrying a failed export once the clip is older than the backfill window", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const recent = new Date(now - 60 * 60 * 1000);
+    const old = new Date(now - MISSING_EXPORT_BACKFILL_MAX_AGE_MS - 60_000);
+    expect(shouldRetryMissingClipExport({ ...clip, exportStatus: "error", createdAt: recent }, true, false, now)).toBe(true);
+    expect(shouldRetryMissingClipExport({ ...clip, exportStatus: "error", createdAt: old }, true, false, now)).toBe(false);
+    expect(shouldRetryMissingClipExport({ ...clip, exportStatus: null, createdAt: old }, true, false, now)).toBe(false);
+  });
 });
 
 describe("POST /api/user-clips", () => {
@@ -344,6 +355,8 @@ describe("POST /api/user-clips", () => {
       expect(shareLink.body.shareUrl).toContain(`/s/${clip.id}/`);
       expect(shareLink.body.ready).toBe(false);
 
+      // Counting a share needs a signed-in person who can see the clip.
+      mockedGetLocalUserId.mockResolvedValueOnce(userAId);
       const shareCount = await request(app)
         .post(`/api/user-clips/${clip.id}/share`)
         .expect(200);
@@ -720,5 +733,129 @@ describe("DELETE /api/user-clips/:id", () => {
     const res = await request(app).delete(`/api/user-clips/999999999`);
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("clip length limit on POST /api/user-clips", () => {
+  const longVideoId = `long-video-${TEST_TAG}`;
+  let longRecordingId: number;
+
+  beforeAll(async () => {
+    const [recording] = await db.insert(recordingsTable).values({
+      fieldId,
+      court: "1",
+      date: "2026-09-21",
+      timeSlot: "12:00",
+      duration: "02:00:00",
+      videoUrl: `https://cdn.test/${longVideoId}/playlist.m3u8`,
+      isVisible: true,
+    }).returning({ id: recordingsTable.id });
+    longRecordingId = recording.id;
+  });
+
+  afterAll(async () => {
+    await db.delete(userClipsTable).where(eq(userClipsTable.videoId, longVideoId));
+    if (longRecordingId) await db.delete(recordingsTable).where(eq(recordingsTable.id, longRecordingId));
+  });
+
+  it("refuses a selection longer than the export's 1800 s limit, before saving it", async () => {
+    // Half of a two-hour recording is 3600 s.
+    const before = await db.select({ id: userClipsTable.id }).from(userClipsTable).where(eq(userClipsTable.userId, userAId));
+    mockedGetLocalUserId.mockResolvedValueOnce(userAId);
+    const res = await request(app)
+      .post("/api/user-clips")
+      .send({ ...SAMPLE_CLIP_BODY, videoId: longVideoId, recordingId: longRecordingId, startTime: 0, endTime: 0.5 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("clip_too_long");
+    expect(res.body.maxDurationSeconds).toBe(1800);
+    const after = await db.select({ id: userClipsTable.id }).from(userClipsTable).where(eq(userClipsTable.userId, userAId));
+    expect(after).toHaveLength(before.length);
+  });
+
+  it("still saves 600–1800 s selections, which have always exported", async () => {
+    // 0.1–0.3 of two hours is 1440 s; half of the 30-minute fixture is 900 s.
+    mockedGetLocalUserId.mockResolvedValueOnce(userAId);
+    const atLimit = await request(app)
+      .post("/api/user-clips")
+      .send({ ...SAMPLE_CLIP_BODY, videoId: longVideoId, recordingId: longRecordingId, startTime: 0.1, endTime: 0.3 });
+    expect(atLimit.status).toBe(201);
+
+    mockedGetLocalUserId.mockResolvedValueOnce(userAId);
+    const fifteenMinutes = await request(app)
+      .post("/api/user-clips")
+      .send({ ...SAMPLE_CLIP_BODY, recordingId, startTime: 0, endTime: 0.5 });
+    expect(fifteenMinutes.status).toBe(201);
+  });
+});
+
+describe("POST /api/user-clips/:id/view and /share", () => {
+  let publicClipId: number;
+  let privateClipId: number;
+
+  async function counts(id: number) {
+    const [row] = await db.select({ viewCount: userClipsTable.viewCount, shareCount: userClipsTable.shareCount })
+      .from(userClipsTable).where(eq(userClipsTable.id, id));
+    return row;
+  }
+
+  beforeAll(async () => {
+    const rows = await db.insert(userClipsTable).values([
+      { userId: userAId, videoId: SAMPLE_CLIP_BODY.videoId, title: "Public", startTime: "0.1", endTime: "0.2", visibility: "public" },
+      { userId: userAId, videoId: SAMPLE_CLIP_BODY.videoId, title: "Private", startTime: "0.1", endTime: "0.2", visibility: "private" },
+    ]).returning({ id: userClipsTable.id });
+    [publicClipId, privateClipId] = rows.map((row) => row.id);
+  });
+
+  beforeEach(() => {
+    resetClipEngagementCounting();
+  });
+
+  it("refuses a share from a signed-out caller", async () => {
+    mockedGetLocalUserId.mockResolvedValueOnce(null);
+    const res = await request(app).post(`/api/user-clips/${publicClipId}/share`);
+    expect(res.status).toBe(401);
+    expect((await counts(publicClipId)).shareCount).toBe(0);
+  });
+
+  it("refuses a share or a view of a clip the caller cannot see", async () => {
+    mockedGetLocalUserId.mockResolvedValueOnce(userBId);
+    expect((await request(app).post(`/api/user-clips/${privateClipId}/share`)).status).toBe(404);
+    mockedGetLocalUserId.mockResolvedValueOnce(userBId);
+    expect((await request(app).post(`/api/user-clips/${privateClipId}/view`).send({ secondsWatched: 10 })).status).toBe(404);
+    mockedGetLocalUserId.mockResolvedValueOnce(null);
+    expect((await request(app).post(`/api/user-clips/${privateClipId}/view`).send({ secondsWatched: 10 })).status).toBe(404);
+    expect(await counts(privateClipId)).toEqual({ viewCount: 0, shareCount: 0 });
+  });
+
+  it("counts one share per person per clip in an hour", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      mockedGetLocalUserId.mockResolvedValueOnce(userBId);
+      const res = await request(app).post(`/api/user-clips/${publicClipId}/share`);
+      expect(res.status).toBe(200);
+      expect(res.body.shareCount).toBe(1);
+    }
+    // The owner sharing their own private clip still counts.
+    mockedGetLocalUserId.mockResolvedValueOnce(userAId);
+    expect((await request(app).post(`/api/user-clips/${privateClipId}/share`)).status).toBe(200);
+    expect((await counts(publicClipId)).shareCount).toBe(1);
+    expect((await counts(privateClipId)).shareCount).toBe(1);
+  });
+
+  it("counts a signed-out view of a public clip once per address", async () => {
+    for (let i = 0; i < 3; i += 1) {
+      mockedGetLocalUserId.mockResolvedValueOnce(null);
+      const res = await request(app).post(`/api/user-clips/${publicClipId}/view`)
+        .set("X-Forwarded-For", "203.0.113.7").send({ secondsWatched: 10 });
+      expect(res.status).toBe(200);
+    }
+    expect((await counts(publicClipId)).viewCount).toBe(1);
+
+    mockedGetLocalUserId.mockResolvedValueOnce(null);
+    await request(app).post(`/api/user-clips/${publicClipId}/view`)
+      .set("X-Forwarded-For", "198.51.100.9").send({ secondsWatched: 10 });
+    mockedGetLocalUserId.mockResolvedValueOnce(userBId);
+    await request(app).post(`/api/user-clips/${publicClipId}/view`).send({ secondsWatched: 10 });
+    expect((await counts(publicClipId)).viewCount).toBe(3);
   });
 });
