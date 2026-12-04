@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useKitCopy } from "@/i18n/kit-strings";
 import { KitLivePreview, type KitPreviewOutcome } from "@/components/KitLivePreview";
+import { KitRecordingPlayerButton } from "@/components/KitRecordingPlayerButton";
 import { FullQualityRow } from "./full-quality";
 import { cn } from "@/lib/utils";
 import { isConnectedCamera, useAddKit, useConnectKit, useFixKitConnection, useKitWifi, useManageKits, useReviewSetup, type Kit, type KitSetup } from "@/lib/kits-api";
@@ -84,7 +85,18 @@ export function CamerasSection({ academyId }: { academyId: number }) {
                     <td className="px-4 py-3 font-mono" dir="ltr">{s.mastHeightM.toFixed(1)} m</td>
                     <td className="px-4 py-3 font-mono" dir="ltr">{s.measuredLengthM && s.measuredWidthM ? `${round1(s.measuredLengthM)} × ${round1(s.measuredWidthM)} m` : "—"}</td>
                     <td className="px-4 py-3"><StatusPill status={s.status} /></td>
-                    <td className="px-4 py-3 text-end text-muted-text"><ChevronRight className="inline h-4 w-4 rtl:rotate-180" /></td>
+                    <td className="px-4 py-3 text-end text-muted-text">
+                      <span className="inline-flex items-center justify-end gap-2">
+                        {s.recordingId != null && <KitRecordingPlayerButton
+                          recordingId={s.recordingId}
+                          videoId={s.footage?.videoId ?? null}
+                          title={s.title || `${s.pitchName ?? ""} · ${s.startLocal ?? ""}`}
+                          academyId={s.academyId}
+                          compact
+                        />}
+                        <ChevronRight className="inline h-4 w-4 rtl:rotate-180" />
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -189,6 +201,12 @@ function ReviewPanel({ setup, onBack }: { setup: KitSetup; onBack: () => void })
               </div>
             ))}
           </div>
+          {setup.recordingId != null && <KitRecordingPlayerButton
+            recordingId={setup.recordingId}
+            videoId={setup.footage?.videoId ?? null}
+            title={setup.title || `${setup.pitchName ?? ""} · ${setup.startLocal ?? ""}`}
+            academyId={setup.academyId}
+          />}
           {reviewable && (
             <div className="flex flex-col gap-2">
               {setup.hasModel && setup.status !== "approved" && <Button type="button" disabled={review.isPending} onClick={() => review.mutate({ action: "approve" })} className="min-h-11 rounded-xl bg-floodlight font-bold text-void"><Check className="me-2 h-4 w-4" />{r.approve}</Button>}

@@ -1,5 +1,5 @@
 import { and, desc, eq, ilike, like, notInArray, or, sql } from "drizzle-orm";
-import { academySessionsTable, analysisJobsTable, db, recordingsTable, type FootageRequest } from "@workspace/db";
+import { academySessionsTable, analysisJobsTable, cameraSetupsTable, db, recordingsTable, type FootageRequest } from "@workspace/db";
 import { BUNNY_CDN_HOSTNAME } from "./bunny";
 import { logger } from "./logger";
 import { getSettingValue } from "./settings";
@@ -132,6 +132,11 @@ export async function shouldAnalyseBooking(fieldId: number): Promise<boolean> {
 }
 
 async function trainingModeForBooking(row: FootageRequest): Promise<boolean> {
+  const [setup] = await db.select({ kind: cameraSetupsTable.kind })
+    .from(cameraSetupsTable)
+    .where(eq(cameraSetupsTable.footageRequestId, row.id))
+    .limit(1);
+  if (setup) return setup.kind !== "match";
   if (row.academyId === null) return false;
   const [session] = await db.select({ type: academySessionsTable.type })
     .from(academySessionsTable)

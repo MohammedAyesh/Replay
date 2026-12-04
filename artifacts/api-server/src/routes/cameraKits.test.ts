@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 import {
   academiesTable,
   academyMembersTable,
+  analysisJobsTable,
   cameraKitsTable,
   cameraSetupsTable,
   db,
@@ -67,8 +68,9 @@ vi.mock("./contabo", async (importOriginal) => {
 });
 
 import kitsRouter from "./cameraKits";
+import recordingsRouter from "./recordings";
 import { invalidateSettingsCache } from "../lib/settings";
-import { decide, rescaleModel, sizeDisagreement } from "../lib/cameraKits";
+import { decide, kitRoleForRecording, rescaleModel, sizeDisagreement } from "../lib/cameraKits";
 import { cameraForRecording } from "../lib/cameraPitchModel";
 
 const tag = Date.now();
@@ -101,6 +103,7 @@ beforeAll(async () => {
   app = express();
   app.use(express.json({ limit: "5mb" }));
   app.use("/api", kitsRouter);
+  app.use("/api", recordingsRouter);
   const users = await db.insert(usersTable).values([
     { email: `kit-admin-${tag}@t.test`, name: "Admin", isAdmin: true },
     { email: `kit-owner-${tag}@t.test`, name: "Owner" },
@@ -260,9 +263,10 @@ describe("portable cameras", () => {
   });
 
   it("uses a measurement within 3% for the stats, and holds one that isn't for the owner", async () => {
+    const videoId = "eeeeeeee-1111-4111-8111-111111111111";
     const [setup] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.pitchId, pitchId)).limit(1);
     const [req] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId!));
-    await db.update(footageRequestsTable).set({ status: "ready", videoId: `vid-${tag}` }).where(eq(footageRequestsTable.id, req.id));
+    await db.update(footageRequestsTable).set({ status: "ready", videoId }).where(eq(footageRequestsTable.id, req.id));
     await request(app).get(`/api/kits/setups/${setup.id}`).set(auth(coachId)).expect(200).expect((r) => expect(r.body.setup.status).toBe("measuring"));
 
     await request(app).get("/api/worker/kit-setups/pending").expect(401);
@@ -276,8 +280,28 @@ describe("portable cameras", () => {
     // A recording made in the set-up's window doesn't read a model nobody has approved.
     const [recording] = await db.insert(recordingsTable).values({
       fieldId: req.fieldId, court: "cam9", date: req.startLocal.slice(0, 10), timeSlot: req.startLocal.slice(11, 16),
-      duration: "10:00", videoUrl: `https://cdn.test/vid-${tag}/playlist.m3u8`, isVisible: false,
+      duration: "10:00", videoUrl: `https://cdn.test/${videoId}/playlist.m3u8`, isVisible: false,
     } as typeof recordingsTable.$inferInsert).returning({ id: recordingsTable.id });
+    await db.insert(analysisJobsTable).values({
+      recordingId: recording.id,
+      status: "running",
+    });
+    await db.insert(analysisJobsTable).values({
+      recordingId: recording.id,
+      status: "queued",
+    });
+    expect(await kitRoleForRecording(recording.id, { id: coachId, isAdmin: false })).toBe("use");
+    expect(await kitRoleForRecording(recording.id, { id: ownerId, isAdmin: false })).toBe("manage");
+    expect(await kitRoleForRecording(recording.id, { id: strangerId, isAdmin: false })).toBeNull();
+    const storageFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("#EXTM3U\n", { status: 200 }));
+    await request(app).get(`/api/recordings/${recording.id}`).set(auth(coachId)).expect(200)
+      .expect((r) => expect(r.body.videoUrl).toBe(`https://replayjo.b-cdn.net/vod/${videoId}/play.m3u8`));
+    expect(storageFetch).toHaveBeenCalledOnce();
+    storageFetch.mockRestore();
+    await request(app).get(`/api/recordings/${recording.id}`).set(auth(strangerId)).expect(404);
+    await request(app).get(`/api/kits/setups/${setup.id}`).set(auth(coachId)).expect(200).expect((r) => {
+      expect(r.body.setup).toMatchObject({ recordingId: recording.id, analysisStatus: "queued" });
+    });
     expect((await cameraForRecording(recording.id)).pitchModel).toBeNull();
 
     // Coaches can't approve; the owner uses the saved size, and the recording reads it.
@@ -292,6 +316,100 @@ describe("portable cameras", () => {
     expect(manage.body.canAdd).toBe(true);
     expect(manage.body.canAddReplayCamera).toBe(false);
     expect(manage.body.setups.length).toBeGreaterThanOrEqual(2);
+    expect(manage.body.setups.find((item: { id: number }) => item.id === setup.id)).toMatchObject({
+      recordingId: recording.id,
+      analysisStatus: "queued",
+    });
     await request(app).get(`/api/kits/manage?academyId=${academyId}`).set(auth(coachId)).expect(403);
+
+    const [newAcademy] = await db.insert(academiesTable).values({
+      name: `Moved kit academy ${tag}`,
+      fieldId: req.fieldId,
+    }).returning({ id: academiesTable.id });
+    await db.insert(academyMembersTable).values({ userId: strangerId, academyId: newAcademy.id, role: "owner" });
+    const videoIdB = "f1234567-1234-4234-8234-123456789abc";
+    const [kitB] = await db.insert(cameraKitsTable).values({
+      academyId: newAcademy.id,
+      fieldId: req.fieldId,
+      name: `Kit B ${tag}`,
+      cameraId: "camera8",
+      token: `kit-b-${tag}`,
+    }).returning({ id: cameraKitsTable.id });
+    const [requestB] = await db.insert(footageRequestsTable).values({
+      fieldId: req.fieldId,
+      academyId: newAcademy.id,
+      cameraId: "camera8",
+      requestedBy: strangerId,
+      startLocal: req.startLocal,
+      endLocal: req.endLocal,
+      requestedSeconds: 600,
+      status: "ready",
+      videoId: videoIdB.replace(/-/g, "").toUpperCase(),
+    }).returning({ id: footageRequestsTable.id });
+    await db.insert(cameraSetupsTable).values({
+      kitId: kitB.id,
+      academyId: newAcademy.id,
+      mastHeightM: 4,
+      kind: "match",
+      footageRequestId: requestB.id,
+    });
+    const [recordingB] = await db.insert(recordingsTable).values({
+      fieldId: req.fieldId,
+      court: "camera8",
+      date: req.startLocal.slice(0, 10),
+      timeSlot: req.startLocal.slice(11, 16),
+      duration: "10:00",
+      videoUrl: `https://cdn.test/${videoIdB}/playlist.m3u8`,
+      isVisible: false,
+    }).returning({ id: recordingsTable.id });
+
+    // A member of kit A's academy cannot access kit B's hidden recording.
+    expect(await kitRoleForRecording(recordingB.id, { id: ownerId, isAdmin: false })).toBeNull();
+    await request(app).get(`/api/recordings/${recordingB.id}`).set(auth(ownerId)).expect(404);
+    expect(await kitRoleForRecording(recordingB.id, { id: strangerId, isAdmin: false })).toBe("manage");
+    const fetchNewAcademyRecording = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("#EXTM3U\n", { status: 200 }));
+    await request(app).get(`/api/recordings/${recordingB.id}`).set(auth(strangerId)).expect(200);
+    expect(fetchNewAcademyRecording).toHaveBeenCalledOnce();
+    fetchNewAcademyRecording.mockRestore();
+
+    // Moving kit A does not move the access boundary for its existing setup.
+    await db.update(cameraKitsTable).set({ academyId: newAcademy.id }).where(eq(cameraKitsTable.id, kitId));
+    expect(await kitRoleForRecording(recording.id, { id: ownerId, isAdmin: false })).toBe("manage");
+    expect(await kitRoleForRecording(recording.id, { id: strangerId, isAdmin: false })).toBeNull();
+    await request(app).get(`/api/recordings/${recording.id}`).set(auth(ownerId)).expect(200);
+    await request(app).get(`/api/recordings/${recording.id}`).set(auth(strangerId)).expect(404);
+
+    // A blank footage videoId must never grant access to another recording.
+    const [emptyRequest] = await db.insert(footageRequestsTable).values({
+      fieldId: req.fieldId,
+      academyId: newAcademy.id,
+      cameraId: "camera9",
+      requestedBy: strangerId,
+      startLocal: req.startLocal,
+      endLocal: req.endLocal,
+      requestedSeconds: 600,
+      status: "ready",
+      videoId: "",
+    }).returning({ id: footageRequestsTable.id });
+    await db.insert(cameraSetupsTable).values({
+      kitId,
+      academyId: newAcademy.id,
+      mastHeightM: 4,
+      kind: "match",
+      footageRequestId: emptyRequest.id,
+    });
+    const unrelatedVideoId = "c1234567-1234-4234-8234-123456789abc";
+    const [unrelatedRecording] = await db.insert(recordingsTable).values({
+      fieldId: req.fieldId,
+      court: "camera9",
+      date: req.startLocal.slice(0, 10),
+      timeSlot: req.startLocal.slice(11, 16),
+      duration: "10:00",
+      videoUrl: `https://cdn.test/${unrelatedVideoId}/playlist.m3u8`,
+      isVisible: false,
+    }).returning({ id: recordingsTable.id });
+    expect(await kitRoleForRecording(unrelatedRecording.id, { id: strangerId, isAdmin: false })).toBeNull();
+    await request(app).get(`/api/recordings/${unrelatedRecording.id}`).set(auth(strangerId)).expect(404);
   });
 });

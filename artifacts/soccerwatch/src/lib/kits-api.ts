@@ -59,6 +59,8 @@ export type KitSetup = {
   startLocal: string | null;
   endLocal: string | null;
   footage: { id: number; status: string; progress: number; message: string | null; videoId: string | null } | null;
+  recordingId: number | null;
+  analysisStatus: string | null;
   calibration: KitCalibration | null;
   measuredLengthM: number | null;
   measuredWidthM: number | null;
@@ -69,6 +71,15 @@ export type KitSetup = {
   wifiSsid: string | null;
   wifiPassword: string | null;
   localUrl: string | null;
+};
+
+export type KitRecordingPlayback = {
+  id: number;
+  fieldId: number;
+  date: string;
+  timeSlot: string;
+  videoUrl: string | null;
+  fieldName: string | null;
 };
 
 export type KitStatus = { online: boolean; reason?: "unsupported" | "offline" | "unreachable" | "cloud"; ssid?: string | null; signal?: number | null; battery?: number | null };
@@ -130,6 +141,15 @@ export function useKitSetup(setupId: number | null, poll = false) {
     queryFn: () => venueCall<{ setup: KitSetup; role: "manage" | "use" }>(`/kits/setups/${setupId}`),
     enabled: setupId != null,
     refetchInterval: poll ? 15_000 : false,
+  });
+}
+
+export function useKitRecordingPlayback(recordingId: number | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["kits", "recording-playback", recordingId],
+    queryFn: () => venueCall<KitRecordingPlayback>(`/recordings/${recordingId}`),
+    enabled: recordingId != null && enabled,
+    retry: false,
   });
 }
 

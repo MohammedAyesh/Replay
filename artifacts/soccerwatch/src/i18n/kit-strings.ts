@@ -122,6 +122,11 @@ const en = {
     approved: (l: number, w: number) => `Pitch confirmed: ${l} × ${w} m.`,
     failed: "The recording didn't come through.",
     cancelled: "Cancelled.",
+    watchGame: "Watch the game",
+    findMe: "Find me in this game",
+    analysing: "Analysing the game: players and stats appear when it's done",
+    watchLoading: "Loading the recording…",
+    watchError: "This recording could not be opened. Please try again.",
     newSetup: "Set up again",
   },
   watch: {
@@ -415,6 +420,11 @@ const ar: KitStrings = {
     approved: (l, w) => `تأكّد مقاس الملعب: ${l} × ${w} م.`,
     failed: "التسجيل ما وصل.",
     cancelled: "انلغى.",
+    watchGame: "شاهد المباراة",
+    findMe: "ابحث عني في هذه المباراة",
+    analysing: "جارٍ تحليل المباراة: ستظهر بيانات اللاعبين والإحصاءات عند اكتماله.",
+    watchLoading: "جارٍ تحميل التسجيل…",
+    watchError: "تعذّر فتح هذا التسجيل. يُرجى المحاولة مرة أخرى.",
     newSetup: "ركّب من جديد",
   },
   watch: {

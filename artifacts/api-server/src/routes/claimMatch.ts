@@ -94,6 +94,7 @@ import {
   writeClaimSegment,
 } from "../lib/claimMatchStorage";
 import { isRecordingVisible } from "../lib/recordingVisibility";
+import { kitRoleForRecording } from "../lib/cameraKits";
 import {
   normaliseOffPitchSpans,
   subtractSpans,
@@ -1203,6 +1204,11 @@ async function getVisibleRecordingBundle(recordingId: number) {
   return row;
 }
 
+async function hasKitRoleForRecording(req: Parameters<typeof getLocalUserId>[0], recordingId: number): Promise<boolean> {
+  const userId = await getLocalUserId(req);
+  return userId != null && (await kitRoleForRecording(recordingId, { id: userId, isAdmin: false })) != null;
+}
+
 /**
  * Write-path access. Deliberately the mirror image of
  * getClaimMatchBundleForRequest below.
@@ -1233,7 +1239,7 @@ export async function getClaimMatchWritableBundle(
     return { row: null, status: 404 as const, error: "Recording or tracking bundle not found" };
   }
   if (await requireAdmin(req)) return { row, status: null, error: null };
-  if (!(await isRecordingVisible(row.recording))) {
+  if (!(await isRecordingVisible(row.recording)) && !(await hasKitRoleForRecording(req, recordingId))) {
     return { row: null, status: 403 as const, error: "Recording is not visible to players yet" };
   }
   return { row, status: null, error: null };
@@ -1257,7 +1263,7 @@ async function getClaimMatchBundleForRequest(
   // Admins use this read path to validate a bundle before player visibility is
   // enabled. Ordinary account users remain subject to the recording schedule.
   if (await requireAdmin(req)) return { row, error: null, code: null };
-  if (!(await isRecordingVisible(row.recording))) {
+  if (!(await isRecordingVisible(row.recording)) && !(await hasKitRoleForRecording(req, recordingId))) {
     return {
       row,
       error: "Recording is not visible to players yet",

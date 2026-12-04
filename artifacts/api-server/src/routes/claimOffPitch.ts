@@ -11,6 +11,7 @@ import {
 } from "@workspace/db";
 import { getLocalAccountUserId, unauthenticatedResponse } from "../lib/clerkUserBridge";
 import { isRecordingVisible } from "../lib/recordingVisibility";
+import { kitRoleForRecording } from "../lib/cameraKits";
 import { invalidateMatchStatsCacheForRecording } from "../lib/matchStatsCache";
 import { queueMatchStatsCacheForRecording } from "../lib/matchStatsCacheJobs";
 
@@ -175,13 +176,17 @@ async function requireAccountUser(req: Parameters<typeof getLocalAccountUserId>[
   return user && !user.isGuest ? user.id : null;
 }
 
-async function getVisibleBundle(recordingId: number) {
+async function getVisibleBundle(recordingId: number, userId: number) {
   const [row] = await db
     .select({ recording: recordingsTable, bundle: recordingTrackingBundlesTable })
     .from(recordingsTable)
     .leftJoin(recordingTrackingBundlesTable, eq(recordingTrackingBundlesTable.recordingId, recordingsTable.id))
     .where(eq(recordingsTable.id, recordingId));
-  if (!row || !row.bundle || !(await isRecordingVisible(row.recording))) return null;
+  if (!row || !row.bundle) return null;
+  if (
+    !(await isRecordingVisible(row.recording))
+    && (await kitRoleForRecording(recordingId, { id: userId, isAdmin: false })) == null
+  ) return null;
   return row;
 }
 
@@ -207,7 +212,7 @@ router.post("/recordings/:id/claim-match/off-pitch", async (req, res): Promise<v
     res.status(400).json({ error: body.success ? "Invalid recording id" : body.error.message });
     return;
   }
-  const row = await getVisibleBundle(recordingId);
+  const row = await getVisibleBundle(recordingId, userId);
   if (!row?.bundle?.manifest) {
     res.status(404).json({ error: "Recording or tracking bundle not found" });
     return;

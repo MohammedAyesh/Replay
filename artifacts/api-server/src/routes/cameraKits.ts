@@ -29,6 +29,7 @@ import {
   portableEnabled,
   reviewSetup,
   setupView,
+  setupViews,
   startSetupRecording,
   stopSetupRecording,
   syncSetup,
@@ -391,7 +392,7 @@ router.get("/kits/manage", async (req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
     kits: kits.map((k) => kitView(k, latest.get(k.id), "manage")),
-    setups: await Promise.all(synced.map((s) => setupView(s))),
+    setups: await setupViews(synced),
     canAdd: user.isAdmin || (academyId ? (await kitRole(user, { academyId })) === "manage" : false),
     canAddReplayCamera: user.isAdmin,
   });

@@ -12,7 +12,7 @@
  * it waits for the owner on the Cameras page and stats show "pitch not confirmed".
  */
 import crypto from "node:crypto";
-import { and, desc, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, like, or, sql } from "drizzle-orm";
 import {
   analysisJobsTable,
   cameraKitsTable,
@@ -28,6 +28,8 @@ import {
   type KitCalibration,
   type TrackingPitchModel,
 } from "@workspace/db";
+import { sourceVideoGuidFromUrl } from "./analysisJobs";
+import { normalizeUhdVideoGuid } from "./uhdPlayback";
 
 import { academyRolesForUser } from "./academyAccess";
 import { cancelFootageRequest, createFootageRequest, startCameraJob } from "./footageBooking";
@@ -76,6 +78,26 @@ export async function kitRole(user: KitUser, kit: Pick<CameraKit, "academyId">):
   const roles = await academyRolesForUser(user.id, kit.academyId);
   if (roles.includes("owner") || roles.includes("manager")) return "manage";
   return roles.length ? "use" : null;
+}
+
+/** The kit role attached to the setup whose footage produced this recording. */
+export async function kitRoleForRecording(recordingId: number, user: KitUser): Promise<KitRole | null> {
+  const [recording] = await db.select({ videoUrl: recordingsTable.videoUrl })
+    .from(recordingsTable).where(eq(recordingsTable.id, recordingId)).limit(1);
+  const videoGuid = normalizeUhdVideoGuid(sourceVideoGuidFromUrl(recording?.videoUrl));
+  if (!videoGuid) return null;
+  const compactGuid = videoGuid.replace(/-/g, "");
+  const [footageRequest] = await db.select({ id: footageRequestsTable.id })
+    .from(footageRequestsTable)
+    .where(inArray(sql`lower(${footageRequestsTable.videoId})`, [videoGuid, compactGuid]))
+    .limit(1);
+  if (!footageRequest) return null;
+  const [setup] = await db.select({ academyId: cameraSetupsTable.academyId })
+    .from(cameraSetupsTable)
+    .where(eq(cameraSetupsTable.footageRequestId, footageRequest.id))
+    .orderBy(desc(cameraSetupsTable.id))
+    .limit(1);
+  return setup ? kitRole(user, { academyId: setup.academyId }) : null;
 }
 
 export function newKitToken(): string {
@@ -418,10 +440,33 @@ export function kitView(kit: CameraKit, latest?: CameraSetup | null, role?: KitR
   };
 }
 
-export async function setupView(setup: CameraSetup) {
+type BatchedSetupViewData = {
+  request: FootageRequest | null;
+  recordingId: number | null;
+  analysisStatus: string | null;
+};
+
+export async function setupView(setup: CameraSetup, batched?: BatchedSetupViewData) {
   const [kit] = await db.select().from(cameraKitsTable).where(eq(cameraKitsTable.id, setup.kitId));
   const [pitch] = setup.pitchId ? await db.select().from(venuePitchesTable).where(eq(venuePitchesTable.id, setup.pitchId)) : [];
-  const [request] = setup.footageRequestId ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId)) : [];
+  const [loadedRequest] = !batched && setup.footageRequestId
+    ? await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, setup.footageRequestId))
+    : [];
+  const request = batched ? batched.request : loadedRequest ?? null;
+  let recordingId = batched?.recordingId ?? null;
+  let analysisStatus = batched?.analysisStatus ?? null;
+  if (!batched && request?.videoId) {
+    const [recording] = await db.select({ id: recordingsTable.id }).from(recordingsTable)
+      .where(like(recordingsTable.videoUrl, `%/${request.videoId}/%`))
+      .orderBy(desc(recordingsTable.id)).limit(1);
+    recordingId = recording?.id ?? null;
+    if (recording) {
+      const [analysisJob] = await db.select({ status: analysisJobsTable.status }).from(analysisJobsTable)
+        .where(eq(analysisJobsTable.recordingId, recording.id))
+        .orderBy(desc(analysisJobsTable.id)).limit(1);
+      analysisStatus = analysisJob?.status ?? null;
+    }
+  }
   const known = await knownSize(setup);
   return {
     id: setup.id,
@@ -446,6 +491,8 @@ export async function setupView(setup: CameraSetup) {
     startLocal: setup.startLocal,
     endLocal: setup.endLocal,
     footage: request ? { id: request.id, status: request.status, progress: request.progress, message: request.message, videoId: request.videoId } : null,
+    recordingId,
+    analysisStatus,
     calibration: setup.calibration ?? null,
     measuredLengthM: setup.measuredLengthM,
     measuredWidthM: setup.measuredWidthM,
@@ -458,6 +505,67 @@ export async function setupView(setup: CameraSetup) {
     wifiPassword: kit?.wifiPassword ?? null,
     localUrl: kit?.localUrl ?? null,
   };
+}
+
+/** Batch the recording and latest-job lookup used by /kits/manage. */
+export async function setupViews(setups: CameraSetup[]) {
+  if (setups.length === 0) return [];
+  const requestIds = [...new Set(setups.flatMap((setup) => setup.footageRequestId == null ? [] : [setup.footageRequestId]))];
+  const requests = requestIds.length
+    ? await db.select().from(footageRequestsTable).where(inArray(footageRequestsTable.id, requestIds))
+    : [];
+  const requestById = new Map(requests.map((request) => [request.id, request]));
+  const requestForSetup = new Map(setups.map((setup) => [
+    setup.id,
+    setup.footageRequestId == null ? null : requestById.get(setup.footageRequestId) ?? null,
+  ]));
+
+  const eligibleRequests = requests.filter((request) =>
+    (request.status === "ready" || request.status === "partial") && Boolean(request.videoId),
+  );
+  const guidByRequestId = new Map<number, string>();
+  const searchGuids = new Set<string>();
+  for (const request of eligibleRequests) {
+    const guid = normalizeUhdVideoGuid(request.videoId);
+    if (!guid) continue;
+    guidByRequestId.set(request.id, guid);
+    searchGuids.add(guid);
+    searchGuids.add(guid.replace(/-/g, ""));
+  }
+
+  const recordingConditions = [...searchGuids].map((guid) => ilike(recordingsTable.videoUrl, `%/${guid}/%`));
+  const recordings = recordingConditions.length
+    ? await db.select({ id: recordingsTable.id, videoUrl: recordingsTable.videoUrl }).from(recordingsTable)
+      .where(or(...recordingConditions))
+      .orderBy(desc(recordingsTable.id))
+    : [];
+  const newestRecordingByGuid = new Map<string, number>();
+  for (const recording of recordings) {
+    const guid = normalizeUhdVideoGuid(sourceVideoGuidFromUrl(recording.videoUrl));
+    if (guid && !newestRecordingByGuid.has(guid)) newestRecordingByGuid.set(guid, recording.id);
+  }
+
+  const recordingIds = [...new Set(newestRecordingByGuid.values())];
+  const newestJobs = recordingIds.length
+    ? await db.selectDistinctOn([analysisJobsTable.recordingId], {
+      recordingId: analysisJobsTable.recordingId,
+      status: analysisJobsTable.status,
+    }).from(analysisJobsTable)
+      .where(inArray(analysisJobsTable.recordingId, recordingIds))
+      .orderBy(analysisJobsTable.recordingId, desc(analysisJobsTable.id))
+    : [];
+  const jobStatusByRecordingId = new Map(newestJobs.map((job) => [job.recordingId, job.status]));
+
+  return Promise.all(setups.map((setup) => {
+    const request = requestForSetup.get(setup.id) ?? null;
+    const guid = request ? guidByRequestId.get(request.id) : undefined;
+    const recordingId = guid ? newestRecordingByGuid.get(guid) ?? null : null;
+    return setupView(setup, {
+      request,
+      recordingId,
+      analysisStatus: recordingId == null ? null : jobStatusByRecordingId.get(recordingId) ?? null,
+    });
+  }));
 }
 
 // ─── Worker (vps1 autocal) ───────────────────────────────────────────────────

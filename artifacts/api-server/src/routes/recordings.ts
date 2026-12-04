@@ -47,6 +47,7 @@ import { courtFromCamera, liveAnalysisEnabled } from "../lib/liveAnalysis";
 import { durationToSeconds } from "../lib/analysisJobs";
 import { ensureRoomForRequest, randomToken } from "../lib/matchRooms";
 import { loadCommerce } from "../lib/commerce";
+import { kitRoleForRecording } from "../lib/cameraKits";
 import {
   hasStoragePlaylist,
   isStreamlessStorageVideoUrl,
@@ -876,7 +877,12 @@ router.get("/recordings/:id", async (req, res): Promise<void> => {
     return;
   }
   const context = await createPublicFootageContext(req, [field.id]);
-  if (!isPublicRecordingInContext(recording, field, context)) {
+  const publicAccess = isPublicRecordingInContext(recording, field, context);
+  const userId = await getLocalUserId(req);
+  const privateKitAccess = !publicAccess && userId != null
+    && (context.isAdmin
+      || (await kitRoleForRecording(recording.id, { id: userId, isAdmin: false })) != null);
+  if (!publicAccess && !privateKitAccess) {
     res.status(404).json({ error: "Recording not found" });
     return;
   }

@@ -6,6 +6,7 @@ import {
   academySessionsTable,
   analysisJobsTable,
   cameraKitsTable,
+  cameraSetupsTable,
   db,
   fieldsTable,
   footageRequestsTable,
@@ -38,6 +39,10 @@ const GUID_TRAINING = "4f4e4d4c-4b4a-4948-8746-454443424140";
 const GUID_ACADEMY_MATCH = "5f5e5d5c-5b5a-4958-8756-555453525150";
 const GUID_STREAMLESS = "6f6e5d4c-3b2a-4968-8766-656463626160";
 const GUID_ADOPTED = "7f7e6d5c-4b3a-4978-8776-757463626160";
+const GUID_KIT_MATCH = "8f8e7d6c-5b4a-4988-8786-858473626160";
+const GUID_KIT_TRAINING = "9f9e8d7c-6b5a-4998-8796-959483726160";
+const GUID_KIT_SESSION = "afae9d8c-7b6a-40a8-80a6-a5a493827160";
+const GUID_ACADEMY_NO_SESSION = "bfae9d8c-7b6a-40a8-80a6-b5a493827160";
 let userId: number;
 let adminId: number;
 let fieldId: number;
@@ -202,7 +207,7 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
-  for (const guid of [GUID_ON, GUID_OFF, GUID_TRAINING, GUID_ACADEMY_MATCH, GUID_STREAMLESS, GUID_ADOPTED]) {
+  for (const guid of [GUID_ON, GUID_OFF, GUID_TRAINING, GUID_ACADEMY_MATCH, GUID_STREAMLESS, GUID_ADOPTED, GUID_KIT_MATCH, GUID_KIT_TRAINING, GUID_KIT_SESSION, GUID_ACADEMY_NO_SESSION]) {
     const { recs } = await jobsFor(guid);
     if (recs.length) {
       await db.delete(analysisJobsTable).where(inArray(analysisJobsTable.recordingId, recs.map((r) => r.id)));
@@ -286,6 +291,50 @@ describe("analysing bookings during the match", () => {
     const matchJobs = (await jobsFor(GUID_ACADEMY_MATCH)).jobs;
     expect(matchJobs).toHaveLength(1);
     expect(matchJobs[0].params).not.toHaveProperty("training");
+  });
+
+  it("uses portable setup kind before the generic academy training rule", async () => {
+    await setLive(true);
+    const [kit] = await db.insert(cameraKitsTable).values({
+      academyId,
+      name: `Training mode kit ${TAG}`,
+      cameraId: "cam1",
+      fieldId,
+      token: `training-mode-kit-${TAG}`,
+    }).returning({ id: cameraKitsTable.id });
+    kitIds.push(kit.id);
+
+    const cases = [
+      { kind: "match", guid: GUID_KIT_MATCH, training: false },
+      { kind: "training", guid: GUID_KIT_TRAINING, training: true },
+      { kind: "session", guid: GUID_KIT_SESSION, training: true },
+    ] as const;
+    for (const item of cases) {
+      const row = await booking(`kit-${item.kind}-${TAG}`, "recording", true);
+      await db.insert(cameraSetupsTable).values({
+        kitId: kit.id,
+        academyId,
+        mastHeightM: 4,
+        kind: item.kind,
+        footageRequestId: row.id,
+      });
+      videoForJob.set(row.vpsJobId!, item.guid);
+      await refreshOwnerRequest(row, "cam1");
+      const jobs = (await jobsFor(item.guid)).jobs;
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0].params.training === true).toBe(item.training);
+    }
+
+    // Academy requests that are not associated with a kit setup keep the
+    // established no-session behavior: training mode.
+    const ordinary = await booking(`academy-no-session-${TAG}`, "recording", true);
+    videoForJob.set(ordinary.vpsJobId!, GUID_ACADEMY_NO_SESSION);
+    await refreshOwnerRequest(ordinary, "cam1");
+    const ordinaryJobs = (await jobsFor(GUID_ACADEMY_NO_SESSION)).jobs;
+    expect(ordinaryJobs).toHaveLength(1);
+    expect(ordinaryJobs[0].params).toMatchObject({ training: true });
+    await db.delete(cameraKitsTable).where(eq(cameraKitsTable.id, kit.id));
+    kitIds = kitIds.filter((id) => id !== kit.id);
   });
 
   it("reuses and links an existing succeeded analysis during automatic recovery", async () => {

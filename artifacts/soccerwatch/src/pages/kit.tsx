@@ -7,6 +7,7 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { KitLivePreview } from "@/components/KitLivePreview";
+import { KitRecordingPlayerButton } from "@/components/KitRecordingPlayerButton";
 import { useKitCopy } from "@/i18n/kit-strings";
 import { cn } from "@/lib/utils";
 import {
@@ -748,6 +749,23 @@ function AfterStep({ setup }: { setup: KitSetup }) {
         <span className="text-sm font-semibold">{line}</span>
       </div>
       {setup.footage && setup.status === "recording" && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-raised"><div className="h-full rounded-full bg-turf" style={{ width: `${Math.max(4, setup.footage.progress)}%` }} /></div>}
+      {setup.recordingId != null && (
+        <div className="mt-4 space-y-2">
+          <KitRecordingPlayerButton
+            recordingId={setup.recordingId}
+            videoId={setup.footage?.videoId ?? null}
+            title={setup.title || `${setup.pitchName ?? ""} · ${setup.startLocal ?? ""}`}
+            academyId={setup.academyId}
+          />
+          {setup.analysisStatus === "succeeded" ? (
+            <Link href={`/find/${setup.recordingId}`} className="flex min-h-11 w-full items-center justify-center rounded-xl border border-line bg-raised px-4 text-sm font-semibold text-text">
+              {c.after.findMe}
+            </Link>
+          ) : ["queued", "claimed", "running"].includes(setup.analysisStatus ?? "") ? (
+            <p className="text-center text-xs leading-5 text-muted-text">{c.after.analysing}</p>
+          ) : null}
+        </div>
+      )}
       {setup.localUrl && <Link href={`/kit/s/${setup.id}/watch`} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-line bg-raised text-[15px] font-semibold">{c.live.watch}</Link>}
       <Link href="/kit" className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-floodlight text-base font-bold text-void">{c.after.newSetup}</Link>
     </Page>
