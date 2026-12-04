@@ -497,9 +497,6 @@ export async function cancelBooking(venue: Venue, booking: VenueBooking, reason:
   const by = options.by ?? (options.lapsed ? "system" : "field");
   const quote = cancelQuote(bookingPolicy(venue, booking), moneyOf(booking), by === "player" ? "player" : "field");
   if (!quote.allowed) throw new VenueError(`Too close to kick-off to cancel online (less than ${bookingPolicy(venue, booking).cancelHours} hours). Message the field.`, 409, "too_late");
-  // The camera is given back first: when it can't be, nothing changes (a VenueError
-  // says so), instead of a cancelled booking whose recording still runs and is billed.
-  await releaseFootage(booking);
   const [row] = await db.update(venueBookingsTable).set({
     status: "cancelled",
     cancelledAt: new Date(),
@@ -512,6 +509,7 @@ export async function cancelBooking(venue: Venue, booking: VenueBooking, reason:
     updatedAt: new Date(),
   }).where(and(eq(venueBookingsTable.id, booking.id), ne(venueBookingsTable.status, "cancelled"))).returning();
   if (!row) return (await getBooking(venue.id, booking.id))!;
+  await releaseFootage(row, "cancelled").catch((error) => logger.warn({ bookingId: row.id, error: (error as Error).message }, "Cancelling the camera failed"));
   if (options.notify !== false) await notify(venue, row.id, options.lapsed ? "expired" : "cancelled");
   return row;
 }
@@ -542,15 +540,13 @@ export async function moveBooking(venue: Venue, booking: VenueBooking, next: { p
       inArray(venueBookingsTable.status, [...BLOCKING_STATUSES]), lt(venueBookingsTable.startsAt, endsAt), gt(venueBookingsTable.endsAt, startsAt),
     ));
     if (clash.some((c) => c.status !== "held" || !c.holdExpiresAt || c.holdExpiresAt.getTime() > Date.now())) return null;
-    // The old time's camera is given back before the move is saved: when it can't
-    // be, the VenueError rolls the move back and nothing changes.
-    if (timeChanged && booking.status === "confirmed") await releaseFootage(booking);
     const [updated] = await tx.update(venueBookingsTable).set({ pitchId, startLocal, endLocal, startsAt, endsAt, amountFils, remindedAt: timeChanged ? null : booking.remindedAt, updatedAt: new Date() })
       .where(eq(venueBookingsTable.id, booking.id)).returning();
     return updated;
   });
   if (!row) throw new VenueError("Someone already booked that time", 409, "taken");
   if (timeChanged && row.status === "confirmed") {
+    await releaseFootage(booking, "moved").catch((error) => logger.warn({ bookingId: row.id, error: (error as Error).message }, "Cancelling the camera failed"));
     await db.update(venueBookingsTable).set({ footageRequestId: null, footageNote: null }).where(eq(venueBookingsTable.id, row.id));
     await bookFootage(venue, { ...row, footageRequestId: null }).catch(() => undefined);
   }
@@ -687,7 +683,13 @@ export async function bookFootage(venue: Venue, booking: VenueBooking): Promise<
   await startCameraJob(created, cameraId, { pan: false });
 }
 
-async function releaseFootage(booking: VenueBooking): Promise<void> {
+/**
+ * Give back the camera booked for a pitch booking that was cancelled or moved. When
+ * vps1 can't cancel the camera job, the booking change still stands (it never waits
+ * on vps1) and the stray footage request is made free (rateFils 0, amountFils 0),
+ * so it is never charged even if vps1 records and delivers it later.
+ */
+async function releaseFootage(booking: VenueBooking, change: "cancelled" | "moved"): Promise<void> {
   if (!booking.footageRequestId) return;
   const others = await db.select({ id: venueBookingsTable.id }).from(venueBookingsTable).where(and(
     eq(venueBookingsTable.footageRequestId, booking.footageRequestId), ne(venueBookingsTable.id, booking.id), ne(venueBookingsTable.status, "cancelled"),
@@ -702,8 +704,13 @@ async function releaseFootage(booking: VenueBooking): Promise<void> {
   // One that started recording in the meantime is kept, like any recording already rolling.
   const [after] = await db.select({ status: footageRequestsTable.status }).from(footageRequestsTable).where(eq(footageRequestsTable.id, footage.id));
   if (after && after.status !== "scheduled" && after.status !== "queued") return;
-  logger.warn({ bookingId: booking.id, footageRequestId: footage.id, error: result.error }, "Cancelling the camera failed");
-  throw new VenueError(`The camera booked for this time couldn't be cancelled (${result.error}), so nothing was changed. Try again in a minute.`, 502, "camera");
+  logger.warn({ bookingId: booking.id, footageRequestId: footage.id, error: result.error }, "Cancelling the camera failed; its recording is made free");
+  await db.update(footageRequestsTable).set({
+    rateFils: 0,
+    amountFils: 0,
+    message: `The pitch booking was ${change}; the camera booking couldn't be cancelled, so this recording isn't charged`,
+    updatedAt: new Date(),
+  }).where(eq(footageRequestsTable.id, footage.id));
 }
 
 // ─── Card links ──────────────────────────────────────────────────────────────
