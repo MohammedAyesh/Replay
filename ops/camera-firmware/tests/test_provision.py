@@ -109,6 +109,7 @@ class FakeVps(pv.Vps):
     def add_alias(self, cam, n, password):
         if self.dry:
             return super().add_alias(cam, n, password)
+        self.alias_password = password
         t = (self.read(self.ALIASES) or "") + '\n[cameras.%s]\nhost = "127.0.0.1:%d"\nuser = "admin"\n' % (
             cam, pv.base(n) + 9)
         self._write_file(self.ALIASES, t, 0o600)
@@ -116,7 +117,7 @@ class FakeVps(pv.Vps):
     def listening(self, port):
         n = (port - 20000) // 100
         st = self.shell.state()
-        return (self.link_ok and st["camn"] == str(n) and self.authorized_pub("cam%d" % n) == st["pub"]
+        return (self.link_ok and not self.cam_obj.is_down() and st["camn"] == str(n) and self.authorized_pub("cam%d" % n) == st["pub"]
                 and (self.shell.kicked or int(st["keeperline"]) > 0))
 
     def link_target(self, n):
@@ -166,7 +167,7 @@ class TestProvision(unittest.TestCase):
         w("etc/replay/kitpass/cam10.json", json.dumps({"password": "x"}))
         w("etc/ssh/ssh_host_ed25519_key.pub", HOSTKEY + " root@vps1\n")
 
-    def make(self, dry=False, hv=NT17, device=None, hook=True, link_number=None, **camkw):
+    def make(self, dry=False, hv=NT17, device=None, hook=True, link_number=None, man=None, wifi_wait_s=3, **camkw):
         self.cam = getattr(self, "cam", None) or FakeCam(hv, self.man["boards"][hv]["base_firmver"], replay=True,
                                                           password=PW, **camkw)
         self.addCleanup(self.cam.close)
@@ -175,15 +176,15 @@ class TestProvision(unittest.TestCase):
         self.vps = FakeVps(self.root, self.cam, self.shell, dry=dry)
         self.buf = io.StringIO()
         t = fw.Target.from_host(self.cam.url, ssh_port=self.cam.ssh_port)
-        p = pv.Provision(t, self.shell, self.vps, PW, self.man, dry=dry, link_number=link_number,
-                         out=lambda s: self.buf.write(s + "\n"), link_wait_s=0.5, poll=0.05)
+        p = pv.Provision(t, self.shell, self.vps, PW, man or self.man, dry=dry, link_number=link_number,
+                         out=lambda s: self.buf.write(s + "\n"), link_wait_s=0.5, poll=0.05, wifi_wait_s=wifi_wait_s)
         return p
 
     def status(self, p, step):
         return [s for (n, s, _m) in p.report if n == step]
 
     def test_full_apply_then_idempotent(self):
-        p = self.make()
+        p = self.make(wifi_drop_s=0.4)
         self.assertTrue(p.run(), self.buf.getvalue())
         self.assertEqual(p.n, 11)                                   # 1,3 camtun; 1-3 aliases; 10 kits -> 11
         kp_path = os.path.join(self.root, "etc/replay/kitpass/cam11.json")
@@ -203,6 +204,16 @@ class TestProvision(unittest.TestCase):
         self.assertEqual(self.cam.wifi["ssid"], "Replay-TUID01")
         self.assertEqual(self.cam.wifi["password"], kp["wifi"]["password"])
         self.assertEqual(self.cam.wifi["freq"], 1)                  # read-modify-write kept the other fields
+        # the camera's own admin password: set on the camera, kept only in kitpass, used for the alias
+        self.assertEqual(len(kp["password"]), 20)
+        self.assertNotEqual(kp["password"], PW)
+        self.assertEqual(self.cam.password, kp["password"])
+        self.assertEqual(self.vps.alias_password, kp["password"])
+        with open(kp_path) as f:
+            self.assertNotIn(PW, f.read())
+        self.assertEqual(self.status(p, "wifi")[-1], "done")
+        self.assertEqual(self.status(p, "sticker"), ["ok"])
+        self.assertIn('"wifiVerified": true', self.buf.getvalue())
         out = self.buf.getvalue()
         self.assertIn("/kit?k=%s" % kp["claimToken"], out)
         self.assertNotIn(PW, out)
@@ -212,7 +223,7 @@ class TestProvision(unittest.TestCase):
         p2 = self.make()
         self.assertTrue(p2.run(), self.buf.getvalue())
         self.assertEqual((tree_digest(self.root), self.shell.writes, self.cam.http_writes), (before, writes, http))
-        for step in ("reserve", "camera-files", "camera-key", "camera-keeper", "vps-camtun", "autoupgrade",
+        for step in ("reserve", "camera-files", "camera-key", "camera-keeper", "admin-password", "vps-camtun", "autoupgrade",
                      "link-up", "vps-alias", "vps-kits", "wifi"):
             self.assertEqual(self.status(p2, step), ["done"], step)
         self.assertIn("/kit?k=%s" % kp["claimToken"], self.buf.getvalue())   # same token on the sticker
@@ -327,6 +338,44 @@ class TestProvision(unittest.TestCase):
         self.assertEqual(p.report[-1][0], "vps-alias")
         self.assertEqual(self.vps.alias_host("cam14"), "10.0.0.5:9000")
         self.assertNotIn("cam14", rjson(os.path.join(self.root, "etc/replay/kits.json")))
+
+
+    def test_wifi_refusal_fails_the_step_and_prints_no_sticker(self):
+        p = self.make(setwifi_refuse=True)
+        self.assertFalse(p.run())
+        self.assertEqual(p.report[-1][:2], ("wifi", "STOP"))
+        self.assertIn("refused SetWifi", p.report[-1][2])
+        self.assertNotIn("sticker", [n for (n, _s, _m) in p.report])
+
+    def test_wifi_not_seen_on_new_network_marks_sticker_unverified(self):
+        p = self.make(wifi_wait_s=0.5)                     # the fake keeps answering: never seen leaving
+        self.assertTrue(p.run(), self.buf.getvalue())
+        self.assertEqual(self.status(p, "wifi")[-1], "unverified")
+        self.assertEqual(self.status(p, "sticker"), ["UNVERIFIED"])
+        self.assertIn('"wifiVerified": false', self.buf.getvalue())
+        self.assertIn("set, not yet verified", self.buf.getvalue())
+
+    def test_protected_uid_refused_before_any_write_even_without_camn(self):
+        before = tree_digest(self.root)
+        p = self.make(uid="9527000LG5VXLIM6")              # cam3's UID on a bench port, no tun.conf
+        self.assertFalse(p.run())
+        self.assertEqual(p.report[-1][0], "preflight")
+        self.assertIn("cam3", p.report[-1][2])
+        self.assertEqual((tree_digest(self.root), self.shell.writes, self.cam.http_writes), (before, 0, []))
+
+    def test_cam1_uid_refused_even_inside_its_read_window(self):
+        man = json.loads(json.dumps(self.man))
+        man["protected_cameras"]["cam1"]["amman_windows"] = ["00:00-24:00"]
+        p = self.make(hv=NT17, uid="9527000IO6BZ1XD0", man=man)
+        self.assertFalse(p.run())
+        self.assertIn("cam1: never flashed or written", p.report[-1][2])
+        self.assertEqual((self.shell.writes, self.cam.http_writes), (0, []))
+
+    def test_modify_user_refused_stops_and_keeps_bench_password(self):
+        p = self.make(modify_refuse=True)
+        self.assertFalse(p.run())
+        self.assertEqual(p.report[-1][0], "admin-password")
+        self.assertEqual(self.cam.password, PW)
 
 
 if __name__ == "__main__":

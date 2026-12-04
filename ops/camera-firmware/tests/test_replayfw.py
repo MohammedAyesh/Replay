@@ -117,10 +117,51 @@ class TestProtected(Base):
             fw.check_protected(self.real, t, "flash", now_utc=utc(2026, 12, 4, 0, 30))
 
     def test_cam2_blocked(self):
-        with self.assertRaisesRegex(fw.Refused, "blocked"):
+        with self.assertRaisesRegex(fw.Refused, "never contacted"):
             fw.check_protected(self.real, fw.Target.from_link(2), "read")
-        with self.assertRaisesRegex(fw.Refused, "blocked"):
+        with self.assertRaisesRegex(fw.Refused, "never contacted"):
             fw.check_protected(self.real, fw.Target.from_host("http://192.168.66.102"), "read")
+
+    def test_cam3_address_read_only(self):
+        for t in (fw.Target.from_link(3), fw.Target.from_host("http://192.168.66.103")):
+            fw.check_protected(self.real, t, "read")
+            with self.assertRaisesRegex(fw.Refused, "cam3: never flashed or written"):
+                fw.check_protected(self.real, t, "flash")
+
+    def test_cam3_by_identity_on_any_address(self):
+        c = self.cam(NT17, uid="9527000LG5VXLIM6")          # cam3's UID, on an unprotected port
+        d = fw.detect(self.target(c), "pw", self.real)       # reading is allowed
+        self.assertEqual(d["uid"], "9527000LG5VXLIM6")
+        with self.assertRaisesRegex(fw.Refused, r"UID 9527000LG5VXLIM6. is cam3"):
+            fw.plan(d, self.real)
+        with self.assertRaisesRegex(fw.Refused, "cam3"):
+            fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, **FAST)
+        self.assertEqual(c.prepare_calls, 0)
+
+    def test_cam3_by_serial(self):
+        c = self.cam(NT17, uid="9527000SOMEOTHER", serial="272870403932160")
+        with self.assertRaisesRegex(fw.Refused, "serial 272870403932160"):
+            fw.plan(fw.detect(self.target(c), "pw", self.real), self.real)
+
+    def test_cam1_by_identity_reads_only_in_gaps(self):
+        c = self.cam(NT15, uid="9527000IO6BZ1XD0")
+        with self.assertRaisesRegex(fw.Refused, "Amman gaps"):
+            fw.detect(self.target(c), "pw", self.real, now_utc=utc(2026, 12, 4, 13, 35))
+        d = fw.detect(self.target(c), "pw", self.real, now_utc=utc(2026, 12, 4, 0, 30))
+        with self.assertRaisesRegex(fw.Refused, "cam1: never flashed"):
+            fw.plan(d, self.real, now_utc=utc(2026, 12, 4, 0, 30))
+
+    def test_cam2_board_by_identity(self):
+        c = self.cam(POE)
+        with self.assertRaisesRegex(fw.Refused, "board IPC_NT15NA416MP.*never contacted"):
+            fw.detect(self.target(c), "pw", self.real)
+
+    def test_unknown_uid_refused_for_a_change(self):
+        c = self.cam(NT17, uid=None)
+        d = fw.detect(self.target(c), "pw", self.man)
+        self.assertIsNone(d["uid"])
+        with self.assertRaisesRegex(fw.Refused, "UID could not be read"):
+            fw.plan(d, self.man)
 
     def test_cli_refuses_cam1_outside_gap_without_network(self):
         # the CLI checks the window before reading the password or touching the network
@@ -176,8 +217,13 @@ class TestDetectPlan(Base):
 
     def test_poe_board_unsupported(self):
         c = self.cam(POE)
+        with self.assertRaisesRegex(fw.Refused, "never contacted"):
+            fw.detect(self.target(c), "pw", self.man)
+        d = {"hardVer": POE, "uid": "9527000NEWCAM001", "firmVer": "v3.0.0.4060_2208011510", "build": 4060}
+        man = copy.deepcopy(self.man)
+        man["protected_cameras"] = {}
         with self.assertRaisesRegex(fw.Refused, "No Replay build"):
-            fw.plan(fw.detect(self.target(c), "pw", self.man), self.man)
+            fw.plan(d, man)
 
     def test_stock_newer_than_base_refused(self):
         c = self.cam(NT17, firmver="v3.2.0.5770_2512231308")
@@ -190,7 +236,8 @@ class TestDetectPlan(Base):
             fw.plan(fw.detect(self.target(c), "pw", self.man), self.man)
 
     def test_plan_budget_with_real_sizes(self):
-        d = {"hardVer": NT17, "detail": NT17 + "S38", "firmVer": "v3.2.0.4989_2509111449", "build": 4989}
+        d = {"hardVer": NT17, "detail": NT17 + "S38", "firmVer": "v3.2.0.4989_2509111449", "build": 4989,
+             "uid": "9527000NEWCAM001"}
         with self.assertRaisesRegex(fw.Refused, "budget"):
             fw.plan(d, self.real, throughput_mbps=2.0)          # 84 MB at 2 Mbit/s = 337 s > 250
         p = fw.plan(d, self.real, throughput_mbps=20.0)         # 34 s
@@ -282,10 +329,31 @@ class TestFlash(Base):
             fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, md5_probe=self.probe(c),
                      down_timeout=1, up_timeout=5, poll=0.1, settle=0)
 
-    def test_update_without_ssh_key_is_not_proven(self):
-        c = self.cam(NT17, replay=True)
-        with self.assertRaisesRegex(fw.FlashFailed, "not proven: no SSH key"):
+    def test_replay_camera_without_key_refused_before_prepare(self):
+        c = self.cam(NT17, replay=True)                     # ours already, build unknown: no --ssh-key
+        with self.assertRaisesRegex(fw.Refused, "build could not be read"):
+            fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, **FAST)
+        self.assertEqual(c.prepare_calls, 0)
+        with self.assertRaisesRegex(fw.Refused, "build could not be read"):   # md5 read failed counts the same
             fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, md5_probe=lambda: None, **FAST)
+        self.assertEqual(c.prepare_calls, 0)
+
+    def test_final_chunk_error_replies_are_unknown_not_old_firmware(self):
+        c = self.cam(NT17, final_error="reject")
+        with self.assertRaisesRegex(fw.FlashFailed, "STATE UNKNOWN") as cm:
+            fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, chunk_retries=2,
+                     down_timeout=1, up_timeout=5, poll=0.1, settle=0)
+        self.assertNotIn("keeps its old firmware", str(cm.exception))
+        r = cm.exception.result
+        self.assertTrue(r["final_chunk_error"])
+        self.assertNotIn("aborted_before_final_chunk", r)
+
+    def test_final_chunk_error_but_camera_flashed_is_proven_by_verify(self):
+        c = self.cam(NT17, final_error="took")
+        r = fw.flash(self.target(c), "pw", self.man, self.paks[NT17], NT17, chunk_retries=1,
+                     md5_probe=lambda: c.files_md5(), **FAST)
+        self.assertTrue(r["final_chunk_error"])
+        self.assertTrue(r["verify"]["proven"])
 
     def test_already_current_refused(self):
         c = self.cam(NT17, replay=True)
@@ -306,71 +374,139 @@ except Exception:  # noqa: BLE001
 
 @unittest.skipUnless(HAVE_FASTAPI, "fastapi/httpx not installed")
 class TestApi(Base):
+    """The router starts fwjob.py as a separate process (systemd-run in production; a plain subprocess here)."""
+
     def client(self, cam_obj):
         from fastapi import FastAPI
         import api
+        import subprocess
         state = tempfile.mkdtemp(dir=self.tmp)
+        self.state = state
         os.environ["CAM_PASS"] = "pw"
         self.addCleanup(os.environ.pop, "CAM_PASS", None)
+        self.procs = {}
+
+        def spawn(cam, argv):
+            self.procs[cam] = subprocess.Popen(argv)
+            self.addCleanup(self.procs[cam].wait)
+
+        def active(cam):
+            p = self.procs.get(cam)
+            return bool(p and p.poll() is None)
+
         app = FastAPI()
         app.include_router(api.make_router(
-            manifest_path=self.mpath, state_dir=state, lock_dir=state, reocam=state, keys_file="/nonexistent",
+            manifest_path=self.mpath, state_dir=state, lock_dir=state, reocam=state, jobs_dir=state,
+            kitpass_dir=state, env_file="", keys_file="/nonexistent", spawn=spawn, unit_active=active,
             target_factory=lambda n: fw.Target.from_host(cam_obj.url, ssh_port=cam_obj.ssh_port),
-            flash_kwargs=FAST))
-        return TestClient(app), state
+            job_extra_args=["--test-http", cam_obj.url, "--test-ssh-port", str(cam_obj.ssh_port),
+                            "--test-flash-kwargs", json.dumps(FAST)]))
+        return TestClient(app)
 
     def wait_job(self, cl, cam):
-        for _ in range(200):
+        for _ in range(400):
             j = cl.get("/firmware/%s/update" % cam).json()
-            if j.get("state") not in ("running",):
+            if j.get("state") not in ("starting", "running"):
                 return j
             time.sleep(0.05)
         self.fail("job did not finish")
 
+    def job(self, cam, name, **kw):
+        os.makedirs(os.path.join(self.state, cam), exist_ok=True)
+        with open(os.path.join(self.state, cam, name), "w") as f:
+            json.dump(kw, f)
+
     def test_check_and_update_needs_confirm(self):
         c = self.cam(NT17)
-        cl, _ = self.client(c)
-        r = cl.get("/firmware/cam5/check").json()
-        self.assertTrue(r["canUpdate"])
+        cl = self.client(c)
+        r = cl.get("/firmware/cam15/check").json()
+        self.assertTrue(r["canUpdate"], r)
         self.assertEqual(r["plan"]["hardVer"], NT17)
-        self.assertEqual(cl.post("/firmware/cam5/update", json={"board": NT17}).status_code, 400)
-        self.assertEqual(cl.post("/firmware/cam5/update", json={"confirm": True}).status_code, 400)
+        self.assertEqual(cl.post("/firmware/cam15/update", json={"board": NT17}).status_code, 400)
+        self.assertEqual(cl.post("/firmware/cam15/update", json={"confirm": True}).status_code, 400)
         self.assertEqual(c.prepare_calls, 0)
 
     def test_update_wrong_board_job_refused(self):
         c = self.cam(NT17)
-        cl, _ = self.client(c)
-        self.assertEqual(cl.post("/firmware/cam5/update", json={"confirm": True, "board": NT15}).status_code, 202)
-        j = self.wait_job(cl, "cam5")
-        self.assertEqual(j["state"], "refused")
+        cl = self.client(c)
+        self.assertEqual(cl.post("/firmware/cam15/update", json={"confirm": True, "board": NT15}).status_code, 202)
+        j = self.wait_job(cl, "cam15")
+        self.assertEqual(j["state"], "refused", j)
         self.assertEqual(c.prepare_calls, 0)
 
-    def test_update_runs_and_is_marker_proven(self):
+    def test_update_runs_as_its_own_process_and_is_proven(self):
         c = self.cam(NT17)
-        cl, _ = self.client(c)
-        self.assertEqual(cl.post("/firmware/cam5/update", json={"confirm": True, "board": NT17}).status_code, 202)
-        j = self.wait_job(cl, "cam5")
+        cl = self.client(c)
+        r = cl.post("/firmware/cam15/update", json={"confirm": True, "board": NT17})
+        self.assertEqual(r.status_code, 202)
+        self.assertEqual(r.json()["unit"], "replay-fw-cam15")
+        j = self.wait_job(cl, "cam15")
         self.assertEqual(j["state"], "done", j)
+        self.assertNotEqual(j["pid"], os.getpid())
         self.assertTrue(j["result"]["verify"]["proven"])
 
-    def test_busy_camera_refused(self):
+    def test_busy_live_hold(self):
         c = self.cam(NT17)
-        cl, state = self.client(c)
-        os.makedirs(os.path.join(state, "live-hold"))
-        open(os.path.join(state, "live-hold", "cam5"), "w").close()
-        r = cl.post("/firmware/cam5/update", json={"confirm": True, "board": NT17})
+        cl = self.client(c)
+        os.makedirs(os.path.join(self.state, "live-hold"))
+        open(os.path.join(self.state, "live-hold", "cam15"), "w").close()
+        r = cl.post("/firmware/cam15/update", json={"confirm": True, "board": NT17})
         self.assertEqual(r.status_code, 409)
         self.assertIn("busy", r.json()["detail"])
 
-    def test_cam1_update_refused_without_network(self):
+    def test_busy_hq_job_not_finished(self):
+        c = self.cam(NT17)
+        cl = self.client(c)
+        self.job("cam15", "a1.json", status="done", requested={"start": "2026-01-01 18:00:00", "end": "2026-01-01 19:00:00"})
+        self.assertEqual(api_busy(self.state, "cam15"), [])
+        for st in ("scheduled", "recording", "running", "queued", "downloading"):
+            self.job("cam15", "b2.json", status=st)
+            r = cl.post("/firmware/cam15/update", json={"confirm": True, "board": NT17})
+            self.assertEqual(r.status_code, 409, st)
+            self.assertIn("HQ job b2.json is %s" % st, r.json()["detail"])
+        self.assertEqual(c.prepare_calls, 0)
+
+    def test_busy_booking_window_within_30_min(self):
+        import api
+        c = self.cam(NT17)
+        self.client(c)
+        amman = time.gmtime(time.time() + fw.AMMAN_OFFSET_S + 20 * 60)        # booking starts in 20 min
+        start = time.strftime("%Y-%m-%d %H:%M:%S", amman)
+        end = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + fw.AMMAN_OFFSET_S + 80 * 60))
+        self.job("cam15", "c3.json", status="done", requested={"start": start, "end": end})
+        self.assertTrue(any("booked window" in w for w in api.busy_reasons("cam15", self.state, self.state, self.state)))
+        far = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + fw.AMMAN_OFFSET_S + 3 * 3600))
+        far2 = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + fw.AMMAN_OFFSET_S + 4 * 3600))
+        self.job("cam15", "c3.json", status="done", requested={"start": far, "end": far2})
+        self.assertEqual(api.busy_reasons("cam15", self.state, self.state, self.state), [])
+
+    def test_stale_running_state_reads_as_lost(self):
+        import fwjob
+        c = self.cam(NT17)
+        cl = self.client(c)
+        fwjob.write_state(os.path.join(self.state, "cam15.json"), {"camera": "cam15", "state": "running", "log": []})
+        j = cl.get("/firmware/cam15/update").json()
+        self.assertEqual(j["state"], "lost")
+        self.assertIn("UNKNOWN", j["error"])
+
+    def test_protected_cameras_refused_without_network(self):
         from fastapi import FastAPI
         import api
         app = FastAPI()
         state = tempfile.mkdtemp(dir=self.tmp)
-        app.include_router(api.make_router(manifest_path=self.mpath, state_dir=state, lock_dir=state, reocam=state))
-        r = TestClient(app).post("/firmware/cam1/update", json={"confirm": True, "board": NT15})
-        self.assertEqual(r.status_code, 409)
-        self.assertIn("never flashed", r.json()["detail"])
+        app.include_router(api.make_router(manifest_path=self.mpath, state_dir=state, lock_dir=state, reocam=state,
+                                           jobs_dir=state, spawn=lambda c, a: self.fail("spawned"),
+                                           unit_active=lambda c: False))
+        cl = TestClient(app)
+        for cam, board in (("cam1", NT15), ("cam3", NT17), ("cam2", NT15)):
+            r = cl.post("/firmware/%s/update" % cam, json={"confirm": True, "board": board})
+            self.assertEqual(r.status_code, 409, cam)
+            self.assertIn(cam, r.json()["detail"])
+
+
+def api_busy(state, cam):
+    import api
+    return api.busy_reasons(cam, state, state, state)
 
 
 if __name__ == "__main__":
