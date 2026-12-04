@@ -196,7 +196,7 @@ describe("portable cameras", () => {
 
   it("starts the live preview through vps1 and only serves its own files", async () => {
     await request(app).post(`/api/kits/${kitId}/preview`).set(auth(coachId)).expect(200)
-      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, stream: "sub" }));
+      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, reason: null, stream: "sub" }));
     expect(control.calls.some((c) => c.path === "/kit/camera9/preview?stream=sub" && c.method === "POST")).toBe(true);
     await request(app).post(`/api/kits/${kitId}/preview`).set(auth(strangerId)).expect(404);
     await request(app).get(`/api/kits/${kitId}/preview/..%2Fstate.json`).set(auth(coachId)).expect(404);
@@ -581,11 +581,11 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     await request(app).get(k("/still?q=huge")).set(auth(buyerId)).expect(400);
 
     await request(app).post(k("/preview?stream=main")).set(auth(buyerId)).expect(200)
-      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, stream: "main" }));
+      .expect((r) => expect(r.body).toEqual({ state: "unsupported", via: null, message: null, reason: null, stream: "main" }));
     expect(control.calls.at(-1)?.path).toBe("/kit/camera21/preview?stream=main");
     control.respond = (path) => path.startsWith("/kit/camera21/preview?") ? { ok: true, status: 200, body: { state: "ready", via: "link", message: null } } : undefined;
     await request(app).get(k("/preview")).set(auth(buyerId)).expect(200)
-      .expect((r) => expect(r.body).toEqual({ state: "ready", via: "link", message: null, stream: "sub" }));
+      .expect((r) => expect(r.body).toEqual({ state: "ready", via: "link", message: null, reason: null, stream: "sub" }));
     await request(app).post(k("/preview?stream=4k")).set(auth(buyerId)).expect(400);
 
     const playlist = await request(app).get(k("/preview/index.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).buffer(true).parse(asText).expect(200);
