@@ -2,7 +2,7 @@ import { bookingPriceFils, loadCommerce } from "../lib/commerce";
 import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql, TransactionRollbackError } from "drizzle-orm";
 import {
   academiesTable,
   cameraSetupsTable,
@@ -764,9 +764,15 @@ export async function refreshOwnerRequest(
     if (failedRecovery && row.status === "failed") return;
     if (row.status === "queued" || row.status === "scheduled") {
       const ageMs = now - row.createdAt.getTime();
-      const end = parseLocalDateTime(row.endLocal);
-      const tooOld = ageMs >= 30 * 60 * 1000;
-      const windowLongEnded = !end || end.epochMs <= now - 10 * 60 * 1000;
+      // Measured from when the request was last activated or handed to the camera
+      // server (updatedAt), not from when it was created: a paid booking confirmed
+      // long after it was made is still owed its retries.
+      const sinceAttemptMs = now - Math.max(row.createdAt.getTime(), row.updatedAt.getTime());
+      const endInstant = ammanLocalInstant(row.endLocal);
+      // A scheduled booking waiting to reach the camera server keeps trying until
+      // its window has ended; only a pull that never got a job id gives up early.
+      const tooOld = row.status === "queued" && sinceAttemptMs >= 30 * 60 * 1000;
+      const windowLongEnded = !Number.isFinite(endInstant) || endInstant <= now - 10 * 60 * 1000;
       if (tooOld || windowLongEnded) {
         await failRequest(row.id, "The camera pull did not return a job id");
         return;
@@ -807,6 +813,9 @@ export async function refreshOwnerRequest(
   const next = mappedStatus(result.body);
   if (failedRecovery) {
     if (row.status !== "failed" || (next !== "ready" && next !== "partial")) return;
+    // A failure frees its slot, so the window may have been booked again since:
+    // recovering this one as well would bill the same time twice.
+    if (await rebookedSinceFailure(row)) return;
     const completed = await completeRequest(row, result.body, next, true);
     if (completed) syncState.delete(row.id);
     return;
@@ -829,9 +838,9 @@ export async function refreshOwnerRequest(
   }
   syncState.set(row.id, state);
 
-  const endEpoch = ammanLocalEpoch(row.endLocal);
-  const pastStaleWindow = Number.isFinite(endEpoch)
-    && now > endEpoch + 90 * 60 * 1000;
+  const endInstant = ammanLocalInstant(row.endLocal);
+  const pastStaleWindow = Number.isFinite(endInstant)
+    && now > endInstant + 90 * 60 * 1000;
   const staleLimitApplies = next === "running"
     || ((next === "scheduled" || next === "recording") && pastStaleWindow);
   if (staleLimitApplies && remoteUpdatedAt && now - state.remoteChangedAt > 45 * 60 * 1000) {
@@ -872,6 +881,31 @@ export async function refreshOwnerRequest(
       eq(footageRequestsTable.id, row.id),
       inArray(footageRequestsTable.status, ACTIVE_REQUEST_STATUSES),
     ));
+}
+
+/**
+ * A booking made after this failed one, on the same field, for the same kind of
+ * booker (owner/player or the same academy), that overlaps its window and is
+ * delivered, still in progress, or billed.
+ */
+async function rebookedSinceFailure(row: FootageRequest): Promise<boolean> {
+  const start = ammanLocalEpoch(row.startLocal);
+  const end = ammanLocalEpoch(row.endLocal);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+  const others = await db.select({ startLocal: footageRequestsTable.startLocal, endLocal: footageRequestsTable.endLocal })
+    .from(footageRequestsTable)
+    .where(and(
+      eq(footageRequestsTable.fieldId, row.fieldId),
+      sql`${footageRequestsTable.id} <> ${row.id}`,
+      gte(footageRequestsTable.createdAt, row.createdAt),
+      row.academyId === null ? isNull(footageRequestsTable.academyId) : eq(footageRequestsTable.academyId, row.academyId),
+      inArray(footageRequestsTable.status, [...ACTIVE_REQUEST_STATUSES, "ready", "partial", "expired"]),
+    ));
+  return others.some((other) => {
+    const otherStart = ammanLocalEpoch(other.startLocal);
+    const otherEnd = ammanLocalEpoch(other.endLocal);
+    return Number.isFinite(otherStart) && Number.isFinite(otherEnd) && start < otherEnd && otherStart < end;
+  });
 }
 
 async function recheckFailedOwnerRequest(
@@ -1279,14 +1313,18 @@ router.patch("/admin/footage-cancellation-requests/:id", async (req, res): Promi
     res.json({ id: updated.id, status: updated.status, adminNote: updated.adminNote });
     return;
   }
-  await db.transaction(async (tx) => {
-    await tx.update(footageCancellationRequestsTable)
+  // Both updates must land, or neither: a refund reported as approved has to
+  // have taken the charge off the field's balance.
+  const outcome = await db.transaction(async (tx) => {
+    const approved = await tx.update(footageCancellationRequestsTable)
       .set({ status: "approved", adminNote: note, reviewedBy: admin.id, reviewedAt: now, updatedAt: now })
       .where(and(
         eq(footageCancellationRequestsTable.id, id),
         eq(footageCancellationRequestsTable.status, "pending"),
-      ));
-    await tx.update(footageRequestsTable)
+      ))
+      .returning({ id: footageCancellationRequestsTable.id });
+    if (!approved.length) return "reviewed" as const;
+    const refunded = await tx.update(footageRequestsTable)
       .set({
         status: "refunded",
         amountFils: 0,
@@ -1299,9 +1337,26 @@ router.patch("/admin/footage-cancellation-requests/:id", async (req, res): Promi
       })
       .where(and(
         eq(footageRequestsTable.id, footage.id),
-        inArray(footageRequestsTable.status, ["ready", "partial"]),
-      ));
+        // Expired footage (its share link ran out) is still billed, so it can still be refunded.
+        inArray(footageRequestsTable.status, ["ready", "partial", "expired"]),
+      ))
+      .returning({ id: footageRequestsTable.id });
+    if (!refunded.length) {
+      tx.rollback();
+    }
+    return "approved" as const;
+  }).catch((error: unknown) => {
+    if (error instanceof TransactionRollbackError) return "not_refundable" as const;
+    throw error;
   });
+  if (outcome === "reviewed") {
+    res.status(409).json({ error: "This cancellation request has already been reviewed" });
+    return;
+  }
+  if (outcome === "not_refundable") {
+    res.status(409).json({ error: "This footage can no longer be refunded. Nothing was changed." });
+    return;
+  }
   res.json({ id: pending.id, status: "approved", adminNote: note, refundedFils: footage.amountFils });
 });
 
