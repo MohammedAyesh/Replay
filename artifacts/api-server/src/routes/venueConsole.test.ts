@@ -415,6 +415,50 @@ describe("booking rules", () => {
     // Back to the defaults so later tests aren't affected.
     await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ newCustomerPolicy: "same", noShowPolicy: "same", depositMode: "full", depositPercent: 0 }).expect(200);
   });
+
+  it("owes back a paid player's overpayment once however often they change, and never asks again for what was sent", async () => {
+    await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 3 }).expect(200);
+    try {
+      // Paid 30 JOD for a peak hour on Pitch A.
+      const made = await request(app).post(`${base()}/bookings`).set(auth(deskId)).send({
+        pitchId, startLocal: `${later} 20:00`, minutes: 60, customerName: "Mover", customerPhone: "962791110024", payWith: "field", paid: true, notify: false,
+      }).expect(201);
+      const id = made.body.bookings[0].id as number;
+      const ref = made.body.bookings[0].reference as string;
+      expect(made.body.bookings[0]).toMatchObject({ amountFils: 30000, paidFils: 30000 });
+      const change = (startLocal: string) => request(app).post(`/api/venue-site/${slug}/manage/change`).send({ reference: ref, phone: "0791110024", startLocal }).expect(200);
+      // To a 20 JOD hour with a 2 JOD fee: 8 JOD back.
+      await change(`${later} 17:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, feeFils: 2000, refundDueFils: 8000 });
+      // Another 20 JOD hour and another 2 JOD fee: 6 JOD back in all, not 8 + 6.
+      await change(`${later} 18:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, feeFils: 4000, refundDueFils: 6000 });
+      const sent = await request(app).post(`${base()}/bookings/${id}/action`).set(auth(deskId)).send({ action: "refund-sent" }).expect(200);
+      expect(sent.body.booking).toMatchObject({ refundDueFils: 0, refundedFils: 6000 });
+      // Back to the 30 JOD hour: nothing more is owed back, and the 6 JOD already sent isn't owed again.
+      await change(`${later} 20:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 30000, feeFils: 6000, refundDueFils: 6000, refundedFils: 6000 });
+    } finally {
+      await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 1 }).expect(200);
+    }
+  });
+
+  it("drops a refund not yet sent when a player moves back to a dearer slot", async () => {
+    await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 3 }).expect(200);
+    try {
+      const made = await request(app).post(`${base()}/bookings`).set(auth(deskId)).send({
+        pitchId, startLocal: `${later} 21:00`, minutes: 60, customerName: "Mover 2", customerPhone: "962791110025", payWith: "field", paid: true, notify: false,
+      }).expect(201);
+      const ref = made.body.bookings[0].reference as string;
+      const change = (startLocal: string) => request(app).post(`/api/venue-site/${slug}/manage/change`).send({ reference: ref, phone: "0791110025", startLocal }).expect(200);
+      await change(`${later} 16:30`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, refundDueFils: 8000 });
+      await change(`${later} 22:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 30000, feeFils: 4000, refundDueFils: 0 });
+    } finally {
+      await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 1 }).expect(200);
+    }
+  });
 });
 
 describe("customers", () => {
@@ -426,6 +470,8 @@ describe("customers", () => {
 });
 
 describe("a camera pitch", () => {
+  let cameraBookingId = 0;
+
   it("books Replay's camera with a confirmed booking, on the owner's footage ledger", async () => {
     const [camField] = await db.insert(fieldsTable).values({ name: `Cam field ${tag}`, cameraId: `cam-${tag}` }).returning({ id: fieldsTable.id });
     await db.insert(fieldOwnersTable).values({ userId: ownerId, fieldId: camField.id });
@@ -436,6 +482,30 @@ describe("a camera pitch", () => {
     const [footage] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, b.footageRequestId!));
     expect(footage).toMatchObject({ fieldId: camField.id, academyId: null, requestedBy: ownerId, startLocal: `${tomorrow} 21:00`, endLocal: `${tomorrow} 22:30` });
     expect(footage.rateFils).toBeGreaterThan(0);
+    cameraBookingId = b.id;
+  });
+
+  it("changes nothing when the camera can't be given back, so a cancelled booking is never recorded and billed", async () => {
+    const [b] = await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, cameraBookingId));
+    // The camera server holds a job for it, and can't be reached.
+    await db.update(footageRequestsTable).set({ vpsJobId: `job-${tag}` }).where(eq(footageRequestsTable.id, b.footageRequestId!));
+    const footageStatus = async () => (await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, b.footageRequestId!)))[0].status;
+    expect(await footageStatus()).toBe("scheduled");
+
+    const moved = await request(app).patch(`${base()}/bookings/${b.id}`).set(auth(ownerId)).send({ startLocal: `${tomorrow} 19:00` });
+    expect(moved.status).toBe(502);
+    expect(moved.body.code).toBe("camera");
+    const cancelled = await request(app).post(`${base()}/bookings/${b.id}/action`).set(auth(ownerId)).send({ action: "cancel", notify: false });
+    expect(cancelled.status).toBe(502);
+    expect(cancelled.body.code).toBe("camera");
+    const [unchanged] = await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, b.id));
+    expect(unchanged).toMatchObject({ status: "confirmed", startLocal: `${tomorrow} 21:00`, footageRequestId: b.footageRequestId });
+    expect(await footageStatus()).toBe("scheduled");
+
+    // Once the camera can be given back, the cancel goes through and takes the camera with it.
+    await db.update(footageRequestsTable).set({ vpsJobId: null }).where(eq(footageRequestsTable.id, b.footageRequestId!));
+    await request(app).post(`${base()}/bookings/${b.id}/action`).set(auth(ownerId)).send({ action: "cancel", notify: false }).expect(200);
+    expect(await footageStatus()).toBe("cancelled");
   });
 });
 
