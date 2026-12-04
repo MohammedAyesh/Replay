@@ -145,12 +145,27 @@ export async function staffAccessFor(userId: number, academyId: number): Promise
   return staffAccess(role, await loadAccess(academyId));
 }
 
-/** Which section an academy console API path belongs to ("/academy/console/academies/3/finance/fees" → fees). */
-export function sectionForPath(path: string): { academyId: number; section: ConsoleSection | "team" | null } | null {
-  const match = /^\/academy\/console\/academies\/(\d+)\/([a-z-]+)(?:\/([a-z-]+))?/.exec(path);
-  if (!match) return null;
-  const academyId = Number(match[1]);
-  const [, , first, second] = match;
+/**
+ * Which section an academy console API path belongs to ("/academy/console/academies/3/finance/fees" → fees).
+ *
+ * Express matches routes case-insensitively, so the path is lower-cased first: "/WhatsApp/chats"
+ * reaches the chats routes and must be gated as chats. The academy id is read the way the routes
+ * read it (Number()). A path under an academy whose section segments are not plain words is
+ * "unparsed": the gate refuses it to non-owner staff rather than letting it through.
+ */
+export function sectionForPath(path: string): { academyId: number; section: ConsoleSection | "team" | "unparsed" | null } | null {
+  const prefix = "/academy/console/academies/";
+  const lower = path.toLowerCase();
+  if (!lower.startsWith(prefix)) return null;
+  const [idPart = "", first = "", second = ""] = lower.slice(prefix.length).split("/");
+  const academyId = Number(idPart);
+  if (!idPart || !Number.isSafeInteger(academyId) || academyId <= 0) return null;
+  if (!first) return null;
+  const word = /^[a-z-]+$/;
+  if (!word.test(first)) return { academyId, section: "unparsed" };
+  if (["whatsapp", "social", "venue"].includes(first) && second && !word.test(second)) {
+    return { academyId, section: "unparsed" };
+  }
   const map: Record<string, ConsoleSection | "team"> = {
     dashboard: "dashboard",
     squads: "squads",
