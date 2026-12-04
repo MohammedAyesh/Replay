@@ -158,3 +158,36 @@ adds. Every camera flashed with pak 5000 would accept cam3's key. The next NT17 
    `extra_authorized_keys` in the product.
 3. get a manifest entry with its sha256/size and `/mnt/app/replay_authorized_keys` md5 under `expected_files_md5`,
    so `verify` proves the key that shipped. Rotating the fleet key means a reflash (the app squashfs is read-only).
+
+## Unboxing a new camera with no Reolink app (`unbox.py`)
+
+Runs before `replayfw.py flash` and `provision.py`, over the bench LAN only (no app, no Reolink cloud or relay):
+
+```
+# on vps1, reaching the bench LAN through ayeshpc (Windows: Python 3.11 + OpenSSH client, no reolink-cli)
+BENCH_WIFI_PASS=… python3 -I unbox.py --uid <16-char UID from the box> --bench jump:meesh@100.79.29.23 \
+    --subnet 192.168.0.0/24 --bench-ssid "<bench Wi-Fi>" --gateway 127.0.0.1:9100 --dry-run
+```
+
+`find` (reolink-cli discover on a local bench; a TCP scan for 9000/80 through the bench PC otherwise; a camera is
+identified by reading its UID after login, at most 2 logins each, more than 6 candidates refused) → `wifi` (the
+Reolink Wi-Fi QR `<QR><S>ssid</S><P>pass</P><C>last4 of UID</C></QR>` served from memory on the bench PC's
+127.0.0.1:8765; wait until the UID appears) → `init` (factory blank password → a generated bench password over
+Baichuan `users passwd --password-stdin`, kept only in `/run/replay-unbox/<UID>.json`, 0600) → `ports`
+(`config set network`, HTTP and RTSP enabled, read-modify-write; proven by an HTTP Login/GetDevInfo/Logout) →
+`autoupd` (off at once) → `handoff` (the replayfw/provision commands, with `--password-file` / `--bench-pass-file`).
+Protected cameras are refused by identity before any write. `--dry-run` writes nothing.
+
+Proven on cam3 (read-only): `config get network` returns `httpPort/httpsPort/onvifPort/rtmpPort/rtspPort/serverPort
+{enable, port}` (cam3: serverPort 9000 enable 0, yet Baichuan answers on 9000), `users list`, `wifi get`, `info`
+(Baichuan serial 150030463729664 differs from the HTTP serial 272870403932160; both are protected).
+
+Assumed until the first real unit: that a fresh 4989 unit answers Baichuan on TCP 9000 with HTTP off (the whole
+flow depends on it), that admin's factory password is blank and accepted for `users passwd`, that `config set
+network` takes the object `config get` returns, and that a Duo 3 reads the Wi-Fi QR. `reolink-cli system upgrade`
+(Baichuan flashing) is not used: no per-chunk abort before the 250 s watchdog, unknown handling of the NAME version
+gate, unproven on NT17; the HTTP path is proven.
+
+**Claim token.** The sticker token is the app's: create the kit first (admin, `POST /api/kits/manage {"name",
+"cameraId": "camera<N>", "uid", "linkN"}` → `kit.token`, 24 hex), then run provision with `REPLAY_CLAIM_TOKEN` (or
+`--claim-token-stdin`). Provision never mints a token; without one it prints the admin call instead of a sticker.

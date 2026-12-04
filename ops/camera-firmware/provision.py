@@ -349,12 +349,13 @@ class Vps:
 
 class Provision:
     def __init__(self, target, shell, vps, password, manifest, dry=False, link_number=None, out=print,
-                 link_wait_s=180, poll=3, do_wifi=True, uid_ok_elsewhere=False, wifi_wait_s=300):
+                 link_wait_s=180, poll=3, do_wifi=True, uid_ok_elsewhere=False, wifi_wait_s=300, claim_token=None):
         self.t, self.shell, self.vps, self.pw, self.man = target, shell, vps, password, manifest
         self.dry, self.want_n, self.out = dry, link_number, out
         self.link_wait_s, self.poll, self.do_wifi = link_wait_s, poll, do_wifi
         self.uid_ok_elsewhere = uid_ok_elsewhere
         self.wifi_wait_s = wifi_wait_s
+        self.claim_token = claim_token
         self.n = self.cam = self.uid = self.st = None
         self.secrets = None
         self.protected = None
@@ -481,12 +482,14 @@ class Provision:
         kp = self.vps.kitpass(self.cam)
         if kp and kp.get("uid") not in (None, self.uid):
             raise Stop("kitpass %s.json belongs to UID %s" % (self.cam, kp.get("uid")))
-        need = (not kp or not all(k in kp for k in ("uid", "wifi", "claimToken", "password"))
-                or kp.get("password") == self.bootstrap)
+        need = (not kp or not all(k in kp for k in ("uid", "wifi", "password"))
+                or kp.get("password") == self.bootstrap
+                or (self.claim_token and (kp.get("claimToken"), kp.get("claimTokenSource")) != (self.claim_token, "app")))
         code = self.uid[-6:]
         if not need:
             self.secrets = kp
-            self.say("reserve", "done", "/etc/replay/kitpass/%s.json holds uid, Wi-Fi and claim token" % self.cam)
+            self.say("reserve", "done", "/etc/replay/kitpass/%s.json holds uid, password, Wi-Fi%s" % (
+                self.cam, " and the app's claim token" if kp.get("claimTokenSource") == "app" else ""))
             return
         self.writable("reserve")
         obj = dict(kp or {})
@@ -495,13 +498,17 @@ class Provision:
             obj["password"] = "".join(secrets.choice(ADMIN_ALPHABET) for _ in range(20))
         obj.setdefault("wifi", {"ssid": "Replay-%s" % code,
                                 "password": "".join(secrets.choice(WIFI_ALPHABET) for _ in range(12))})
-        obj.setdefault("claimToken", secrets.token_urlsafe(18))
+        if self.claim_token:
+            obj.update(claimToken=self.claim_token, claimTokenSource="app")
+        elif obj.get("claimTokenSource") != "app":
+            obj.pop("claimToken", None)          # a token provision minted earlier is not the app's: drop it
         obj.setdefault("createdAt", datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
         self.vps.write_kitpass(self.cam, obj)
         self.secrets = obj if not self.dry else {"uid": self.uid, "wifi": {"ssid": "Replay-%s" % code,
                                                                           "password": "<generated at apply>"},
-                                                 "claimToken": "<generated at apply>",
                                                  "password": "<generated at apply>"}
+        if self.dry and self.claim_token:
+            self.secrets.update(claimToken="<the app's kit token>", claimTokenSource="app")
         self.say("reserve", "WOULD" if self.dry else "done", "kitpass %s.json (mode 600)" % self.cam)
         self.would_flush()
 
@@ -724,21 +731,28 @@ class Provision:
 
     def sticker(self):
         s = json.loads(json.dumps(self.secrets or {}))
+        tok = s.get("claimToken") if s.get("claimTokenSource") == "app" else None
         if self.dry:  # a dry run never prints secrets, even ones already reserved
             s.setdefault("wifi", {})["password"] = "<per-camera, from kitpass>"
-            s["claimToken"] = "<claim token, from kitpass>"
-        tok = s.get("claimToken", "<generated at apply>")
+            tok = "<the app's kit token>" if (tok or self.claim_token) else None
         wifi_state = self.wifi_status or ("not changed (--no-wifi)" if not self.do_wifi else "not set")
         verified = wifi_state.startswith("verified") or wifi_state.startswith("set earlier")
-        line = {"uid": self.uid, "linkN": self.n, "name": s.get("wifi", {}).get("ssid"), "claimToken": tok,
-                "wifiSsid": s.get("wifi", {}).get("ssid"), "wifiVerified": verified}
+        if not tok:
+            self.say("sticker", "NO TOKEN", "create the kit in the app first and pass its token (REPLAY_CLAIM_TOKEN or "
+                     "--claim-token-stdin); provision never mints one")
+            self.out("   Admin call (signed in as an admin, from the app or with the admin's session):")
+            self.out('     POST /api/kits/manage {"name": "Replay-%s", "cameraId": "camera%s", "uid": "%s", "linkN": %s}'
+                     % (self.uid[-6:], self.n, self.uid, self.n))
+            self.out("     -> 201 {kit: {id, token, ...}}: kit.token (24 hex) is the sticker token; then rerun provision")
+            return None
         status = "preview" if self.dry else ("ok" if verified else "UNVERIFIED")
         self.say("sticker", status, "" if verified or self.dry else "Wi-Fi " + wifi_state)
+        line = {"uid": self.uid, "linkN": self.n, "wifiSsid": s.get("wifi", {}).get("ssid"), "wifiVerified": verified}
         self.out("   UID:        %s" % self.uid)
         self.out("   Wi-Fi:      %s   [%s]" % (s.get("wifi", {}).get("ssid"), wifi_state))
         self.out("   Wi-Fi pass: %s" % s.get("wifi", {}).get("password"))
         self.out("   Claim QR:   https://replayjo.com/kit?k=%s" % tok)
-        self.out("   APP LINE (POST /kits/manage, body shape assumed): %s" % json.dumps(line))
+        self.out("   Record:     %s" % json.dumps(line))
         return line
 
     STEPS = ("preflight", "link_number", "reserve", "camera_files", "camera_key", "camera_keeper", "admin_password",
@@ -780,6 +794,9 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-wifi", action="store_true")
     ap.add_argument("--uid-ok-elsewhere", action="store_true")
+    ap.add_argument("--claim-token-stdin", action="store_true",
+                    help="read the app's kit token (POST /api/kits/manage -> kit.token) from stdin; or env REPLAY_CLAIM_TOKEN")
+    ap.add_argument("--bench-pass-file", help="JSON {password} left by unbox.py (/run/replay-unbox/<UID>.json)")
     a = ap.parse_args(argv)
     if a.link:
         if a.link == 2:
@@ -800,7 +817,15 @@ def main(argv=None):
         ssh_host, ssh_port = a.cam_host, a.ssh_port
     # The bench password opens a fresh unit once: the admin-password step replaces it with the camera's own
     # (kitpass, mode 600); it is never stored. BENCH_CAM_PASS, else the legacy CAM_PASS.
-    pw = os.environ.get("BENCH_CAM_PASS") or os.environ.get("CAM_PASS")
+    pw = None
+    if a.bench_pass_file:
+        with open(a.bench_pass_file, encoding="utf-8") as f:
+            pw = json.load(f).get("password")
+    pw = pw or os.environ.get("BENCH_CAM_PASS") or os.environ.get("CAM_PASS")
+    tok = sys.stdin.readline().strip() if a.claim_token_stdin else os.environ.get("REPLAY_CLAIM_TOKEN", "").strip()
+    if tok and not re.fullmatch(r"[0-9a-f]{24}", tok):
+        print("the claim token must be the app's kit token: 24 hex characters")
+        return 2
     if not pw:
         for line in open(a.env_file, encoding="utf-8"):
             if line.startswith("CAM_PASS="):
@@ -813,7 +838,7 @@ def main(argv=None):
     print("provision %s (%s) %s" % (target.http_base, "DRY RUN: nothing is written" if a.dry_run else "APPLY",
                                     time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime())))
     ok = Provision(target, shell, vps, pw, fw.load_manifest(a.manifest), dry=a.dry_run, link_number=a.link_number,
-                   do_wifi=not a.no_wifi, uid_ok_elsewhere=a.uid_ok_elsewhere).run()
+                   do_wifi=not a.no_wifi, uid_ok_elsewhere=a.uid_ok_elsewhere, claim_token=tok or None).run()
     return 0 if ok else 3
 
 
