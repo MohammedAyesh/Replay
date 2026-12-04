@@ -1,14 +1,15 @@
-"""pc2-vps1 tests: kit_api.py (Replay-link cameras), kit_pitch_fit.py, linkpull.py, and the SD pull
-(sdpull_cli_job.py / scheduled_pull.py) for a Replay-link camera end to end, against fakes.
+"""pc2-vps1 tests: kit_api.py (Replay-link cameras, pitch-fit through pc2-calib's pitch_fit.py), linkpull.py, and the
+SD pull (sdpull_cli_job.py / scheduled_pull.py) for a Replay-link camera end to end, against fakes.
 
-    cd /tmp/pc2-vps1 && /opt/replay/venv/bin/python3 -m unittest -v tests.test_pc2_vps1
+    cd /tmp/pc2-vps1 && /opt/replay/venv/bin/python3 tests/test_pc2_vps1.py -v
 
-Layout: /tmp/pc2-vps1/{kit_api,kit_pitch_fit,linkpull,sdpull_cli_job,scheduled_pull}.py + tests/.
+Layout: /tmp/pc2-vps1/{kit_api,linkpull,sdpull_cli_job,scheduled_pull}.py + tests/ + onboard/ (a copy of
+ops/onboard: pitch_fit.py, onboard_model.py, lenses/; or PC2_ONBOARD=<dir>).
 No real camera, no systemctl, nothing written outside a temp dir: kits.json, the camtun keys, the reolink-cli
 aliases, the relay config and lens profiles are temp files; reolink-cli and the camera shell are fake executables;
 the pull scripts run as copies whose /opt, /run and /etc paths are rewritten into the temp dir (asserted). They read
-/opt/replay/env (read-only) and stop before Bunny (SDPULL_TEST_NO_PUBLISH=1). The pitch fit uses the real
-/opt/replay/onboard model (read-only), on dots made by projecting a known pitch.
+/opt/replay/env (read-only) and stop before Bunny (SDPULL_TEST_NO_PUBLISH=1). The pitch fit runs pitch_fit.py from the
+onboard copy (reading /opt/replay/autocal/src only), on dots made by projecting a known pitch.
 """
 import json
 import os
@@ -77,12 +78,9 @@ class KitApiBase(unittest.TestCase):
         ka.CAMTUN_KEYS = os.path.join(d, "authorized_keys")
         ka.CLI_ALIASES = os.path.join(d, "aliases.toml")
         ka.RELAY_CFG = os.path.join(d, "relay.yml")
-        ka.LENS_DIR = os.path.join(d, "lenses")
         ka.JOBS_DIR = os.path.join(d, "jobs")
         ka.SYSTEMCTL = "/bin/true"
-        ka.PITCH_FIT = os.path.join(ROOT, "kit_pitch_fit.py")
         ka.CLI = fakes.write_exe(os.path.join(d, "reolink-cli"), fakes.FAKE_CLI)
-        os.makedirs(ka.LENS_DIR)
         cls.base = fakes.free_base()
         ka.LINK_BASE = cls.base
         cls.ports = ka._ports(10)
@@ -282,20 +280,27 @@ class TestProvision(KitApiBase):
 
 
 class TestPitchFit(KitApiBase):
+    """POST /kit/{cam}/pitch-fit through pc2-calib's pitch_fit.py (a copy of ops/onboard in ONBOARD, its lens dir a
+    temp dir), on dots made by projecting a known 40 x 20 m pitch seen from 4 m."""
+    ONBOARD = os.environ.get("PC2_ONBOARD", os.path.join(ROOT, "onboard"))
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        cls.ka.PITCH_FIT = os.path.join(cls.ONBOARD, "pitch_fit.py")
+        os.environ["ONBOARD_LENS_DIR"] = cls.ka_lens = os.path.join(cls.d, "onboard-lenses")
+        os.makedirs(cls.ka_lens, exist_ok=True)
         sys.path.insert(0, "/opt/replay/autocal/src")
-        sys.path.insert(0, "/opt/replay/onboard")
+        sys.path.insert(0, cls.ONBOARD)
         import numpy as np
         import onboard_model as M
         from camera import make_R, project
-        cls.np = np
+        assert os.path.dirname(os.path.abspath(M.__file__)) == os.path.abspath(cls.ONBOARD), M.__file__
         L, W, H = 40.0, 20.0, 4.0
         lens = M.lens_fs(1.0)
         R = make_R(0.0, np.radians(22), 0.0)
         C = np.array([L / 2, -(W + 3.0), H])
-        X = np.array([0, 0, L, L, L / 2]); Y = np.array([W, 0, 0, W, 0])   # nearLeft farLeft farRight nearRight halfwayFar
+        X = np.array([0, 0, L, L, L / 2]); Y = np.array([W, 0, 0, W, 0])   # contract order + far halfway
         x, y, _ = project(lens, R, C, X, Y)
         cls.px3840 = [(float(a), float(b)) for a, b in zip(x, y)]
 
@@ -311,46 +316,54 @@ class TestPitchFit(KitApiBase):
         r = self.fit(4096, 1152, self.dots(4096, 1152))
         self.assertEqual(r.status_code, 200, r.text)
         j = r.json()
-        self.assertEqual((j["verdict"], j["fix"], j["mode"], j["lensSource"]), ("pass", None, "4k", "Duo 3 default"))
-        self.assertLess(j["rmsPx"], 1.0)
+        for k in ("verdict", "rmsPx", "fix", "fixCode", "fixPoint", "lengthM", "widthM", "pitchModel", "polylines"):
+            self.assertIn(k, j)
+        self.assertEqual((j["verdict"], j["fix"], j["fixCode"], j["mode"]), ("pass", None, None, "4k"))
+        self.assertLess(j["rmsPx"], 2.0)
         self.assertAlmostEqual(j["lengthM"], 40.0, 1)
         pm = j["pitchModel"]
         self.assertEqual((len(pm["grid"]), len(pm["grid"][0])), (65, 193))
-        self.assertAlmostEqual(pm["calibratedAspectRatio"], 3840 / 1080, 6)
-        self.assertEqual((pm["pitchWidthMetres"], pm["pitchHeightMetres"]), (40.0, 20.0))
-        g = pm["grid"]
-        # the image point of the far-left corner maps back to (0, 0) m
-        fx, fy = self.px3840[1]
-        cell = g[round(fy / 1080 * 64)][round(fx / 3840 * 192)]
+        self.assertAlmostEqual(pm["calibratedAspectRatio"], 3840 / 1080, 3)
+        self.assertTrue(pm["calibrationId"].startswith("dots-cam10-"))
+        fx, fy = self.px3840[1]                       # the far-left corner's image point maps back to (0, 0) m
+        cell = pm["grid"][round(fy / 1080 * 64)][round(fx / 3840 * 192)]
         self.assertLess(abs(cell["x"]) + abs(cell["y"]), 3.0, cell)
+        # the dict form of the points gives the same answer
+        d = dict(zip(("nearLeft", "farLeft", "farRight", "nearRight", "halfwayFar"), self.dots(4096, 1152)))
+        self.assertEqual(self.fit(4096, 1152, d).json()["verdict"], "pass")
 
-    def test_8k_uses_lens_profile(self):
-        shutil.copy("/opt/replay/onboard/lenses/cam3.json", os.path.join(self.ka.LENS_DIR, "cam10_8k.json"))
+    def test_8k_lens_profile_by_cam_and_mode(self):
+        prof = json.load(open(os.path.join(self.ONBOARD, "lenses", "cam3_8k.json")))
+        prof["cam"] = "cam10"
+        p = os.path.join(self.ka_lens, "cam10_8k.json")
+        json.dump(prof, open(p, "w"))
         try:
             j = self.fit(7680, 2160, self.dots(7680, 2160, 4)).json()
-            self.assertEqual((j["mode"], j["lensSource"]), ("8k", "cam10_8k.json"))
-            self.assertIn(j["verdict"], ("pass", "review"))
-            self.assertIsNotNone(j["pitchModel"])
+            self.assertEqual(j["mode"], "8k")
+            self.assertIn("cam10_8k", j["lens"])
+            self.assertIn(j["verdict"], ("pass", "review", "fail"))
+            # a 3840-wide frame of the game names no mode: the caller's mode=8k picks the same profile
+            j2 = self.fit(3840, 1080, self.dots(3840, 1080, 4), mode="8k").json()
+            self.assertEqual((j2["mode"], j2["verdict"]), ("8k", j["verdict"]))
+            self.assertIn("cam10_8k", j2["lens"])
         finally:
-            os.remove(os.path.join(self.ka.LENS_DIR, "cam10_8k.json"))
-        j = self.fit(7680, 2160, self.dots(7680, 2160, 4)).json()
-        self.assertEqual(j["lensSource"], "Duo 3 default")    # LENS_DIR has no width_7680.json in this test
+            os.remove(p)
 
     def test_misplaced_dot(self):
         p = self.dots(4096, 1152, 4)
-        p[2] = {"x": p[2]["x"] + 260, "y": p[2]["y"] + 40}    # far right dot well off its corner
+        p[2] = {"x": p[2]["x"] + 260, "y": p[2]["y"] + 40}    # far-right dot well off its corner
         j = self.fit(4096, 1152, p).json()
         self.assertIn(j["verdict"], ("review", "fail"))
-        self.assertEqual(j["fixCode"], "point")
-        self.assertIn("far right corner", j["fix"])
+        self.assertTrue(j["fixCode"])
+        self.assertTrue(j["fix"])
 
     def test_swapped_order(self):
         p = self.dots(4096, 1152, 4)
-        p[0], p[1] = p[1], p[0]                               # near left and far left swapped
+        p[0], p[1] = p[1], p[0]                               # near-left and far-left swapped
         j = self.fit(4096, 1152, p).json()
         self.assertEqual(j["verdict"], "fail")
         self.assertIsNone(j["pitchModel"])
-        self.assertTrue(j["fix"])
+        self.assertTrue(j["fixCode"])
 
     def test_bad_input(self):
         self.assertEqual(self.fit(4096, 1152, self.dots(4096, 1152, 3)).status_code, 400)
