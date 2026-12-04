@@ -179,6 +179,19 @@ except BlockingIOError:
 flush()
 
 
+# 2026-12-04 (Replay Cameras v2): a kit camera on a Replay link (linkpull.py, next to this file). Its recordings come
+# off the card through reolink-cli or, where the firmware refuses that (4989), the camera's shell; 8K is made 3840
+# wide before Bunny. LINK is None for cam1-cam3 and every other camera: everything below then runs as before.
+try:
+    import linkpull as _lp
+    LINK = _lp.link_info(CAM)
+except Exception:
+    _lp, LINK = None, None
+if LINK:
+    state["link"] = LINK["n"]
+    state.setdefault("fetchedVia", {})
+
+
 def cli(*args, timeout=1800):
     """Run reolink-cli and return its parsed JSON envelope."""
     cmd = [CLI, "--camera", CAM, "--gateway-addr", GATEWAY, *args]
@@ -526,8 +539,15 @@ def fetch(seg):
     part = os.path.join(WORK, seg["name"] + ".part.mp4")
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            cli("vod", "download", seg["name"], "-o", part,
-                "--stream", STREAM, timeout=1800)
+            if LINK:
+                _via = _lp.download(LINK, seg["name"], part, STREAM,
+                                    lambda: cli("vod", "download", seg["name"], "-o", part,
+                                                "--stream", STREAM, timeout=1800))
+                with have_lock:
+                    state["fetchedVia"][_via] = state["fetchedVia"].get(_via, 0) + 1
+            else:
+                cli("vod", "download", seg["name"], "-o", part,
+                    "--stream", STREAM, timeout=1800)
             got = os.path.getsize(part) if os.path.exists(part) else 0
             # the CLI writes the whole file or errors; accept >=97%
             if seg["size"] and got < seg["size"] * 0.97:
@@ -851,6 +871,31 @@ if RESUME != "final":
         pass
 if not os.path.exists(OUT) or os.path.getsize(OUT) < 1_000_000:
     fail("assembly produced no usable file")
+# 2026-12-04 (Replay Cameras v2): a Replay-link kit camera in 8K mode records 7680x2160, which Bunny Stream rejects
+# (status 5). Make it 3840x1080 here, on vps1's CPU (niced, thread-capped: linkpull.downscale), and carry on with the
+# ordinary upload. final.mp4 is replaced and its marker rewritten, so a rerun of this job id does not scale twice.
+# Replay's own cameras never get here (LINK is None): their 8K still goes to streamless.py below.
+if LINK:
+    _w8, _h8, _, _ = _lp.probe(OUT)
+    _was = (_mk or {}).get("scaledFrom") if RESUME == "final" else None      # a rerun after the scaling
+    state["sourceGeometry"] = _was.replace("x", ",") if _was else "%d,%d" % (_w8, _h8)
+    if _lp.needs_scale(_w8):
+        if shutil.disk_usage(WORK).free < os.path.getsize(OUT) + 2_000_000_000:
+            fail(f"not enough disk to make the 8K footage 3840 wide: need {(os.path.getsize(OUT) + 2e9)/1e9:.1f} GB "
+                 f"free (final.mp4 kept in {WORK}; rerun this job id to resume)")
+        state.update(phase="scale", percent=93, message=f"making the {_w8}x{_h8} footage 3840 wide for Bunny"); flush()
+        _scaled = os.path.join(WORK, "scaled.mp4")
+        try:
+            state["scaled"] = _lp.downscale(OUT, _scaled)
+        except Exception as _e:
+            fail(f"could not make the 8K footage 3840 wide: {str(_e)[:200]} (final.mp4 kept in {WORK})")
+        os.replace(_scaled, OUT)
+        _write_marker("final", durationSec=state["scaled"]["outSec"], expectedSec=state["scaled"]["srcSec"],
+                      segments=state["segments"]["done"], missing=missing,
+                      firstStart=first_start.strftime("%Y-%m-%dT%H:%M:%S"), scaledFrom=state["scaled"]["from"])
+        state["message"] = "scaled to %dx%d in %.0f s" % (state["scaled"]["width"], state["scaled"]["height"],
+                                                          state["scaled"]["seconds"])
+        flush()
 # 2026-11-29: tests (smoke.sh, resume tests) stop here: nothing goes to Bunny, WORK is kept for inspection.
 if os.environ.get("SDPULL_TEST_NO_PUBLISH") == "1" or state.get("test"):
     state.update(status="test-assembled", phase="done", percent=100, message="test: assembled, not published",
@@ -872,7 +917,8 @@ _geom = subprocess.run(["/usr/bin/ffprobe", "-v", "error", "-select_streams", "v
                         "-show_entries", "stream=width,height", "-of", "csv=p=0", OUT],
                        capture_output=True).stdout.decode("utf-8", "replace").strip()
 EXPECTED_GEOMETRY = os.environ.get("EXPECTED_GEOMETRY", "4096,1152")
-if not _geom.startswith(EXPECTED_GEOMETRY):
+# 2026-12-04: a Replay-link kit camera may also deliver its 8K scaled to 3840x1080 (above), or any 4K mode Bunny takes.
+if not _geom.startswith(EXPECTED_GEOMETRY) and not (LINK and _lp.geometry_ok(_geom)):
     state["keptFile"] = OUT
     state["geometry"] = _geom or "unknown"
     flush()

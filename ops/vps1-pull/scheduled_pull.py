@@ -109,6 +109,15 @@ def _flush(**kw):
     os.replace(tmp, JPATH)
 
 
+# 2026-12-04 (Replay Cameras v2): a kit camera on a Replay link downloads through linkpull.py (reolink-cli, then the
+# camera's shell where the firmware refuses the CLI). None for cam1-cam3 and every other camera: unchanged.
+try:
+    import linkpull as _lp
+    LINK = _lp.link_info(CAM)
+except Exception:
+    _lp, LINK = None, None
+
+
 def cli(*args, timeout=1800):
     p = subprocess.run([CLI, "--camera", CAM, "--gateway-addr", GATEWAY, *args],
                        capture_output=True, timeout=timeout, env={**os.environ, "HOME": "/root"})
@@ -306,7 +315,11 @@ while True:
                     pass
                 dst = os.path.join(CDIR, it["name"] + ".mp4")
                 try:
-                    cli("vod", "download", it["name"], "-o", dst, "--stream", STREAM)
+                    if LINK:    # 2026-12-04: Replay-link kit camera, shell fallback (linkpull.py)
+                        _lp.download(LINK, it["name"], dst, STREAM,
+                                     lambda: cli("vod", "download", it["name"], "-o", dst, "--stream", STREAM))
+                    else:
+                        cli("vod", "download", it["name"], "-o", dst, "--stream", STREAM)
                     if not cached_ok(it):
                         raise RuntimeError("short file")
                     return it["name"], True
