@@ -20,6 +20,7 @@ from fakecam import FakeCam  # noqa: E402
 NT17, NT15 = "IPC_NT17NA616MPW", "IPC_NT15NA416MPW"
 PW = "S3cretCamPass!"
 HOSTKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEVPS1HOSTKEY"
+TOKEN = "0123456789abcdef01234567"     # the app's kit token (24 hex), from POST /api/kits/manage
 
 
 class FakeShell(pv.CamShell):
@@ -167,7 +168,8 @@ class TestProvision(unittest.TestCase):
         w("etc/replay/kitpass/cam10.json", json.dumps({"password": "x"}))
         w("etc/ssh/ssh_host_ed25519_key.pub", HOSTKEY + " root@vps1\n")
 
-    def make(self, dry=False, hv=NT17, device=None, hook=True, link_number=None, man=None, wifi_wait_s=3, **camkw):
+    def make(self, dry=False, hv=NT17, device=None, hook=True, link_number=None, man=None, wifi_wait_s=3,
+             claim_token=TOKEN, **camkw):
         self.cam = getattr(self, "cam", None) or FakeCam(hv, self.man["boards"][hv]["base_firmver"], replay=True,
                                                           password=PW, **camkw)
         self.addCleanup(self.cam.close)
@@ -177,7 +179,8 @@ class TestProvision(unittest.TestCase):
         self.buf = io.StringIO()
         t = fw.Target.from_host(self.cam.url, ssh_port=self.cam.ssh_port)
         p = pv.Provision(t, self.shell, self.vps, PW, man or self.man, dry=dry, link_number=link_number,
-                         out=lambda s: self.buf.write(s + "\n"), link_wait_s=0.5, poll=0.05, wifi_wait_s=wifi_wait_s)
+                         out=lambda s: self.buf.write(s + "\n"), link_wait_s=0.5, poll=0.05, wifi_wait_s=wifi_wait_s,
+                         claim_token=claim_token)
         return p
 
     def status(self, p, step):
@@ -376,6 +379,26 @@ class TestProvision(unittest.TestCase):
         self.assertFalse(p.run())
         self.assertEqual(p.report[-1][0], "admin-password")
         self.assertEqual(self.cam.password, PW)
+
+
+    def test_sticker_needs_the_apps_token_and_never_mints_one(self):
+        os.makedirs(os.path.join(self.root, "etc/replay/kitpass"), exist_ok=True)
+        wfile(os.path.join(self.root, "etc/replay/kitpass/cam14.json"), json.dumps(
+            {"uid": "9527000TESTUID01", "password": "x" * 20, "claimToken": "minted-by-old-provision"}))
+        p = self.make(claim_token=None)
+        self.assertTrue(p.run(), self.buf.getvalue())
+        self.assertEqual(self.status(p, "sticker"), ["NO TOKEN"])
+        out = self.buf.getvalue()
+        self.assertNotIn("/kit?k=", out)
+        self.assertIn("POST /api/kits/manage", out)
+        self.assertNotIn("claimToken", rjson(os.path.join(self.root, "etc/replay/kitpass/cam14.json")))
+        # later, with the app's token: stored with its source and printed on the sticker
+        self.shell = None
+        p2 = self.make()
+        self.assertTrue(p2.run(), self.buf.getvalue())
+        kp = rjson(os.path.join(self.root, "etc/replay/kitpass/cam14.json"))
+        self.assertEqual((kp["claimToken"], kp["claimTokenSource"]), (TOKEN, "app"))
+        self.assertIn("/kit?k=%s" % TOKEN, self.buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ class FakeCam:
                  chunk_delay=0.0, refuse_names=False, drop_once=(), drop_always_from=None,
                  reboot_after_s=0.2, reboot_down_s=0.6, comes_back="new", never_reboot=False,
                  devinfo_fail=False, detail=None, uid="9527000TESTUID01", serial="111122223333444",
-                 final_error=None, wifi_drop_s=0.0, setwifi_refuse=False, modify_refuse=False):
+                 final_error=None, wifi_drop_s=0.0, setwifi_refuse=False, modify_refuse=False, http_enabled=True):
         self.hardver, self.firmver, self.replay = hardver, firmver, replay
         self.files = dict(files or {})
         self.identities = identities or {}
@@ -59,6 +59,14 @@ class FakeCam:
         self.wifi = {"freq": 1, "freqPolicy": 1, "password": "benchpass", "protocol": 3, "ssid": "Bench"}
         self.http_writes = []
         self.serial = serial
+        # a factory unit: blank admin password, HTTP/RTSP off (Baichuan 9000 only), not on the LAN until it reads
+        # the Wi-Fi QR. The Baichuan side is modelled by tests/test_unbox.py's FakeCli on these fields.
+        self.http_enabled = http_enabled
+        self.network = {"httpPort": {"enable": int(http_enabled), "port": 80}, "httpsPort": {"enable": 0, "port": 443},
+                        "onvifPort": {"enable": 0, "port": 8000}, "rtmpPort": {"enable": 0, "port": 1935},
+                        "rtspPort": {"enable": int(http_enabled), "port": 554}, "serverPort": {"enable": 0, "port": 9000}}
+        self.on_lan = True
+        self.qr_seen = None
         self.final_error = final_error      # None | "reject" (error reply, keeps old) | "took" (error reply, flashes)
         self.wifi_drop_s, self.setwifi_refuse, self.modify_refuse = wifi_drop_s, setwifi_refuse, modify_refuse
         self.detail = detail or hardver + "S38E1WF11000000"
@@ -115,7 +123,7 @@ class FakeCam:
                 self.wfile.write(data)
 
             def do_GET(self):
-                if cam.is_down():
+                if cam.is_down() or not cam.http_enabled:
                     return self._drop()
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                 if q.get("cmd") != "Snap" or q.get("token") not in cam.sessions:
@@ -130,7 +138,7 @@ class FakeCam:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(n)
-                if cam.is_down():
+                if cam.is_down() or not cam.http_enabled:
                     return self._drop()
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                 cmd = q.get("cmd")
