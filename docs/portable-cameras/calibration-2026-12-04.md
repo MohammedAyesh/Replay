@@ -156,11 +156,18 @@ replay-cam's `PITCH_MODEL`), so they resolve exactly as before.
   automatically.
 - `verdict: "review"` → auto-measuring runs; only if it fails are the dots posted, with a warning (→ `needs_look`).
 - Auto-measuring with a lens profile: `LENS_DUO3` + the profile is written to the session dir and passed as
-  `autocal_session.py --lens` (its polish stage). Mode: `recordMode`/`mode` from the API if sent, else `pitchMarks.mode`,
-  else the marks' still width; unknown → the camera's only profile if it has exactly one. No profile → the command is
-  exactly as before.
-- API calls unchanged. Tested with a fake API and a fake autocal (`tests/test_worker.py`): 7 set-ups, each path as
-  described; the derived lens file was also run through the real `polish.py` on a copied session (format accepted).
+  `autocal_session.py --lens` (its polish stage). Footage mode: `recordMode` from the API if sent, else the recording's
+  own source width (`sourceGeometry` in its pull job under `/opt/replay/jobs/hq/cam*/`, as `kit_api.py` reads it), else
+  `pitchMarks.mode` or a full-size still's width. Dots are refitted in the still's mode first (a 3840 game frame takes
+  the recording's). **Unknown mode → no profile, stock lens** (`pitch_fit` gets `lensProfile: "stock"`): an 8K profile
+  must never touch 4K footage. No profile → the command is exactly as before.
+- Each set-up is handled on its own (review fix, `pc2-calib2`): malformed `pitchMarks` or a refit that fails or times
+  out falls back to auto-measuring; an autocal timeout or any unexpected error posts `{ok: false, error}` for that
+  set-up only, and the run goes on.
+- API calls unchanged. Tested with a fake API and a fake autocal (`tests/test_worker.py`, 18 checks): analyse off,
+  passed dots, 8K / 4K / unknown footage, a camera without a profile, review dots, malformed marks, refused points,
+  a set-up without `cameraId`, 3840 game frames with and without a mode, and a second run where the refit and autocal
+  both time out. The derived lens file was also run through the real `polish.py` on a copied session (format accepted).
 
 ## 6. A lens profile for a new camera (provisioning)
 
