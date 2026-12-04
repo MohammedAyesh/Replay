@@ -246,3 +246,23 @@ describe("scalePitchLines (fitted panorama lines on another still size)", () => 
     expect(scalePitchLines(lines, 0, 200, 400, 200)).toBeNull();
   });
 });
+
+// No DOM in these tests: the two guards below are checked in the source, where a refactor would drop them.
+describe("player and dots guards", () => {
+  const read = async (rel: string) => (await import("node:fs")).readFileSync(new URL(rel, import.meta.url), "utf8");
+
+  it("the live preview fails (and offers Retry) when Safari's own HLS can't load", async () => {
+    const src = await read("../KitLivePreview.tsx");
+    const native = src.slice(src.indexOf('video.canPlayType("application/vnd.apple.mpegurl")'));
+    expect(native.slice(0, 400)).toContain('video.addEventListener("error", onNativeError)');
+    expect(src).toContain('const onNativeError = () => setInfo((s) => ({ ...s, state: "failed" }))');
+    expect(src).toContain('video.removeEventListener("error", onNativeError)');
+  });
+
+  it("a retake keeps the dots placed since: saved dots come back once per mount", async () => {
+    const src = await read("./MarkPitch.tsx");
+    expect(src).toContain('if (still.state !== "ok" || !saved || saved.source !== source || restoredSavedRef.current) return;');
+    const at = src.indexOf("restoredSavedRef.current) return;");
+    expect(src.slice(at, at + 120)).toContain("restoredSavedRef.current = true;");
+  });
+});
