@@ -84,6 +84,18 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+/**
+ * Where to send the video when it has run past the clip's end (the clip's start, in seconds), or
+ * null to leave it. Only the main clip has a window: the branding intro is a different video,
+ * and the clip's fractions of the recording mean nothing on it.
+ */
+export function clipWindowRestartAt(phase: "intro" | "main", currentTime: number, duration: number, start: number, end: number): number | null {
+  if (phase !== "main" || !duration) return null;
+  const sSec = isFinite(start) ? start * duration : 0;
+  const eSec = isFinite(end) ? end * duration : duration;
+  return currentTime >= eSec ? sSec : null;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Player overlay for user-created clips                               */
 /* ------------------------------------------------------------------ */
@@ -381,6 +393,8 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
    * letterboxed by the server render, so re-applying the crop would double it.
    */
   useEffect(() => {
+    // The branding intro is its own video: never crop it with the clip's path.
+    if (phase !== "main") return;
     const tick = () => {
       const video = videoRef.current;
       if (!video || keyframes.length === 0 || isLocal || serverExportPlayback) {
@@ -404,26 +418,25 @@ function UserClipPlayer({ clip, onClose, onDownloaded }: { clip: UserClip; onClo
     };
     rafRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [keyframes, lStart, lEnd, isLocal, serverExportPlayback, clip.aspectRatio]);
+  }, [keyframes, lStart, lEnd, isLocal, serverExportPlayback, clip.aspectRatio, phase]);
 
   /* Auto-stop when clip window ends — read duration live from the element */
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    // Only the main clip has a window; during the intro this would pause it at the clip's end.
+    if (phase !== "main") return;
     const onTime = () => {
-      const dur = video.duration || 0;
-      if (dur === 0) return;
-      const sSec = isFinite(lStart) ? lStart * dur : 0;
-      const eSec = isFinite(lEnd) ? lEnd * dur : dur;
-      if (video.currentTime >= eSec) {
+      const restartAt = clipWindowRestartAt(phase, video.currentTime, video.duration || 0, lStart, lEnd);
+      if (restartAt != null) {
         video.pause();
         setIsPlaying(false);
-        video.currentTime = sSec;
+        video.currentTime = restartAt;
       }
     };
     const id = setInterval(onTime, 100);
     return () => clearInterval(id);
-  }, [lStart, lEnd]);
+  }, [lStart, lEnd, phase]);
 
   /**
    * Track clip-relative timeline position for the scrub bar.
