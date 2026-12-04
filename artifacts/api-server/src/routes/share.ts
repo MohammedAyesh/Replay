@@ -1069,11 +1069,26 @@ async function resolveSharedClip(req: Request): Promise<ClipRow | null> {
  * preview of what the viewer will actually watch. The panorama is the fallback,
  * and there the clip's own crop has to be applied or the card advertises the
  * wrong part of the pitch.
+ *
+ * One render per clip at a time: concurrent callers (a burst of shares, the
+ * card and the share link together) wait on the render already running instead
+ * of each starting FFmpeg.
  */
-export async function ensureClipPoster(clip: ClipRow): Promise<string | null> {
-  if (clip.posterPath) return clip.posterPath;
-  if (!isBunnyStorageConfigured()) return null;
+export function ensureClipPoster(clip: ClipRow): Promise<string | null> {
+  if (clip.posterPath) return Promise.resolve(clip.posterPath);
+  if (!isBunnyStorageConfigured()) return Promise.resolve(null);
+  const running = posterRenders.get(clip.id);
+  if (running) return running;
+  const render = renderClipPoster(clip).finally(() => {
+    posterRenders.delete(clip.id);
+  });
+  posterRenders.set(clip.id, render);
+  return render;
+}
 
+const posterRenders = new Map<number, Promise<string | null>>();
+
+async function renderClipPoster(clip: ClipRow): Promise<string | null> {
   try {
     let result;
     // A backup (vps1) export is not a URL FFmpeg can open; take the poster
