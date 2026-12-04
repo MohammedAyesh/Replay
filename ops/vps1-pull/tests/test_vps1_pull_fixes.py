@@ -384,9 +384,11 @@ class TestControl(unittest.TestCase):
 
         with mock.patch.object(subprocess, "run", run):
             r = self.cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY})
-        self.assertEqual(r.status_code, 500, r.text)
-        self.assertIn("VAR stop failed", r.json()["detail"])
-        self.assertIn("Bunny delete", r.json()["detail"])
+        self.assertEqual(r.status_code, 200, r.text)            # the app reads non-2xx as "couldn't cancel"
+        self.assertEqual(r.json()["status"], "cancelled")
+        probs = " | ".join(r.json()["cancelProblems"])
+        self.assertIn("VAR stop failed", probs)
+        self.assertIn("Bunny delete", probs)
         d = read_job(self.sb, "cam3", job)
         self.assertEqual((d["status"], d["phase"]), ("cancelled", "cancelled"))
         self.assertEqual(len(d["cancelProblems"]), 2, d)
@@ -394,6 +396,28 @@ class TestControl(unittest.TestCase):
         # asking again answers with the cancelled job
         self.assertEqual(self.cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY}).json()["status"],
                          "cancelled")
+
+    def test_cancel_that_cannot_write_the_json_is_a_5xx_and_keeps_the_marker(self):
+        from fastapi.testclient import TestClient
+        job = "w%011d" % (os.getpid() % 10 ** 11)
+        path = write_job(self.sb, "cam3", job, status="scheduled", phase="scheduled", videoId=None,
+                         requested={"start": "2026-12-05 18:00:00", "end": "2026-12-05 19:00:00"})
+        real_replace = os.replace
+
+        def replace(src, dst):
+            if dst == path:
+                raise OSError(28, "No space left on device")
+            return real_replace(src, dst)
+
+        cl = TestClient(self.c.app, raise_server_exceptions=False)
+        with mock.patch.object(os, "replace", replace):
+            r = cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY})
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(read_job(self.sb, "cam3", job)["status"], "scheduled")
+        self.assertTrue(os.path.exists(path[:-5] + ".cancelling"), "not cancelled: the marker keeps it from resuming")
+        r = cl.delete("/record-hq/cam3/%s" % job, headers={"x-api-key": KEY})     # asking again completes it
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "cancelled"))
+        self.assertFalse(os.path.exists(path[:-5] + ".cancelling"))
 
 
 if __name__ == "__main__":

@@ -825,7 +825,7 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
             pass
     # 2026-12-04: from here on a failing step must not leave the job half-cancelled (marker on, JSON still
     # scheduled/recording, never relaunched nor failed). Each step's failure is noted; the JSON always ends
-    # "cancelled" and the HTTP answer still reports what failed.
+    # "cancelled" and the answer (200, as before) lists what failed in cancelProblems.
     problems = []
     # VAR marker of this booking, if it was on
     try:
@@ -863,7 +863,8 @@ def record_hq_cancel(cam, job, x_api_key: str = Header(None)):
     except OSError:
         pass
     if problems:
-        raise HTTPException(500, "cancelled, but: " + "; ".join(problems))
+        # the cancel itself is done: answer 200 as before (the app reads any non-2xx as "couldn't cancel")
+        print("CANCEL %s/%s cancelled with problems: %s" % (short, job, "; ".join(problems)), flush=True)
     return d
 
 
