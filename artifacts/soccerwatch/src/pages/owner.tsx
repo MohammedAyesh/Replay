@@ -197,6 +197,35 @@ function ammanDate(): string {
   }).format(new Date());
 }
 
+/** Now in Amman as "YYYY-MM-DD HH:MM", the form request times use. */
+export function ammanNowLocal(now: Date = new Date()): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Amman",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
+/**
+ * The same slot one or more weeks later: the first weekly repeat whose start is after `nowLocal`
+ * (Amman "YYYY-MM-DD HH:MM"). Null when the times can't be read.
+ */
+export function nextFutureWeeklySlot(startLocal: string, endLocal: string, nowLocal: string): { startLocal: string; endLocal: string } | null {
+  let start = shiftLocalWeek(startLocal);
+  let end = shiftLocalWeek(endLocal);
+  if (start === startLocal || end === endLocal) return null;
+  for (let i = 0; i < 1000 && start <= nowLocal; i += 1) {
+    start = shiftLocalWeek(start);
+    end = shiftLocalWeek(end);
+  }
+  return start > nowLocal ? { startLocal: start, endLocal: end } : null;
+}
+
 function addDays(value: string, days: number): string {
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day + days));
@@ -1406,7 +1435,15 @@ function RequestCard({
           <Button type="button" variant="secondary" onClick={() => onNewLink(request)} disabled={isLinkActionPending} data-testid={`button-new-link-owner-request-${request.id}`} className="min-h-11 rounded-xl px-3 text-xs"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{copy.newLink}</Button>
         )}
         {(isReady || key === "expired") && (
-          <Button type="button" variant="outline" onClick={() => onRetry({ ...request, startLocal: shiftLocalWeek(request.startLocal), endLocal: shiftLocalWeek(request.endLocal) })} data-testid={`button-rebook-owner-request-${request.id}`} className="min-h-11 rounded-xl px-3 text-xs">
+          <Button type="button" variant="outline" onClick={() => {
+            // The first weekly repeat that is still ahead in Amman: never a charged pull of the past.
+            const slot = nextFutureWeeklySlot(request.startLocal, request.endLocal, ammanNowLocal());
+            if (!slot) return;
+            const when = formatOwnerRequestWindow(slot.startLocal, slot.endLocal, locale);
+            const price = `${formatJod(rateFils)} ${copy.currency}`;
+            if (!window.confirm(locale === "ar" ? `تأكيد الحجز: ${when} · ${price}/س؟` : `Book ${when} · ${price}/h?`)) return;
+            onRetry({ ...request, ...slot });
+          }} data-testid={`button-rebook-owner-request-${request.id}`} className="min-h-11 rounded-xl px-3 text-xs">
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{locale === "ar" ? `احجز نفس الموعد الأسبوع الجاي · ${formatJod(rateFils)} ${copy.currency}/س` : `Book same slot next week · ${formatJod(rateFils)} ${copy.currency}/h`}
           </Button>
         )}
