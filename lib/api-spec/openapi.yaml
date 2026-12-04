@@ -137,7 +137,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [camera1, camera2]
+            pattern: '^camera\d+$'
       responses:
         "200":
           description: Sanitized streaming status
@@ -168,7 +168,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [camera1, camera2]
+            pattern: '^camera\d+$'
       requestBody:
         required: true
         content:
@@ -209,7 +209,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [camera1, camera2]
+            pattern: '^camera\d+$'
       requestBody:
         required: true
         content:
@@ -7192,7 +7192,7 @@ components:
       properties:
         cam:
           type: string
-          enum: [camera1, camera2]
+          pattern: '^camera\d+$'
         state:
           type: string
           enum: [off, running, starting, failed]

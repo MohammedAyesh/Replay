@@ -51,3 +51,21 @@ export function buildMarkingPoints(
     ...(halfwayFar ? { halfwayFar } : {}),
   };
 }
+
+/**
+ * What a pitch fit was computed from: the marked points and the dimensions. A fit is only saved
+ * while these still match, so moving, clearing or re-detecting marks, or changing a dimension,
+ * can never store an old fit with new marks.
+ */
+export function calibrationInputsKey(
+  points: Partial<CameraSetupCalibrationPoints>,
+  dimensions: { length: string | number; width: string | number; height: string | number; distance: string },
+): string {
+  return JSON.stringify([
+    buildMarkingPoints(points),
+    String(dimensions.length),
+    String(dimensions.width),
+    String(dimensions.height),
+    String(dimensions.distance),
+  ]);
+}

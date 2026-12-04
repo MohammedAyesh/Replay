@@ -2260,6 +2260,12 @@ router.post("/admin/stat-unlocks/:id/:action", async (req, res): Promise<void> =
         res.status(409).json({ error: "This booking was cancelled, so its payment can't be marked paid", booking });
         return;
       }
+      // Its recording failed (never charged): nothing will be delivered, so the
+      // transfer is not marked paid. Turn the payment down and refund it by hand.
+      if (booking.status === "failed") {
+        res.status(409).json({ error: "This booking's recording failed, so its payment can't be marked paid. Reject the payment and refund it.", booking });
+        return;
+      }
     } else if (room && row.status === "pending") {
       const rejected = await rejectBookingPayment(room.requestId, row.method);
       if ("error" in rejected) {

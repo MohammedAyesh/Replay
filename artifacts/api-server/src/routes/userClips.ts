@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request } from "express";
 import { followCrop, type FollowPoint } from "../lib/personalMoments";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -57,7 +57,7 @@ import {
 } from "../lib/bunny";
 import { classifyPortfolioSourceError } from "../lib/portfolioPlayback";
 import { clipSettingsTable } from "@workspace/db";
-import { renderClip, cleanupTempFile, bufferRemoteClip, bufferCameraHlsClip } from "../lib/ffmpegExport";
+import { renderClip, cleanupTempFile, bufferRemoteClip, bufferCameraHlsClip, MAX_CLIP_SECONDS } from "../lib/ffmpegExport";
 import { cleanChoice, endScreenFor, endScreenOptions, planClipBranding } from "../lib/clipBranding/plan";
 import { MAX_CARD_STATS } from "../lib/clipBranding/types";
 import { PREVIEW_DIMS, renderPreviewPng } from "../lib/clipBranding/preview";
@@ -262,6 +262,22 @@ export function adminClipExportSnapshot(clipId: number): {
   };
 }
 
+/**
+ * Clip length is checked early against the export's own hard limit
+ * (MAX_CLIP_SECONDS, 1800 s unless the env overrides it): the same limit
+ * renderClip has always enforced, just before any footage is buffered.
+ * Admin → Settings "clip.maxDurationSeconds" (default 600) is deliberately NOT
+ * enforced here, as before: clips of 600–1800 s have always exported, and
+ * enforcing it would break them.
+ */
+
+/**
+ * An export that can never succeed as saved (selection longer than the limit,
+ * or empty once clamped to the recording). It is not handed to the backup
+ * renderer and the missing-export backfill does not retry it.
+ */
+export class PermanentClipExportError extends Error {}
+
 export function normalizeExportWindow(
   startTime: number,
   endTime: number,
@@ -370,17 +386,41 @@ async function clipMediaUrls(
 
 const BUNNY_VIDEO_GUID_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
 
+/**
+ * Limits on the missing-export backfill. user_clips records neither why an
+ * export failed nor when it last changed, so: clips older than this are left
+ * alone (their source footage is past retention anyway, and a manual export
+ * still works); each clip gets a few automatic attempts per server process; and
+ * a failure this process knows is permanent is never retried automatically.
+ */
+export const MISSING_EXPORT_BACKFILL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const MISSING_EXPORT_BACKFILL_MAX_ATTEMPTS = 3;
+const permanentExportFailures = new Set<number>();
+const backfillAttempts = new Map<number, number>();
+
 export function shouldRetryMissingClipExport(
-  clip: { videoId: string; exportStatus: string | null; exportedUrl?: string | null },
+  clip: { id?: number; videoId: string; exportStatus: string | null; exportedUrl?: string | null; createdAt?: Date | null },
   sourceExists: boolean,
   alreadyInFlight: boolean,
+  now = Date.now(),
 ): boolean {
   return sourceExists
     && !alreadyInFlight
     && !clip.exportedUrl
     && !isLiveVideoId(clip.videoId)
     && BUNNY_VIDEO_GUID_RE.test(clip.videoId)
-    && (clip.exportStatus == null || clip.exportStatus === "error");
+    && (clip.exportStatus == null || clip.exportStatus === "error")
+    && withinMissingExportBackfillLimits(clip, now);
+}
+
+function withinMissingExportBackfillLimits(
+  clip: { id?: number; createdAt?: Date | null },
+  now = Date.now(),
+): boolean {
+  if (clip.createdAt && now - clip.createdAt.getTime() > MISSING_EXPORT_BACKFILL_MAX_AGE_MS) return false;
+  if (clip.id === undefined) return true;
+  return !permanentExportFailures.has(clip.id)
+    && (backfillAttempts.get(clip.id) ?? 0) < MISSING_EXPORT_BACKFILL_MAX_ATTEMPTS;
 }
 
 export function isSoftDeletedClip(clip: { hiddenReason?: string | null }): boolean {
@@ -939,8 +979,14 @@ async function runBackgroundExport(
         clipDuration = savedDuration;
       }
       if (clipDuration <= 0) {
-        throw new Error(
+        throw new PermanentClipExportError(
           `Clip selection has no content after clamping to the ${totalDuration}s recording`,
+        );
+      }
+      // renderClip's hard limit, checked before anything is buffered or encoded.
+      if (clipDuration > MAX_CLIP_SECONDS) {
+        throw new PermanentClipExportError(
+          `Clip is ${Math.round(clipDuration)}s, longer than the ${MAX_CLIP_SECONDS}s export limit`,
         );
       }
 
@@ -1346,7 +1392,21 @@ async function runBackgroundExport(
           err instanceof Error ? err.message : String(err),
         );
       }
-      if (classifyPortfolioSourceError(err) === "expired") {
+      if (err instanceof PermanentClipExportError) {
+        // The backup renderer would fail the same way, and so would every retry.
+        permanentExportFailures.add(clipId);
+        await db.update(userClipsTable)
+          .set({ exportStatus: clip.exportedUrl ? "done" : "error" })
+          .where(and(
+            eq(userClipsTable.id, clipId),
+            inArray(userClipsTable.exportStatus, [
+              "pending",
+              PENDING_VPS1_OVERFLOW,
+              PENDING_LOCAL_FALLBACK,
+              PENDING_VPS1_AFTER_PRIMARY,
+            ]),
+          ));
+      } else if (classifyPortfolioSourceError(err) === "expired") {
         if (options.batchReclip) {
           await db.update(userClipsTable)
             .set({ exportStatus: clip.exportedUrl ? "done" : "error" })
@@ -1720,6 +1780,7 @@ export async function queueUserClipExport(clip: typeof userClipsTable.$inferSele
 export async function queueMissingClipExportIfEligible(
   clip: typeof userClipsTable.$inferSelect,
 ): Promise<boolean> {
+  if (!withinMissingExportBackfillLimits(clip)) return false;
   const streamlessSource = await isStreamlessStorageClip(clip);
   const primaryAvailable = isBunnyStorageConfigured() && (streamlessSource || isBunnyConfigured());
   const backupAvailable = isBackupExportConfigured();
@@ -1769,9 +1830,10 @@ export async function queueMissingClipExportIfEligible(
     .returning({ id: userClipsTable.id });
   if (!claimed) return false;
 
+  backfillAttempts.set(clip.id, (backfillAttempts.get(clip.id) ?? 0) + 1);
   inFlight.add(clip.id);
   startBackgroundExport({ ...clip, exportStatus: "pending" });
-  logger.info({ clipId: clip.id }, "Queued an export from the missing-export backfill");
+  logger.info({ clipId: clip.id, attempt: backfillAttempts.get(clip.id) }, "Queued an export from the missing-export backfill");
   return true;
 }
 
@@ -1796,6 +1858,7 @@ function startMissingExportBackfill(intervalMs = 10 * 60_000): () => void {
           gt(userClipsTable.id, cursor),
           isNull(userClipsTable.exportedUrl),
           or(isNull(userClipsTable.exportStatus), eq(userClipsTable.exportStatus, "error")),
+          gt(userClipsTable.createdAt, new Date(Date.now() - MISSING_EXPORT_BACKFILL_MAX_AGE_MS)),
         ))
         .orderBy(asc(userClipsTable.id))
         .limit(3);
@@ -1898,26 +1961,36 @@ router.post("/user-clips", async (req, res): Promise<void> => {
   // Prefer the exact recording supplied by the page. Older callers may only
   // know the video ID, in which case link only an unambiguous exact GUID match.
   let sourceRecordingId: number | null = null;
+  // The source's length, when known here, so an over-long selection is refused
+  // before anything is buffered. 0 = unknown; the export re-checks against the
+  // real playlist duration.
+  let sourceDurationSec = ownerShare?.status === "ready" ? Number(ownerShare.requestedSeconds) || 0 : 0;
   if (!ownerShare && !videoId.startsWith("live:")) {
     if (recordingId != null) {
       const [recording] = await db.select({
         id: recordingsTable.id,
         videoUrl: recordingsTable.videoUrl,
+        duration: recordingsTable.duration,
       }).from(recordingsTable).where(eq(recordingsTable.id, recordingId)).limit(1);
       if (!recording || extractBunnyVideoId(recording.videoUrl)?.toLowerCase() !== videoId.toLowerCase()) {
         res.status(400).json({ error: "recordingId does not match videoId" });
         return;
       }
       sourceRecordingId = recording.id;
+      sourceDurationSec = parseRecordingDuration(recording.duration);
     } else {
       const possibleRecordings = await db.select({
         id: recordingsTable.id,
         videoUrl: recordingsTable.videoUrl,
+        duration: recordingsTable.duration,
       }).from(recordingsTable).where(like(recordingsTable.videoUrl, `%${videoId}%`));
       const exactMatches = possibleRecordings.filter(
         (recording) => extractBunnyVideoId(recording.videoUrl)?.toLowerCase() === videoId.toLowerCase(),
       );
-      if (exactMatches.length === 1) sourceRecordingId = exactMatches[0].id;
+      if (exactMatches.length === 1) {
+        sourceRecordingId = exactMatches[0].id;
+        sourceDurationSec = parseRecordingDuration(exactMatches[0].duration);
+      }
     }
   }
 
@@ -1941,6 +2014,21 @@ router.post("/user-clips", async (req, res): Promise<void> => {
       .where(eq(recordingsTable.id, sourceRecordingId))
       .limit(1);
     if (recAcademy) validAcademyId = recAcademy.academyId;
+  }
+
+  // startTime/endTime are fractions of the recording: the clip is that share of
+  // the source's length. Refuse what the export would refuse, before the row exists.
+  if (sourceDurationSec > 0) {
+    const maxSeconds = MAX_CLIP_SECONDS;
+    const { clipDuration } = normalizeExportWindow(startTime, endTime, sourceDurationSec);
+    if (clipDuration > maxSeconds) {
+      res.status(400).json({
+        error: `Clips can be at most ${maxSeconds} seconds long`,
+        code: "clip_too_long",
+        maxDurationSeconds: maxSeconds,
+      });
+      return;
+    }
   }
 
   const [row] = await db
@@ -2320,6 +2408,62 @@ router.post("/user-clips/:id/like", async (req, res): Promise<void> => {
   res.json(ToggleUserClipLikeResponse.parse({ liked, likeCount: newCount }));
 });
 
+/**
+ * Who may count a view or a share on a clip: the viewer must be able to see it.
+ * Owner always; otherwise not hidden, not blocked either way, and public, or the
+ * viewer is an admin, follows a followers-only creator, or the clip is in a
+ * published weekly highlight they can open. Signed-out viewers count only on
+ * public clips.
+ */
+async function viewerCanSeeClip(
+  clip: typeof userClipsTable.$inferSelect,
+  userId: number | null,
+): Promise<boolean> {
+  if (userId !== null && clip.userId === userId) return true;
+  if (clip.isHidden) return false;
+  if (userId === null) return clip.visibility === "public";
+  if (await isBlockedEitherWay(userId, clip.userId)) return false;
+  if (clip.visibility === "public") return true;
+  const [viewer] = await db.select({ isAdmin: usersTable.isAdmin }).from(usersTable)
+    .where(eq(usersTable.id, userId)).limit(1);
+  if (viewer?.isAdmin) return true;
+  if (clip.visibility === "followers") {
+    const [follows] = await db.select({ id: followsTable.followeeId }).from(followsTable)
+      .where(and(eq(followsTable.followerId, userId), eq(followsTable.followeeId, clip.userId))).limit(1);
+    if (follows) return true;
+  }
+  const highlighted = await db.select({ id: weeklyHighlightsTable.id }).from(highlightClipsTable)
+    .innerJoin(weeklyHighlightsTable, eq(weeklyHighlightsTable.id, highlightClipsTable.highlightId))
+    .where(and(eq(highlightClipsTable.clipId, clip.id), eq(weeklyHighlightsTable.status, "published"),
+      or(isNull(weeklyHighlightsTable.userId), eq(weeklyHighlightsTable.userId, userId)))).limit(1);
+  return highlighted.length > 0;
+}
+
+/** A view or share counts once per viewer (account, else address) per clip per hour. */
+const ENGAGEMENT_WINDOW_MS = 60 * 60_000;
+const countedEngagement = new Map<string, number>();
+
+export function resetClipEngagementCounting(): void {
+  countedEngagement.clear();
+}
+
+function firstEngagementInWindow(kind: "view" | "share", clipId: number, viewer: string, now = Date.now()): boolean {
+  if (countedEngagement.size > 50_000) {
+    for (const [key, until] of countedEngagement) if (until <= now) countedEngagement.delete(key);
+  }
+  const key = `${kind}:${clipId}:${viewer}`;
+  const until = countedEngagement.get(key);
+  if (until !== undefined && until > now) return false;
+  countedEngagement.set(key, now + ENGAGEMENT_WINDOW_MS);
+  return true;
+}
+
+function engagementViewerKey(req: Request, userId: number | null): string {
+  if (userId !== null) return `u:${userId}`;
+  const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim();
+  return `ip:${forwarded || req.ip || "unknown"}`;
+}
+
 router.post("/user-clips/:id/view", async (req, res): Promise<void> => {
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const params = RecordViewParams.safeParse({ id: parseInt(raw, 10) });
@@ -2341,6 +2485,13 @@ router.post("/user-clips/:id/view", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Clip not found" });
     return;
   }
+  // Signed-out viewers of public clips may count a view; nobody counts one on a
+  // clip they could not open.
+  const viewerId = (await getLocalUserId(req)) ?? null;
+  if (!(await viewerCanSeeClip(clip, viewerId))) {
+    res.status(404).json({ error: "Clip not found" });
+    return;
+  }
 
   const body = RecordViewBody.safeParse(req.body);
   if (!body.success) {
@@ -2349,8 +2500,8 @@ router.post("/user-clips/:id/view", async (req, res): Promise<void> => {
   }
 
   const { secondsWatched } = body.data;
-  // Only count views with meaningful watch time (>2 seconds)
-  if (secondsWatched > 2) {
+  // Only count views with meaningful watch time (>2 seconds), once per viewer per hour.
+  if (secondsWatched > 2 && firstEngagementInWindow("view", userClipId, engagementViewerKey(req, viewerId))) {
     // Atomic increment — computing viewCount + 1 in JS from an earlier read
     // loses concurrent views.
     const [updated] = await db
@@ -2384,6 +2535,11 @@ router.post("/user-clips/:id/view", async (req, res): Promise<void> => {
 });
 
 router.post("/user-clips/:id/share", async (req, res): Promise<void> => {
+  const userId = await getLocalUserId(req);
+  if (!userId) {
+    unauthenticatedResponse(res, req);
+    return;
+  }
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const params = RecordShareParams.safeParse({ id: parseInt(raw, 10) });
   if (!params.success) {
@@ -2404,15 +2560,24 @@ router.post("/user-clips/:id/share", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Clip not found" });
     return;
   }
+  if (!(await viewerCanSeeClip(clip, userId))) {
+    res.status(404).json({ error: "Clip not found" });
+    return;
+  }
 
-  // Atomic increment — see the view handler above.
-  const [updatedShare] = await db
-    .update(userClipsTable)
-    .set({ shareCount: sql`${userClipsTable.shareCount} + 1` })
-    .where(eq(userClipsTable.id, userClipId))
-    .returning({ shareCount: userClipsTable.shareCount });
-  const newShareCount = updatedShare?.shareCount ?? clip.shareCount + 1;
-  const newScore = await updateClipScore(userClipId);
+  // Atomic increment — see the view handler above. One counted share per
+  // person per clip per hour, so the ranking is not a loop of POSTs.
+  let newShareCount = clip.shareCount;
+  let newScore = clip.score;
+  if (firstEngagementInWindow("share", userClipId, engagementViewerKey(req, userId))) {
+    const [updatedShare] = await db
+      .update(userClipsTable)
+      .set({ shareCount: sql`${userClipsTable.shareCount} + 1` })
+      .where(eq(userClipsTable.id, userClipId))
+      .returning({ shareCount: userClipsTable.shareCount });
+    newShareCount = updatedShare?.shareCount ?? clip.shareCount + 1;
+    newScore = await updateClipScore(userClipId);
+  }
 
   // Start the poster now, in the background. WhatsApp fetches the card within
   // seconds of the link being pasted, and a card whose og:image 404s is cached

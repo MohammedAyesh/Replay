@@ -486,7 +486,7 @@ export const useWithdrawPlayerIdentificationRequest = <TError = ErrorType<void>,
       return useMutation(getWithdrawPlayerIdentificationRequestMutationOptions(options));
     }
 
-export const getGetStreamingStatusUrl = (cam: 'camera1' | 'camera2',) => {
+export const getGetStreamingStatusUrl = (cam: string,) => {
 
 
 
@@ -497,7 +497,7 @@ export const getGetStreamingStatusUrl = (cam: 'camera1' | 'camera2',) => {
 /**
  * @summary Get social streaming status for an authorized camera
  */
-export const getStreamingStatus = async (cam: 'camera1' | 'camera2', options?: RequestInit): Promise<LiveRtmpStatus> => {
+export const getStreamingStatus = async (cam: string, options?: RequestInit): Promise<LiveRtmpStatus> => {
 
   return customFetch<LiveRtmpStatus>(getGetStreamingStatusUrl(cam),
   {
@@ -512,14 +512,14 @@ export const getStreamingStatus = async (cam: 'camera1' | 'camera2', options?: R
 
 
 
-export const getGetStreamingStatusQueryKey = (cam: 'camera1' | 'camera2',) => {
+export const getGetStreamingStatusQueryKey = (cam: string,) => {
     return [
     `/api/live/rtmp/status/${cam}`
     ] as const;
     }
 
 
-export const getGetStreamingStatusQueryOptions = <TData = Awaited<ReturnType<typeof getStreamingStatus>>, TError = ErrorType<void>>(cam: 'camera1' | 'camera2', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStreamingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetStreamingStatusQueryOptions = <TData = Awaited<ReturnType<typeof getStreamingStatus>>, TError = ErrorType<void>>(cam: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStreamingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -546,7 +546,7 @@ export type GetStreamingStatusQueryError = ErrorType<void>
  */
 
 export function useGetStreamingStatus<TData = Awaited<ReturnType<typeof getStreamingStatus>>, TError = ErrorType<void>>(
- cam: 'camera1' | 'camera2', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStreamingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ cam: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStreamingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
@@ -563,7 +563,7 @@ export function useGetStreamingStatus<TData = Awaited<ReturnType<typeof getStrea
 
 
 
-export const getStartStreamingUrl = (cam: 'camera1' | 'camera2',) => {
+export const getStartStreamingUrl = (cam: string,) => {
 
 
 
@@ -574,7 +574,7 @@ export const getStartStreamingUrl = (cam: 'camera1' | 'camera2',) => {
 /**
  * @summary Start streaming to a social platform
  */
-export const startStreaming = async (cam: 'camera1' | 'camera2',
+export const startStreaming = async (cam: string,
     streamingStartInput: StreamingStartInput, options?: RequestInit): Promise<LiveRtmpStatus> => {
 
   return customFetch<LiveRtmpStatus>(getStartStreamingUrl(cam),
@@ -590,8 +590,8 @@ export const startStreaming = async (cam: 'camera1' | 'camera2',
 
 
 export const getStartStreamingMutationOptions = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStartInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStartInput>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: string;data: BodyType<StreamingStartInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: string;data: BodyType<StreamingStartInput>}, TContext> => {
 
 const mutationKey = ['startStreaming'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -603,7 +603,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startStreaming>>, {cam: 'camera1' | 'camera2';data: BodyType<StreamingStartInput>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startStreaming>>, {cam: string;data: BodyType<StreamingStartInput>}> = (props) => {
           const {cam,data} = props ?? {};
 
           return  startStreaming(cam,data,requestOptions)
@@ -624,17 +624,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Start streaming to a social platform
  */
 export const useStartStreaming = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStartInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startStreaming>>, TError,{cam: string;data: BodyType<StreamingStartInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof startStreaming>>,
         TError,
-        {cam: 'camera1' | 'camera2';data: BodyType<StreamingStartInput>},
+        {cam: string;data: BodyType<StreamingStartInput>},
         TContext
       > => {
       return useMutation(getStartStreamingMutationOptions(options));
     }
 
-export const getStopStreamingUrl = (cam: 'camera1' | 'camera2',) => {
+export const getStopStreamingUrl = (cam: string,) => {
 
 
 
@@ -645,7 +645,7 @@ export const getStopStreamingUrl = (cam: 'camera1' | 'camera2',) => {
 /**
  * @summary Stop social streaming for an authorized camera
  */
-export const stopStreaming = async (cam: 'camera1' | 'camera2',
+export const stopStreaming = async (cam: string,
     streamingStopInput: StreamingStopInput, options?: RequestInit): Promise<LiveRtmpStatus> => {
 
   return customFetch<LiveRtmpStatus>(getStopStreamingUrl(cam),
@@ -661,8 +661,8 @@ export const stopStreaming = async (cam: 'camera1' | 'camera2',
 
 
 export const getStopStreamingMutationOptions = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStopInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStopInput>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: string;data: BodyType<StreamingStopInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: string;data: BodyType<StreamingStopInput>}, TContext> => {
 
 const mutationKey = ['stopStreaming'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -674,7 +674,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopStreaming>>, {cam: 'camera1' | 'camera2';data: BodyType<StreamingStopInput>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopStreaming>>, {cam: string;data: BodyType<StreamingStopInput>}> = (props) => {
           const {cam,data} = props ?? {};
 
           return  stopStreaming(cam,data,requestOptions)
@@ -695,11 +695,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Stop social streaming for an authorized camera
  */
 export const useStopStreaming = <TError = ErrorType<void>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: 'camera1' | 'camera2';data: BodyType<StreamingStopInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopStreaming>>, TError,{cam: string;data: BodyType<StreamingStopInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof stopStreaming>>,
         TError,
-        {cam: 'camera1' | 'camera2';data: BodyType<StreamingStopInput>},
+        {cam: string;data: BodyType<StreamingStopInput>},
         TContext
       > => {
       return useMutation(getStopStreamingMutationOptions(options));

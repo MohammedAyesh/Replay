@@ -73,6 +73,7 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
   const [cursor, setCursor] = useState<NormPoint>({ x: EXPECT_X.farLeft, y: EXPECT_Y.farLeft });
   const [focused, setFocused] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const restoredSavedRef = useRef(false);
 
   // ── the still: full size first (a far corner is ~5× sharper), the sub stream as a fallback
   useEffect(() => {
@@ -108,9 +109,11 @@ export function MarkPitch({ kitId, setupId, source = "live", frameAt = 0, initia
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [kitId, setupId, source, frameAt, bust]);
 
-  // Dots saved on this same picture size come back as they were.
+  // Dots saved on this same picture size come back as they were: once, on the first picture. A retake
+  // loads a new picture but must keep the dots the person has placed since.
   useEffect(() => {
-    if (still.state !== "ok" || !saved || saved.source !== source) return;
+    if (still.state !== "ok" || !saved || saved.source !== source || restoredSavedRef.current) return;
+    restoredSavedRef.current = true;
     const back = fromPixelPoints(saved.points, saved.imageWidth, saved.imageHeight);
     setMarks(back);
     setActive(nextMissing(back) ?? "farLeft");

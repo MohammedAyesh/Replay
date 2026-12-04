@@ -27,6 +27,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { isDeleteConfirmation, deletionErrorMessage } from "@/lib/account-deletion";
+import { stopPushOnThisDevice } from "@/lib/push-notifications";
 import { ReplayMark } from "@/components/ReplayMark";
 import { useVenueMemberships } from "@/lib/venue-api";
 import { useKitAccess } from "@/lib/kits-api";
@@ -87,6 +88,8 @@ export default function Account() {
         } catch {
           // Continue to the landing page if browser storage is unavailable.
         }
+        // The account's push rows went with it (ON DELETE CASCADE); stop this browser's subscription too.
+        await stopPushOnThisDevice();
         try {
           await signOut();
         } catch {
@@ -130,16 +133,20 @@ export default function Account() {
       return;
     }
 
-    // Clear backend session (fire-and-forget)
-    fetch(`${basePath}/api/auth/logout`, { method: "POST", credentials: "include" })
-      .catch(() => {});
+    // Stop this device's chat notifications first, while the session can still remove them on the
+    // server. Bounded and never throws, so it can't keep anyone from signing out.
+    void stopPushOnThisDevice().then(() => {
+      // Clear backend session (fire-and-forget)
+      fetch(`${basePath}/api/auth/logout`, { method: "POST", credentials: "include" })
+        .catch(() => {});
 
-    // Sign out of Clerk, then navigate.  We race against a 700ms timeout
-    // so the user isn't stuck if signOut hangs or never resolves.
-    const signOutPromise = signOut().catch(() => {});
-    const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 700));
-    Promise.race([signOutPromise, timeoutPromise]).then(() => {
-      window.location.replace(`${basePath}/`);
+      // Sign out of Clerk, then navigate.  We race against a 700ms timeout
+      // so the user isn't stuck if signOut hangs or never resolves.
+      const signOutPromise = signOut().catch(() => {});
+      const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 700));
+      Promise.race([signOutPromise, timeoutPromise]).then(() => {
+        window.location.replace(`${basePath}/`);
+      });
     });
   };
 

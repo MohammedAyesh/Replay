@@ -170,6 +170,32 @@ export function setClipEnd(w: ClipWindow, which: "from" | "to", playhead: number
   return nudgeClip(w, which, playhead - (which === "from" ? w.from : w.to), durationS);
 }
 
+/**
+ * A user clip stores its start and end as 0..1 fractions of the recording (the API's
+ * normalizeExportWindow and every player multiply them by the video's duration). Converts a
+ * window in seconds with the video's real duration; null while that duration is unknown or
+ * the window is empty.
+ */
+export function clipWindowToFractions(w: ClipWindow, videoDurationS: number | null | undefined): { startTime: number; endTime: number } | null {
+  if (videoDurationS == null || !Number.isFinite(videoDurationS) || videoDurationS <= 0) return null;
+  const startTime = Math.max(0, Math.min(1, w.from / videoDurationS));
+  const endTime = Math.max(0, Math.min(1, w.to / videoDurationS));
+  if (!(endTime > startTime)) return null;
+  return { startTime, endTime };
+}
+
+/**
+ * Seconds into the video for a stored clip. Fractions are multiplied by the video's duration
+ * (null while it is unknown). Clips this tab saved before 2026-12-04 stored seconds; an end
+ * past 1 can only be seconds, so those are read as they are.
+ */
+export function storedClipSeconds(startTime: number, endTime: number, videoDurationS: number | null | undefined): ClipWindow | null {
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) return null;
+  if (endTime > 1) return { from: startTime, to: endTime };
+  if (videoDurationS == null || !Number.isFinite(videoDurationS) || videoDurationS <= 0) return null;
+  return { from: startTime * videoDurationS, to: endTime * videoDurationS };
+}
+
 export type ClipView = "follow" | "panorama";
 export type CropKeyframe = { t: number; x: number; y: number; w: number; h: number };
 

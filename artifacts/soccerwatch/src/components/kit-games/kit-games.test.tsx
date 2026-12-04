@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   role: "manage" as "manage" | "use",
   ballPath: null as unknown,
   gamesError: false,
+  clips: [] as unknown[],
 }));
 
 vi.mock("@/i18n/context", () => ({ useLocale: () => ({ locale: state.locale, setLocale: () => {} }) }));
@@ -24,7 +25,7 @@ vi.mock("@/components/clip-player/ClipPlayer", () => ({
 vi.mock("@workspace/api-client-react", () => ({
   getListUserClipsQueryKey: () => ["clips"],
   useCreateUserClip: () => ({ mutateAsync: async () => ({}), isPending: false, isError: false, reset: () => {} }),
-  useListUserClips: () => ({ data: [], isLoading: false, isError: false }),
+  useListUserClips: () => ({ data: state.clips, isLoading: false, isError: false }),
   getUserClipShareLink: async () => ({ shareUrl: "https://x/c/1" }),
   recordShare: async () => ({}),
 }));
@@ -55,6 +56,7 @@ vi.mock("@/lib/kit-games-api", async (importOriginal) => {
 });
 
 import { GameView, GamesLibrary } from "./index";
+import { GameClips } from "./GameClips";
 
 const iso = (minFromNow: number) => new Date(Date.now() + minFromNow * 60_000).toISOString();
 
@@ -154,5 +156,27 @@ describe("GameView ready", () => {
     const html = view(ready, { locale: "ar", ball });
     expect(html).toContain('dir="rtl"');
     expect(html).toContain("كاميرا بتلحق الطابة");
+  });
+});
+
+describe("GameClips", () => {
+  const clip = (over: Record<string, unknown>) => ({ id: 1, videoId: "vid-1", title: "Goal", startTime: 0.1, endTime: 0.12, ...over });
+  const render = (videoDurationS: number | null) => {
+    state.locale = "en";
+    return renderToStaticMarkup(<Router ssrPath="/kit"><GameClips videoId="vid-1" videoDurationS={videoDurationS} enabled onPlay={() => {}} /></Router>);
+  };
+  it("shows a clip's stored fractions as times in the video", () => {
+    state.clips = [clip({})];
+    expect(render(600)).toContain("1:00–1:12");
+  });
+  it("still shows clips saved in seconds before the fix", () => {
+    state.clips = [clip({ startTime: 92, endTime: 104 })];
+    expect(render(600)).toContain("1:32–1:44");
+  });
+  it("shows no made-up times while the video length is unknown", () => {
+    state.clips = [clip({})];
+    const html = render(null);
+    expect(html).not.toContain("0:00–0:00");
+    expect(html).toContain("disabled");
   });
 });
