@@ -386,6 +386,7 @@ async function buildRosterHintsBestEffort(
   recordingId: number,
   sourceRecordingIds: number[],
   cache?: RosterHintCache,
+  options: { propagateError?: boolean } = {},
 ): Promise<RosterHints | undefined> {
   try {
     return await buildRosterHintsForJob(recordingId, sourceRecordingIds, cache);
@@ -394,6 +395,7 @@ async function buildRosterHintsBestEffort(
       { err: error, recordingId, sourceRecordingIds },
       "Roster hints unavailable; continuing without them",
     );
+    if (options.propagateError) throw error;
     return undefined;
   }
 }
@@ -882,13 +884,17 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
     attempts: number;
     previousNotBefore: Date | null;
     previousError: string | null;
+    previousUpdatedAt: Date;
   } | null = null;
   try {
     await sweepStaleJobs(now);
     claimed = await db.transaction(async (tx) => {
       const result = await tx.execute(sql`
         WITH candidate AS MATERIALIZED (
-          SELECT id, not_before AS previous_not_before, error AS previous_error
+          SELECT id,
+                 not_before AS previous_not_before,
+                 error AS previous_error,
+                 updated_at AS previous_updated_at
             FROM analysis_jobs
            WHERE status = 'queued'
              AND (not_before IS NULL OR not_before <= ${now})
@@ -911,7 +917,8 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
            AND job.status = 'queued'
         RETURNING job.id, job.recording_id, job.source_recording_ids,
                   job.match_start_seconds, job.params, job.attempts,
-                  candidate.previous_not_before, candidate.previous_error
+                  candidate.previous_not_before, candidate.previous_error,
+                  candidate.previous_updated_at
       `);
       const claimedRow = (result.rows as Array<{
         id: number;
@@ -920,8 +927,9 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
         match_start_seconds: number;
         params: Record<string, unknown>;
         attempts: number;
-        previous_not_before: Date | null;
+        previous_not_before: Date | string | null;
         previous_error: string | null;
+        previous_updated_at: Date | string;
       }>)[0];
       const resultClaim = claimedRow
         ? {
@@ -931,8 +939,11 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
             matchStartSeconds: Number(claimedRow.match_start_seconds),
             params: claimedRow.params,
             attempts: claimedRow.attempts,
-            previousNotBefore: claimedRow.previous_not_before,
+            previousNotBefore: claimedRow.previous_not_before === null
+              ? null
+              : new Date(claimedRow.previous_not_before),
             previousError: claimedRow.previous_error,
+            previousUpdatedAt: new Date(claimedRow.previous_updated_at),
           }
         : null;
 
@@ -953,7 +964,7 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
           },
         });
       return resultClaim;
-      });
+    });
 
     if (!claimed) { res.json({ job: null }); return; }
     const found = await loadSources(claimed.sourceRecordingIds);
@@ -967,7 +978,12 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
     const suppliedRosterHints = params.rosterHints;
     if (typeof suppliedRosterHints !== "object" || suppliedRosterHints === null || Array.isArray(suppliedRosterHints)) {
       delete params.rosterHints;
-      const rosterHints = await buildRosterHintsBestEffort(claimed.recordingId, claimed.sourceRecordingIds);
+      const rosterHints = await buildRosterHintsBestEffort(
+        claimed.recordingId,
+        claimed.sourceRecordingIds,
+        undefined,
+        { propagateError: true },
+      );
       if (rosterHints) params.rosterHints = rosterHints;
     }
     logger.info({ jobId: claimed.id, workerId }, "Analysis job claimed");
@@ -998,7 +1014,7 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
                 heartbeatAt: null,
                 notBefore: claimed!.previousNotBefore,
                 error: claimed!.previousError,
-                updatedAt: new Date(),
+                updatedAt: claimed!.previousUpdatedAt,
               })
               .where(and(
                 eq(analysisJobsTable.id, claimed!.id),
@@ -1018,6 +1034,10 @@ router.post("/worker/analysis/claim", async (req, res): Promise<void> => {
           break;
         } catch (restoreError) {
           rollbackError = restoreError;
+          logger.error(
+            { err: restoreError, jobId: claimed.id, workerId, attempt },
+            "Could not restore an unacknowledged analysis job claim",
+          );
           if (attempt < 3 && isTransientConnectionError(restoreError)) {
             await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** (attempt - 1)));
             continue;

@@ -814,6 +814,7 @@ describe("claiming", () => {
         heartbeatAt: null,
         notBefore: before.notBefore,
         error: before.error,
+        updatedAt: before.updatedAt,
       });
       const [worker] = await db.select().from(analysisWorkersTable)
         .where(eq(analysisWorkersTable.id, "rollback-worker"));
@@ -943,22 +944,26 @@ describe("roster hints for analysis", () => {
     expect(claim.body.job.params.rosterHints).toEqual(override);
   });
 
-  it("returns a claimed job without roster hints when hint building fails", async () => {
+  it("rolls the claim back when roster hint building fails", async () => {
     await queueJob({ sourceRecordingIds: [recA] }).expect(201);
+    const [before] = await db.select().from(analysisJobsTable)
+      .where(eq(analysisJobsTable.recordingId, recA));
     const hintsSpy = vi.spyOn(rosterHintsModule, "buildRosterHintsForJob")
       .mockRejectedValue(new Error("simulated roster lookup failure"));
     try {
-      const claim = await asWorker("/api/worker/analysis/claim").expect(200);
-      expect(claim.body.job).toMatchObject({ recordingId: recA });
-      expect(claim.body.job.params).not.toHaveProperty("rosterHints");
+      const claim = await asWorker("/api/worker/analysis/claim", "roster-worker").expect(503);
+      expect(claim.body.error).toContain("Could not prepare");
+      expect(claim.headers["retry-after"]).toBe("2");
 
-      const [job] = await db.select().from(analysisJobsTable)
-        .where(eq(analysisJobsTable.recordingId, recA));
-      const [worker] = await db.select().from(analysisWorkersTable)
-        .where(eq(analysisWorkersTable.id, "w1"));
-      expect(job.status).toBe("claimed");
-      expect(job.workerId).toBe("w1");
-      expect(worker.currentJobId).toBe(job.id);
+      const [job] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, before.id));
+      expect(job).toMatchObject({
+        status: "queued",
+        workerId: null,
+        attempts: before.attempts,
+        claimedAt: null,
+        startedAt: null,
+        heartbeatAt: null,
+      });
     } finally {
       hintsSpy.mockRestore();
     }
