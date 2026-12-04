@@ -4,14 +4,27 @@
 cron (*/10):  /opt/replay/autocal/bin/kit_autocal_worker.py >> /var/log/replay-kit-autocal.log 2>&1
 
   GET  {REPLAY_API_BASE}/api/worker/kit-setups/pending          (x-worker-key)
-  run  autocal_session.py --guid <video> --t0 --t1 --job <analysis job> --mast-height <typed>
+  run  autocal_session.py --guid <video> --t0 --t1 --job <analysis job> --mast-height <typed> [--lens <camera's lens>]
   POST {REPLAY_API_BASE}/api/worker/kit-setups/<id>/calibration  {ok, lengthM, widthM, ..., pitchModel}
 
 The saved pitch size is deliberately NOT given to autocal: the app compares the measurement
 with it (3% rule), which only means something if the measurement didn't start from it.
 One set-up at a time (flock); a set-up whose analysis isn't done yet is left for the next run.
+
+2026-12-04 (Replay Cameras v2, contract P4/P5; docs/portable-cameras/calibration-2026-12-04.md):
+  * analyse = false: the set-up is skipped (no measuring; the app moves it on by itself).
+  * pitchMarks (the person's corner dots) with verdict "pass": the dots ARE the measurement. They are refitted with
+    /opt/replay/onboard/pitch_fit.py (same model and lens profile as when they were placed) and posted at once,
+    without waiting for the analysis and without auto-measuring. Dots with verdict "review" do not stop auto-measuring;
+    if auto-measuring fails, the dots' fit is posted instead, with a warning, so the owner looks at it.
+  * Auto-measuring uses the camera's lens profile (/opt/replay/onboard/lenses/<cam>_<mode>.json) when there is one:
+    LENS_DUO3 with the profile's focal scale, vertical centre and aspect goes to autocal_session.py --lens (its polish
+    stage). Cameras without a profile run exactly as before.
+  The API calls are unchanged; the worker only reads the new pending fields pitchMarks (or pitch_marks), analyse and,
+  if the API sends it, recordMode ("8k" | "4k").
 """
 import fcntl
+import glob
 import json
 import os
 import subprocess
@@ -20,9 +33,15 @@ import urllib.request
 
 ENV = "/etc/replay/gpu-worker.env"
 SESSION = "/opt/replay/autocal/src/autocal_session.py"
+AUTOCAL_SRC = "/opt/replay/autocal/src"
+PITCH_FIT = "/opt/replay/onboard/pitch_fit.py"
+LENSES = os.environ.get("ONBOARD_LENS_DIR", "/opt/replay/onboard/lenses")
 PY = "/opt/replay/venv/bin/python"
 DONE_ANALYSIS = {"succeeded", "complete", "completed", "done"}
 FAILED_ANALYSIS = {"failed", "cancelled"}
+LOCK = "/run/lock/kit-autocal.lock"
+SESSIONS = "/opt/replay/autocal/sessions"
+MODE_OF_WIDTH = {7680: "8k", 4096: "4k"}
 
 
 def env(name):
@@ -80,14 +99,107 @@ def summary(out):
     }
 
 
+# ─── lens profile + dots (2026-12-04) ─────────────────────────────────────────
+
+def marks_of(s):
+    m = s.get("pitchMarks", s.get("pitch_marks"))
+    return m if isinstance(m, dict) else None
+
+
+def record_mode(s):
+    """8k | 4k | None: the API's recordMode if it sends one, else the width of the still the dots were placed on
+    (a full-size live still names the mode; a 3840-wide frame of the game does not)."""
+    m = str(s.get("recordMode") or s.get("mode") or "").lower()
+    if m in ("8k", "4k"):
+        return m
+    marks = marks_of(s) or {}
+    m = str(marks.get("mode") or "").lower()
+    if m in ("8k", "4k"):
+        return m
+    try:
+        return MODE_OF_WIDTH.get(int(marks.get("imageWidth")))
+    except (TypeError, ValueError):
+        return None
+
+
+def lens_profile(cam, mode):
+    """the camera's lens profile file, or None. Mode unknown: the camera's only profile, if it has exactly one."""
+    if mode:
+        f = os.path.join(LENSES, f"{cam}_{mode}.json")
+        return f if os.path.isfile(f) else None
+    fs = sorted(glob.glob(os.path.join(LENSES, f"{cam}_*.json")))
+    return fs[0] if len(fs) == 1 else None
+
+
+def autocal_lens(profile_path, out):
+    """LENS_DUO3 (camera.py, the lens every profile is measured against) with the profile applied, as the full lens
+    JSON autocal_session.py --lens / polish.py read. -> path"""
+    sys.path.insert(0, AUTOCAL_SRC)
+    from camera import LENS_DUO3  # noqa: E402
+    P = json.load(open(profile_path))
+    pl = P.get("lens", P)
+    LP = dict(LENS_DUO3)
+    LP["f"] = LENS_DUO3["f"] * float(pl.get("focalScale", 1.0))
+    LP["cy"] = LENS_DUO3["cy"] + float(pl.get("dcyPx", 0.0))
+    LP["ar"] = LENS_DUO3["ar"] * float(pl.get("aspectScale", 1.0))
+    LP.update({"a3": 0.0, "e3": 0.0, "name": "%s + %s" % (LENS_DUO3.get("name", "LENS_DUO3"), os.path.basename(profile_path)),
+               "stature_adult": 1.75})
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "lens_profile_autocal.json")
+    json.dump(LP, open(path, "w"), indent=1)
+    return path
+
+
+def dots_body(s, cam, mode, out, warning=None):
+    """refit the person's dots with pitch_fit.py -> (calibration body or None, verdict)"""
+    m = marks_of(s)
+    req = {"points": m["points"], "imageWidth": m["imageWidth"], "imageHeight": m["imageHeight"],
+           "lengthM": m["lengthM"], "widthM": m["widthM"], "mastHeightM": m["mastHeightM"], "cam": cam}
+    if mode:
+        req["mode"] = mode
+    os.makedirs(out, exist_ok=True)
+    rq, ro = os.path.join(out, "dots.req.json"), os.path.join(out, "dots.out.json")
+    json.dump(req, open(rq, "w"))
+    r = subprocess.run([PY, PITCH_FIT, rq, ro], capture_output=True, text=True, timeout=180)
+    if r.returncode != 0 or not os.path.exists(ro):
+        print("dots refit failed:", (r.stderr or r.stdout).strip()[-400:])
+        return None, None
+    res = json.load(open(ro))
+    if res.get("verdict") not in ("pass", "review") or not res.get("pitchModel"):
+        return None, res.get("verdict")
+    pl = res.get("placement") or {}
+    warnings = [w for w in (res.get("warnings") or []) if w][:9]
+    if res["verdict"] == "review" and not warning:
+        warning = "Your corner dots were close, not exact: check the lines."
+    if warning:
+        warnings.insert(0, warning)
+    return {"ok": True, "lengthM": res["lengthM"], "widthM": res["widthM"], "tiltDeg": pl.get("tiltDeg"),
+            "rollDeg": pl.get("rollDeg"), "linesPx": res.get("rmsPx"), "warnings": warnings,
+            "pitchModel": res["pitchModel"], "source": "dots"}, res["verdict"]
+
+
 def main():
-    lock = open("/run/lock/kit-autocal.lock", "w")
+    lock = open(LOCK, "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return
     for s in api("GET", "/worker/kit-setups/pending").get("setups", []):
         sid = s["setupId"]
+        if s.get("analyse") is False:
+            print(f"setup {sid}: analyse is off; not measured")
+            continue
+        cam = s["cameraId"].replace("camera", "cam")
+        mode = record_mode(s)
+        out = os.path.join(SESSIONS, f"kit-setup-{sid}")
+        marks = marks_of(s)
+        dots_verdict = (marks or {}).get("verdict")
+        if dots_verdict == "pass":
+            body, v = dots_body(s, cam, mode, out)
+            if body:
+                print(sid, "dots", v, api("POST", f"/worker/kit-setups/{sid}/calibration", body))
+                continue
+            print(f"setup {sid}: dots passed when placed but refit says {v}; measuring automatically")
         status = (s.get("analysisStatus") or "").lower()
         if status in FAILED_ANALYSIS:
             api("POST", f"/worker/kit-setups/{sid}/calibration", {"ok": False, "error": "The match analysis failed, so the pitch couldn't be measured."})
@@ -99,9 +211,11 @@ def main():
         if t1 - t0 < 120:
             api("POST", f"/worker/kit-setups/{sid}/calibration", {"ok": False, "error": "The recording is too short to measure the pitch."})
             continue
-        out = f"/opt/replay/autocal/sessions/kit-setup-{sid}"
         cmd = [PY, SESSION, "--guid", s["videoId"], "--t0", str(t0), "--t1", str(t1), "--job", str(s["analysisJobId"]),
-               "--mast-height", str(s["mastHeightM"]), "--cam", s["cameraId"].replace("camera", "cam"), "--label", f"kit-setup-{sid}", "--out", out]
+               "--mast-height", str(s["mastHeightM"]), "--cam", cam, "--label", f"kit-setup-{sid}", "--out", out]
+        prof = lens_profile(cam, mode)
+        if prof:
+            cmd += ["--lens", autocal_lens(prof, out)]
         print("RUN", " ".join(cmd))
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
         print(r.stdout[-1500:], r.stderr[-800:])
@@ -109,6 +223,10 @@ def main():
             body = summary(out)
         except (OSError, ValueError) as e:
             body = {"ok": False, "error": "We couldn't measure the pitch: %s" % (r.stderr.strip().splitlines() or [str(e)])[-1][:200]}
+        if not body.get("ok") and dots_verdict == "review":
+            dbody, v = dots_body(s, cam, mode, out, warning="Measured from your corner dots (they were close, not exact): check the lines.")
+            if dbody:
+                body = dbody
         print(sid, api("POST", f"/worker/kit-setups/{sid}/calibration", body))
 
 
