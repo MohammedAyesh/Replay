@@ -72,9 +72,10 @@ export const EXPORT_ENCODE_ARGS: { video: string[]; audio: string[] } = {
  * Longest selection we will render, in seconds of source footage.
  *
  * Exceeding it is an error, not a silent trim: quietly returning 15 minutes of
- * a 25-minute clip marked "done" is worse than refusing it.
+ * a 25-minute clip marked "done" is worse than refusing it. Exported so clip
+ * creation and the export can refuse an over-long selection before buffering.
  */
-const MAX_CLIP_SECONDS = Math.max(
+export const MAX_CLIP_SECONDS = Math.max(
   5,
   parseInt(process.env.MAX_CLIP_SECONDS ?? "1800", 10) || 1800,
 );

@@ -1,6 +1,9 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
+  academiesTable,
+  academyAnnouncementsTable,
+  academyMembersTable,
   adClicksTable,
   adImpressionsTable,
   clipsTable,
@@ -91,6 +94,7 @@ async function deleteUserAccountNow(
     avatarPath: string | null;
   } | undefined;
   let activeRequests: { id: number }[];
+  let orphanedAcademies: Array<{ id: number; name: string }> = [];
 
   try {
     [user] = await db
@@ -118,6 +122,29 @@ async function deleteUserAccountNow(
         .where(eq(fieldOwnersTable.userId, userId))
         .limit(1);
       if (fieldOwnership) return { status: "field_owner" };
+    }
+
+    // Deleting an account is never blocked by academy ownership (there is no
+    // owner transfer yet), but an academy left without an owner is logged so an
+    // admin can assign one.
+    const ownedAcademies = await db
+      .select({ academyId: academyMembersTable.academyId, name: academiesTable.name })
+      .from(academyMembersTable)
+      .innerJoin(academiesTable, eq(academiesTable.id, academyMembersTable.academyId))
+      .where(and(eq(academyMembersTable.userId, userId), eq(academyMembersTable.role, "owner")));
+    if (ownedAcademies.length > 0) {
+      const otherOwners = await db
+        .select({ academyId: academyMembersTable.academyId })
+        .from(academyMembersTable)
+        .where(and(
+          inArray(academyMembersTable.academyId, ownedAcademies.map((row) => row.academyId)),
+          eq(academyMembersTable.role, "owner"),
+          ne(academyMembersTable.userId, userId),
+        ));
+      const kept = new Set(otherOwners.map((row) => row.academyId));
+      orphanedAcademies = ownedAcademies
+        .filter((row) => !kept.has(row.academyId))
+        .map((row) => ({ id: row.academyId, name: row.name }));
     }
 
     activeRequests = await db
@@ -232,8 +259,11 @@ async function deleteUserAccountNow(
       const unlocks = await tx.select({ id: statUnlocksTable.id })
         .from(statUnlocksTable)
         .where(eq(statUnlocksTable.userId, userId)).limit(1);
+      const announcements = await tx.select({ id: academyAnnouncementsTable.id })
+        .from(academyAnnouncementsTable)
+        .where(eq(academyAnnouncementsTable.createdBy, userId)).limit(1);
 
-      if ([ownedFootage, cancellationRequests, payments, marks, unlocks].some((rows) => rows.length > 0)) {
+      if ([ownedFootage, cancellationRequests, payments, marks, unlocks, announcements].some((rows) => rows.length > 0)) {
         let placeholderId: number | undefined;
         const [existingPlaceholder] = await tx
           .select({
@@ -306,6 +336,10 @@ async function deleteUserAccountNow(
         await tx.update(statUnlocksTable)
           .set({ userId: placeholderId })
           .where(eq(statUnlocksTable.userId, userId));
+        // An academy's announcements belong to the academy, not to whoever posted them.
+        await tx.update(academyAnnouncementsTable)
+          .set({ createdBy: placeholderId })
+          .where(eq(academyAnnouncementsTable.createdBy, userId));
       }
 
       // Keep ad analytics while removing the account foreign-key association.
@@ -352,6 +386,13 @@ async function deleteUserAccountNow(
       );
     }
   });
+
+  if (orphanedAcademies.length > 0) {
+    logger.warn(
+      { userId, actor, academies: orphanedAcademies },
+      `Deleted account was the last owner of ${orphanedAcademies.map((a) => `academy ${a.id} "${a.name}"`).join(", ")}; an admin must assign a new owner`,
+    );
+  }
 
   return { status: "deleted" };
 }

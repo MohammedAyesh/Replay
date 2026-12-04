@@ -64,6 +64,7 @@ import whatsappRouter from "./academyWhatsapp";
 import consoleHomeRouter from "./consoleHome";
 import * as waha from "../lib/whatsapp/waha";
 import { runVenueTick } from "../lib/venues/store";
+import { refreshOwnerRequest } from "./owner";
 import { addDays, ammanLocal } from "../lib/venues/core";
 import { forgetAccess } from "../lib/academyPermissions";
 
@@ -415,6 +416,50 @@ describe("booking rules", () => {
     // Back to the defaults so later tests aren't affected.
     await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ newCustomerPolicy: "same", noShowPolicy: "same", depositMode: "full", depositPercent: 0 }).expect(200);
   });
+
+  it("owes back a paid player's overpayment once however often they change, and never asks again for what was sent", async () => {
+    await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 3 }).expect(200);
+    try {
+      // Paid 30 JOD for a peak hour on Pitch A.
+      const made = await request(app).post(`${base()}/bookings`).set(auth(deskId)).send({
+        pitchId, startLocal: `${later} 20:00`, minutes: 60, customerName: "Mover", customerPhone: "962791110024", payWith: "field", paid: true, notify: false,
+      }).expect(201);
+      const id = made.body.bookings[0].id as number;
+      const ref = made.body.bookings[0].reference as string;
+      expect(made.body.bookings[0]).toMatchObject({ amountFils: 30000, paidFils: 30000 });
+      const change = (startLocal: string) => request(app).post(`/api/venue-site/${slug}/manage/change`).send({ reference: ref, phone: "0791110024", startLocal }).expect(200);
+      // To a 20 JOD hour with a 2 JOD fee: 8 JOD back.
+      await change(`${later} 17:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, feeFils: 2000, refundDueFils: 8000 });
+      // Another 20 JOD hour and another 2 JOD fee: 6 JOD back in all, not 8 + 6.
+      await change(`${later} 18:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, feeFils: 4000, refundDueFils: 6000 });
+      const sent = await request(app).post(`${base()}/bookings/${id}/action`).set(auth(deskId)).send({ action: "refund-sent" }).expect(200);
+      expect(sent.body.booking).toMatchObject({ refundDueFils: 0, refundedFils: 6000 });
+      // Back to the 30 JOD hour: nothing more is owed back, and the 6 JOD already sent isn't owed again.
+      await change(`${later} 20:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 30000, feeFils: 6000, refundDueFils: 6000, refundedFils: 6000 });
+    } finally {
+      await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 1 }).expect(200);
+    }
+  });
+
+  it("drops a refund not yet sent when a player moves back to a dearer slot", async () => {
+    await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 3 }).expect(200);
+    try {
+      const made = await request(app).post(`${base()}/bookings`).set(auth(deskId)).send({
+        pitchId, startLocal: `${later} 21:00`, minutes: 60, customerName: "Mover 2", customerPhone: "962791110025", payWith: "field", paid: true, notify: false,
+      }).expect(201);
+      const ref = made.body.bookings[0].reference as string;
+      const change = (startLocal: string) => request(app).post(`/api/venue-site/${slug}/manage/change`).send({ reference: ref, phone: "0791110025", startLocal }).expect(200);
+      await change(`${later} 16:30`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 20000, refundDueFils: 8000 });
+      await change(`${later} 22:00`);
+      expect(await rowByRef(ref)).toMatchObject({ amountFils: 30000, feeFils: 4000, refundDueFils: 0 });
+    } finally {
+      await request(app).put(`${base()}/payments`).set(auth(ownerId)).send({ maxChanges: 1 }).expect(200);
+    }
+  });
 });
 
 describe("customers", () => {
@@ -436,6 +481,67 @@ describe("a camera pitch", () => {
     const [footage] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, b.footageRequestId!));
     expect(footage).toMatchObject({ fieldId: camField.id, academyId: null, requestedBy: ownerId, startLocal: `${tomorrow} 21:00`, endLocal: `${tomorrow} 22:30` });
     expect(footage.rateFils).toBeGreaterThan(0);
+  });
+
+  it("moves and cancels even when the camera can't be given back, and the stray recording is never charged", async () => {
+    // Its own camera field, pitch and booking, two Amman days ahead: independent of the
+    // other tests and of the time of day the suite runs at.
+    const day = addDays(ammanLocal(new Date()).slice(0, 10), 2);
+    const cameraId = `cam-stray-${tag}`;
+    const footage = async (id: number) => (await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, id)))[0];
+    const video = "7e1f0c2a-5b3d-4c6e-9f80-1a2b3c4d5e6f";
+    // The camera server takes new jobs, but can't cancel any right now.
+    const realFetch = globalThis.fetch;
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    let jobs = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.host !== "127.0.0.1:9") return realFetch(input, init);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "DELETE") throw new TypeError("fetch failed: connect ECONNREFUSED 127.0.0.1:9");
+      if (method === "POST") return json({ jobId: `job-stray-${tag}-${++jobs}`, status: "scheduled" });
+      return json({ status: "done", message: "ready", videoId: video });
+    });
+    try {
+      const [camField] = await db.insert(fieldsTable).values({ name: `Stray cam field ${tag}`, cameraId }).returning({ id: fieldsTable.id });
+      await db.insert(fieldOwnersTable).values({ userId: ownerId, fieldId: camField.id });
+      const pitch = await request(app).post(`${base()}/pitches`).set(auth(ownerId)).send({ name: "Camera pitch 2", pricePerHourFils: 20000, fieldId: camField.id, recordBookings: true }).expect(201);
+      const made = await request(app).post(`${base()}/bookings`).set(auth(ownerId)).send({ pitchId: pitch.body.pitch.id, startLocal: `${day} 18:00`, minutes: 90, payWith: "none", notify: false }).expect(201);
+      const bookingId = made.body.bookings[0].id as number;
+      const booking = async () => (await db.select().from(venueBookingsTable).where(eq(venueBookingsTable.id, bookingId)))[0];
+      const b = await booking();
+      const oldFootageId = b.footageRequestId!;
+      expect(await footage(oldFootageId)).toMatchObject({ status: "scheduled", vpsJobId: `job-stray-${tag}-1`, startLocal: `${day} 18:00` });
+
+      // Moved: the move stands and books the camera for the new time; the old time's job, which
+      // couldn't be stopped, is made free.
+      await request(app).patch(`${base()}/bookings/${b.id}`).set(auth(ownerId)).send({ startLocal: `${day} 20:00` }).expect(200);
+      const moved = await booking();
+      expect(moved).toMatchObject({ status: "confirmed", startLocal: `${day} 20:00` });
+      expect(moved.footageRequestId).not.toBe(oldFootageId);
+      expect(await footage(oldFootageId)).toMatchObject({
+        status: "scheduled", rateFils: 0, amountFils: 0,
+        message: "The pitch booking was moved; the camera booking couldn't be cancelled, so this recording isn't charged",
+      });
+      const newFootageId = moved.footageRequestId!;
+      const fresh = await footage(newFootageId);
+      expect(fresh).toMatchObject({ status: "scheduled", vpsJobId: `job-stray-${tag}-2`, startLocal: `${day} 20:00` });
+      expect(fresh.rateFils).toBeGreaterThan(0);
+
+      // Cancelled: the cancel stands too, and its camera job is made free the same way.
+      await request(app).post(`${base()}/bookings/${b.id}/action`).set(auth(ownerId)).send({ action: "cancel", notify: false }).expect(200);
+      expect((await booking()).status).toBe("cancelled");
+      expect(await footage(newFootageId)).toMatchObject({
+        status: "scheduled", rateFils: 0, amountFils: 0,
+        message: "The pitch booking was cancelled; the camera booking couldn't be cancelled, so this recording isn't charged",
+      });
+
+      // vps1 records and delivers the stray recording anyway: it is ready, and charged nothing.
+      await refreshOwnerRequest(await footage(oldFootageId), cameraId);
+      expect(await footage(oldFootageId)).toMatchObject({ status: "ready", amountFils: 0 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

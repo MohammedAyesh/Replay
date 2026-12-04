@@ -42,6 +42,10 @@ for p in glob.glob("/opt/replay/jobs/hq/*/*.json"):
     st = d.get("status")
     pid = d.get("pid")
     r = d.get("requested") or {}
+    # 2026-12-04: control.py's cancel writes <jobId>.cancelling before it kills the job and only then (after VAR
+    # stop and the Bunny delete) the cancelled JSON. A job in between must not be relaunched.
+    if st in ("cancelled", "cancelling") or os.path.exists(p[:-len(".json")] + ".cancelling"):
+        continue
     if st in ("scheduled", "recording"):
         if pid and alive(pid, b"scheduled_pull.py"):
             continue

@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 import express, { type Express } from "express";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { strToU8, zipSync } from "fflate";
 import {
@@ -193,6 +193,10 @@ beforeEach(async () => {
   await db.delete(recordingTrackingBundlesTable)
     .where(inArray(recordingTrackingBundlesTable.recordingId, [recA, recB, recNoVideo]));
   await db.delete(analysisJobsTable).where(inArray(analysisJobsTable.recordingId, [recA, recB, recNoVideo]));
+  // The queue is shared with every test file in the run. Jobs other files left waiting must not
+  // be "the oldest waiting job" these tests claim: hold them back (not deleted).
+  await db.update(analysisJobsTable).set({ notBefore: new Date("2999-01-01T00:00:00Z") })
+    .where(and(eq(analysisJobsTable.status, "queued"), notInArray(analysisJobsTable.recordingId, [recA, recB, recNoVideo])));
   await db.delete(analysisWorkersTable)
     .where(inArray(analysisWorkersTable.id, ["w1", "w2", "w0", "w3", "w4", "w5", "w6", "w7"]));
   if (roomRequestIds.length) {
@@ -794,11 +798,11 @@ describe("claiming", () => {
     }
   });
 
-  it("restores a job and worker when claim response building fails", async () => {
+  it("restores a job and worker exactly when claim response building hits a dropped connection", async () => {
     await queueJob({ sourceRecordingIds: [recA] }).expect(201);
     const [before] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
     const sourceSpy = vi.spyOn(analysisJobsModule, "describeSourceForWorker")
-      .mockRejectedValue(new Error("simulated source description failure"));
+      .mockRejectedValue(Object.assign(new Error("simulated source description failure"), { code: "ECONNRESET" }));
     try {
       const response = await asWorker("/api/worker/analysis/claim", "rollback-worker").expect(503);
       expect(response.body.error).toContain("Could not prepare");
@@ -819,6 +823,85 @@ describe("claiming", () => {
       const [worker] = await db.select().from(analysisWorkersTable)
         .where(eq(analysisWorkersTable.id, "rollback-worker"));
       expect(worker).toMatchObject({ status: "idle", currentJobId: null });
+    } finally {
+      sourceSpy.mockRestore();
+    }
+  });
+
+  it("backs a job off without using its attempts when its payload can't be built, so a younger job is not blocked", async () => {
+    // The oldest job's recording has no usable playlist (or Bunny is down). Restoring that claim
+    // exactly would hand the same job to every claim after it and the job behind it would never run.
+    await queueJob({ sourceRecordingIds: [recA] }).expect(201);
+    await request(app).post("/api/admin/analysis-jobs")
+      .send({ recordingId: recB, sourceRecordingIds: [recB], matchStartSeconds: 0 })
+      .expect(201);
+    const [broken] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.recordingId, recA));
+    const realDescribe = analysisJobsModule.describeSourceForWorker;
+    let playlistMissing = true;
+    const sourceSpy = vi.spyOn(analysisJobsModule, "describeSourceForWorker")
+      .mockImplementation(async (recording) => {
+        if (recording.id === recA && playlistMissing) {
+          throw new Error(`Storage recording ${recA} has no H.264 or 4K playlist for analysis`);
+        }
+        return realDescribe(recording);
+      });
+    const minutesUntil = (date: Date | null) => (date!.getTime() - Date.now()) / 60_000;
+    try {
+      const first = await asWorker("/api/worker/analysis/claim", "w3").expect(503);
+      expect(first.body.error).toContain("Could not prepare");
+      const [afterFirst] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(afterFirst).toMatchObject({ status: "queued", workerId: null, attempts: 0, claimedAt: null, heartbeatAt: null });
+      expect(afterFirst.error).toContain("no H.264 or 4K playlist");
+      expect(minutesUntil(afterFirst.notBefore)).toBeGreaterThan(4);
+      expect(minutesUntil(afterFirst.notBefore)).toBeLessThanOrEqual(5);
+      const [worker] = await db.select().from(analysisWorkersTable).where(eq(analysisWorkersTable.id, "w3"));
+      expect(worker).toMatchObject({ status: "idle", currentJobId: null });
+
+      // The next claim gets the younger job.
+      const second = await asWorker("/api/worker/analysis/claim", "w3").expect(200);
+      expect(second.body.job.recordingId).toBe(recB);
+
+      // Retried with growing gaps (10, 20, 40 minutes, then at most an hour), never using attempts.
+      const gaps: number[] = [];
+      for (let retry = 0; retry < 5; retry++) {
+        await db.update(analysisJobsTable).set({ notBefore: new Date(Date.now() - 1000) })
+          .where(eq(analysisJobsTable.id, broken.id));
+        await asWorker("/api/worker/analysis/claim", "w4").expect(503);
+        const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+        expect(row).toMatchObject({ status: "queued", attempts: 0 });
+        gaps.push(Math.round(minutesUntil(row.notBefore)));
+      }
+      expect(gaps).toEqual([10, 20, 40, 60, 60]);
+
+      // Failing for 24 hours: the job fails, still without having used a GPU attempt.
+      const [stuck] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      const since = new Date(Date.now() - 24 * 60 * 60_000 - 60_000).toISOString();
+      await db.update(analysisJobsTable).set({
+        notBefore: new Date(Date.now() - 1000),
+        params: { ...stuck.params, preparationFailure: { since, count: 6 } },
+      }).where(eq(analysisJobsTable.id, broken.id));
+      await asWorker("/api/worker/analysis/claim", "w4").expect(503);
+      const [final] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(final).toMatchObject({ status: "failed", attempts: 0 });
+      expect(final.error).toContain("no H.264 or 4K playlist");
+      await asWorker("/api/worker/analysis/claim", "w4").expect(200).expect((r) => expect(r.body.job).toBeNull());
+
+      // An operator retry starts a fresh clock; once the payload builds, the worker never sees it.
+      await request(app).post(`/api/admin/analysis-jobs/${broken.id}/retry`).send({}).expect(200);
+      const [retried] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(retried.params).not.toHaveProperty("preparationFailure");
+      await asWorker("/api/worker/analysis/claim", "w4").expect(503);
+      const [again] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(again.status).toBe("queued");
+      expect(again.params).toHaveProperty("preparationFailure");
+      playlistMissing = false;
+      await db.update(analysisJobsTable).set({ notBefore: new Date(Date.now() - 1000) })
+        .where(eq(analysisJobsTable.id, broken.id));
+      const claimed = await asWorker("/api/worker/analysis/claim", "w4").expect(200);
+      expect(claimed.body.job.id).toBe(broken.id);
+      expect(claimed.body.job.params).not.toHaveProperty("preparationFailure");
+      const [recovered] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, broken.id));
+      expect(recovered.params).not.toHaveProperty("preparationFailure");
     } finally {
       sourceSpy.mockRestore();
     }
@@ -944,7 +1027,7 @@ describe("roster hints for analysis", () => {
     expect(claim.body.job.params.rosterHints).toEqual(override);
   });
 
-  it("rolls the claim back when roster hint building fails", async () => {
+  it("puts the job back with a delay, without using an attempt, when roster hint building fails", async () => {
     await queueJob({ sourceRecordingIds: [recA] }).expect(201);
     const [before] = await db.select().from(analysisJobsTable)
       .where(eq(analysisJobsTable.recordingId, recA));
@@ -964,6 +1047,8 @@ describe("roster hints for analysis", () => {
         startedAt: null,
         heartbeatAt: null,
       });
+      expect(job.error).toContain("simulated roster lookup failure");
+      expect(job.notBefore!.getTime()).toBeGreaterThan(Date.now());
     } finally {
       hintsSpy.mockRestore();
     }
@@ -1103,6 +1188,112 @@ describe("heartbeat and cancellation", () => {
       .set("x-worker-key", KEY).send({ workerId: "w2" }).expect(200);
     expect(res.body.stop).toBe(true);
     expect(res.body.reason).toContain("Another worker");
+  });
+});
+
+describe("status writes that race another writer", () => {
+  /**
+   * The next read of an analysis_jobs row returns `stale` instead of the database row: the
+   * state a handler saw just before another request changed it underneath.
+   */
+  function staleJobReadOnce(stale: Record<string, unknown>) {
+    const realSelect = db.select.bind(db) as (...args: unknown[]) => ReturnType<typeof db.select>;
+    let used = false;
+    return vi.spyOn(db, "select").mockImplementation(((...args: unknown[]) => {
+      const query = realSelect(...args);
+      return new Proxy(query, {
+        get(target, prop, receiver) {
+          if (prop === "from") {
+            return (table: unknown) => {
+              if (table === analysisJobsTable && !used) {
+                used = true;
+                return { where: async () => [stale] };
+              }
+              return (target as { from: (t: unknown) => unknown }).from(table);
+            };
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    }) as unknown as typeof db.select);
+  }
+
+  async function claimedJob(worker = "w1") {
+    await queueJob().expect(201);
+    const claim = await asWorker("/api/worker/analysis/claim", worker).expect(200);
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, claim.body.job.id));
+    return row;
+  }
+
+  it("does not let a heartbeat that read the job before an admin cancel bring it back", async () => {
+    const job = await claimedJob();
+    await request(app).post(`/api/admin/analysis-jobs/${job.id}/cancel`).send({}).expect(200);
+    const spy = staleJobReadOnce(job);
+    try {
+      const beat = await request(app).post(`/api/worker/analysis/${job.id}/heartbeat`)
+        .set("x-worker-key", KEY).send({ workerId: "w1", stage: "still going", progress: 90 })
+        .expect(200);
+      expect(beat.body).toMatchObject({ stop: true, job: { id: job.id, status: "cancelled" } });
+    } finally {
+      spy.mockRestore();
+    }
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, job.id));
+    expect(row.status).toBe("cancelled");
+    expect(row.stage).not.toBe("still going");
+  });
+
+  it("refuses an admin change computed from a status that has since moved on", async () => {
+    const job = await claimedJob();
+    await db.update(analysisJobsTable).set({ status: "succeeded" }).where(eq(analysisJobsTable.id, job.id));
+    const spy = staleJobReadOnce(job);
+    try {
+      const res = await request(app).post(`/api/admin/analysis-jobs/${job.id}/cancel`).send({}).expect(409);
+      expect(res.body.error).toContain("changed");
+    } finally {
+      spy.mockRestore();
+    }
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, job.id));
+    expect(row.status).toBe("succeeded");
+  });
+
+  it("does not complete or requeue a job that was cancelled after the worker's read", async () => {
+    const job = await claimedJob();
+    await db.update(analysisJobsTable).set({ bundleRecordingIds: [recA] }).where(eq(analysisJobsTable.id, job.id));
+    await request(app).post(`/api/admin/analysis-jobs/${job.id}/cancel`).send({}).expect(200);
+
+    let spy = staleJobReadOnce({ ...job, status: "running", bundleRecordingIds: [recA] });
+    try {
+      const done = await asWorker(`/api/worker/analysis/${job.id}/complete`).expect(409);
+      expect(done.body.error).toContain("cancelled");
+    } finally {
+      spy.mockRestore();
+    }
+    spy = staleJobReadOnce({ ...job, status: "running" });
+    try {
+      const failed = await request(app).post(`/api/worker/analysis/${job.id}/fail`)
+        .set("x-worker-key", KEY).send({ workerId: "w1", error: "boom" }).expect(200);
+      expect(failed.body.job.status).toBe("cancelled");
+    } finally {
+      spy.mockRestore();
+    }
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, job.id));
+    expect(row.status).toBe("cancelled");
+    expect(row.error).toBeNull();
+  });
+
+  it("does not requeue a job whose worker reported in after the sweep read it as silent", async () => {
+    const job = await claimedJob();
+    const silent = new Date(Date.now() - 60 * 60_000);
+    const spy = staleJobReadOnce({
+      id: job.id, status: "claimed", attempts: job.attempts, heartbeatAt: silent, claimedAt: silent,
+    });
+    try {
+      await asWorker("/api/worker/analysis/claim", "w2").expect(200);
+    } finally {
+      spy.mockRestore();
+    }
+    const [row] = await db.select().from(analysisJobsTable).where(eq(analysisJobsTable.id, job.id));
+    expect(row).toMatchObject({ status: "claimed", workerId: "w1" });
   });
 });
 

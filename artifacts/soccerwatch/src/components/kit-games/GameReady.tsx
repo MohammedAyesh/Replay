@@ -44,6 +44,8 @@ export function GameReady({ setup, role, videoId, recordingId, analysis, now }: 
   const [seekRequest, setSeekRequest] = useState<ClipSeekRequest | null>(null);
   const [clipOpen, setClipOpen] = useState(false);
   const [clipAt, setClipAt] = useState(0);
+  // The real video's length (from the player), not the planned game length: clips store fractions of it.
+  const [videoDurationS, setVideoDurationS] = useState<number | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [tab, setTab] = useState("analysis");
 
@@ -107,6 +109,7 @@ export function GameReady({ setup, role, videoId, recordingId, analysis, now }: 
               void qc.invalidateQueries({ queryKey: getListUserClipsQueryKey() });
             }}
             onPositionChange={(seconds) => { playheadRef.current = seconds; }}
+            onDurationChange={setVideoDurationS}
             seekRequest={seekRequest}
             stageBadge={badge}
           />
@@ -150,7 +153,7 @@ export function GameReady({ setup, role, videoId, recordingId, analysis, now }: 
           <AnalysisPanel setupId={setup.id} analysis={analysis} recordingId={recordingId} pitch={pitch} />
         </TabsContent>
         <TabsContent value="clips" className="mt-3">
-          <GameClips videoId={videoId} enabled={canClip} onPlay={onPlay} />
+          <GameClips videoId={videoId} videoDurationS={videoDurationS} enabled={canClip} onPlay={onPlay} />
         </TabsContent>
         <TabsContent value="pitch" className="mt-3">
           <PitchCard setup={setup} state={pitch} analysed={analysis !== "off"} />
@@ -164,6 +167,7 @@ export function GameReady({ setup, role, videoId, recordingId, analysis, now }: 
           playhead={clipAt}
           getPlayhead={() => playheadRef.current}
           durationS={durationS}
+          videoDurationS={videoDurationS}
           videoId={videoId}
           recordingId={recordingId}
           academyId={setup.academyId}

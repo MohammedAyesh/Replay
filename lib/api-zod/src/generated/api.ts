@@ -85,12 +85,18 @@ export const WithdrawPlayerIdentificationRequestResponse = zod.object({
 /**
  * @summary Get social streaming status for an authorized camera
  */
+export const getStreamingStatusPathCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const GetStreamingStatusParams = zod.object({
-  "cam": zod.enum(['camera1', 'camera2'])
+  "cam": zod.coerce.string().regex(getStreamingStatusPathCamRegExp)
 })
 
+export const getStreamingStatusResponseCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const GetStreamingStatusResponse = zod.object({
-  "cam": zod.enum(['camera1', 'camera2']),
+  "cam": zod.string().regex(getStreamingStatusResponseCamRegExp),
   "state": zod.enum(['off', 'running', 'starting', 'failed']),
   "variant": zod.union([zod.literal('pan'),zod.literal('hevc'),zod.literal(null)]).nullish(),
   "rtmp_url": zod.string().nullish().describe('RTMP ingest base URL without a stream key.'),
@@ -101,8 +107,11 @@ export const GetStreamingStatusResponse = zod.object({
 /**
  * @summary Start streaming to a social platform
  */
+export const startStreamingPathCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const StartStreamingParams = zod.object({
-  "cam": zod.enum(['camera1', 'camera2'])
+  "cam": zod.coerce.string().regex(startStreamingPathCamRegExp)
 })
 
 
@@ -123,8 +132,11 @@ export const StartStreamingBody = zod.object({
   "streamKey": zod.string().min(1).max(startStreamingBodyStreamKeyMax).describe('Secret sent only to the VPS start endpoint as a query parameter; never stored, logged, or returned.')
 })
 
+export const startStreamingResponseCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const StartStreamingResponse = zod.object({
-  "cam": zod.enum(['camera1', 'camera2']),
+  "cam": zod.string().regex(startStreamingResponseCamRegExp),
   "state": zod.enum(['off', 'running', 'starting', 'failed']),
   "variant": zod.union([zod.literal('pan'),zod.literal('hevc'),zod.literal(null)]).nullish(),
   "rtmp_url": zod.string().nullish().describe('RTMP ingest base URL without a stream key.'),
@@ -135,8 +147,11 @@ export const StartStreamingResponse = zod.object({
 /**
  * @summary Stop social streaming for an authorized camera
  */
+export const stopStreamingPathCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const StopStreamingParams = zod.object({
-  "cam": zod.enum(['camera1', 'camera2'])
+  "cam": zod.coerce.string().regex(stopStreamingPathCamRegExp)
 })
 
 
@@ -148,8 +163,11 @@ export const StopStreamingBody = zod.object({
   "matchCode": zod.string().min(1).optional()
 })
 
+export const stopStreamingResponseCamRegExp = new RegExp('^camera\\d+$');
+
+
 export const StopStreamingResponse = zod.object({
-  "cam": zod.enum(['camera1', 'camera2']),
+  "cam": zod.string().regex(stopStreamingResponseCamRegExp),
   "state": zod.enum(['off', 'running', 'starting', 'failed']),
   "variant": zod.union([zod.literal('pan'),zod.literal('hevc'),zod.literal(null)]).nullish(),
   "rtmp_url": zod.string().nullish().describe('RTMP ingest base URL without a stream key.'),

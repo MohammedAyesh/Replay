@@ -19,6 +19,8 @@ import {
 // The camera service: records every call, accepts every job unless a test says otherwise.
 const camera = vi.hoisted(() => ({
   ok: true,
+  // The camera server answers a new job without its job id (busy or restarting).
+  noJob: false,
   availableHours: Array.from({ length: 24 }, (_, hour) => ({ hour })),
   calls: [] as Array<{ path: string; method: string }>,
 }));
@@ -28,6 +30,7 @@ vi.mock("./contabo", async (importOriginal) => ({
     camera.calls.push({ path, method: init?.method ?? "GET" });
     if (!camera.ok) return { ok: false, status: 503, body: { error: "camera offline" } };
     if (path.includes("/available?date=")) return { ok: true, status: 200, body: { hours: camera.availableHours } };
+    if (camera.noJob && init?.method === "POST") return { ok: true, status: 200, body: {} };
     return { ok: true, status: 200, body: { jobId: `job-${Math.random().toString(36).slice(2, 8)}`, status: "scheduled" } };
   }),
 }));
@@ -46,7 +49,7 @@ vi.mock("../lib/clerkUserBridge", () => ({
   }),
 }));
 
-import ownerRouter, { activatePaidBooking, cancelUnpaidBooking, lapseUnpaidBookings } from "./owner";
+import ownerRouter, { activatePaidBooking, cancelUnpaidBooking, lapseUnpaidBookings, refreshOwnerRequest } from "./owner";
 import matchRoomsRouter from "./matchRooms";
 import { availableReward, reconcileRewards, UNPAID_BOOKING_LAPSE_MS } from "../lib/freeMatch";
 
@@ -134,6 +137,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   camera.ok = true;
+  camera.noJob = false;
   camera.availableHours = Array.from({ length: 24 }, (_, hour) => ({ hour }));
   camera.calls.length = 0;
   await resetAll();
@@ -218,6 +222,20 @@ describe("pay at the field, then switched to CliQ", () => {
     expect(cameraPosts()).toHaveLength(1); // only the original lock-in
   });
 
+  it("a transfer for a booking whose recording failed is refused, and can be turned down", async () => {
+    const booking = await switchedBooking(7);
+    await db.update(footageRequestsTable).set({ status: "failed", message: "The camera pull failed — not charged" })
+      .where(eq(footageRequestsTable.id, booking.requestId));
+    const payment = await paymentRow(booking.reference);
+    const confirm = await request(app).post(`/api/admin/stat-unlocks/${payment.id}/confirm`).set(as("admin"));
+    expect(confirm.status).toBe(409);
+    expect(confirm.body.booking).toEqual({ status: "failed" });
+    expect((await paymentRow(booking.reference)).status).toBe("pending");
+    const reject = await request(app).post(`/api/admin/stat-unlocks/${payment.id}/reject`).set(as("admin"));
+    expect(reject.status).toBe(200);
+    expect((await paymentRow(booking.reference)).status).toBe("rejected");
+  });
+
   it("counts as a booking waiting for payment", async () => {
     await switchedBooking(8);
     await switchedBooking(9);
@@ -286,6 +304,74 @@ describe("unpaid bookings that are never paid", () => {
     const { requestId } = await unpaidPartlyFree(UNPAID_BOOKING_LAPSE_MS + HOUR);
     expect(await activatePaidBooking(requestId)).toEqual({ status: "cancelled" });
     expect(cameraPosts()).toHaveLength(0);
+  });
+});
+
+describe("a CliQ booking confirmed long after it was made", () => {
+  it("keeps trying to reach the camera server instead of failing it on the next tick", async () => {
+    const booked = await request(app).post("/api/bookings").set(as("player")).send({ ...slot(2, 21), payWith: "cliq" });
+    expect(booked.status).toBe(201);
+    const requestId = booked.body.requestId as number;
+    // Made an hour before the transfer is confirmed.
+    await db.update(footageRequestsTable).set({ createdAt: new Date(Date.now() - HOUR) }).where(eq(footageRequestsTable.id, requestId));
+    camera.noJob = true;
+    const payment = await paymentRow(booked.body.reference);
+    const confirm = await request(app).post(`/api/admin/stat-unlocks/${payment.id}/confirm`).set(as("admin"));
+    expect(confirm.status).toBe(200);
+    expect(confirm.body).toMatchObject({ status: "paid", booking: { status: "scheduled" } });
+    let row = await requestRow(requestId);
+    expect(row.vpsJobId).toBeNull();
+    // The next status sync, a minute later: still waiting, not failed.
+    await refreshOwnerRequest(row, row.cameraId, Date.now() + 60_000);
+    expect(await requestRow(requestId)).toMatchObject({ status: "scheduled", vpsJobId: null });
+    // The camera server is back: a later sync hands the booking over.
+    camera.noJob = false;
+    row = await requestRow(requestId);
+    await refreshOwnerRequest(row, row.cameraId, Date.now() + 3 * 60_000);
+    expect(await requestRow(requestId)).toMatchObject({ status: "scheduled", vpsJobId: expect.stringMatching(/^job-/) });
+  });
+
+  it("still gives up on a booking whose window ended (Amman time) without a camera job", async () => {
+    const booked = await request(app).post("/api/bookings").set(as("player")).send({ ...slot(3, 21), payWith: "field" });
+    expect(booked.status).toBe(201);
+    const requestId = booked.body.requestId as number;
+    // Its window ended an hour ago and it never got a job id.
+    const end = Math.floor((Date.now() - HOUR) / (15 * 60 * 1000)) * 15 * 60 * 1000;
+    await db.update(footageRequestsTable).set({
+      startLocal: localString(end - HOUR), endLocal: localString(end), vpsJobId: null, status: "scheduled",
+    }).where(eq(footageRequestsTable.id, requestId));
+    const row = await requestRow(requestId);
+    await refreshOwnerRequest(row, row.cameraId, Date.now());
+    expect(await requestRow(requestId)).toMatchObject({ status: "failed", message: "The camera pull did not return a job id" });
+  });
+});
+
+describe("refunding delivered footage", () => {
+  async function delivered(status: string) {
+    const [row] = await db.insert(footageRequestsTable).values({
+      ...pastSlot(30), cameraId: `cam-${TAG}`, requestedBy: users.owner, requestedSeconds: 3600,
+      status, billableHours: 1, rateFils: 2000, amountFils: 2000, readyAt: new Date(),
+    }).returning();
+    const [cancellation] = await db.insert(footageCancellationRequestsTable).values({
+      footageRequestId: row.id, requestedBy: users.owner, reason: "test refund",
+    }).returning();
+    return { requestId: row.id, cancellationId: cancellation.id };
+  }
+  const cancellationRow = async (id: number) => (await db.select().from(footageCancellationRequestsTable).where(eq(footageCancellationRequestsTable.id, id)))[0];
+
+  it("refunds footage whose share link has expired, taking its charge off", async () => {
+    const { requestId, cancellationId } = await delivered("expired");
+    const res = await request(app).patch(`/api/admin/footage-cancellation-requests/${cancellationId}`).set(as("admin")).send({ status: "approved" });
+    expect(res.status).toBe(200);
+    expect(await requestRow(requestId)).toMatchObject({ status: "refunded", amountFils: 0, billableHours: 0 });
+  });
+
+  it("never reports a refund it did not apply", async () => {
+    const { requestId, cancellationId } = await delivered("cancelled");
+    const res = await request(app).patch(`/api/admin/footage-cancellation-requests/${cancellationId}`).set(as("admin")).send({ status: "approved" });
+    expect(res.status).toBe(409);
+    expect((await requestRow(requestId)).status).toBe("cancelled");
+    expect((await cancellationRow(cancellationId)).status).toBe("pending");
   });
 });
 

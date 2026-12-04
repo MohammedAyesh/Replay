@@ -77,6 +77,25 @@ try:
 except BlockingIOError:
     sys.exit(0)
 
+# 2026-12-04: control.py's cancel writes <jobId>.cancelling before it kills this process, and the cancelled JSON
+# once VAR and the Bunny video are cleaned up. A cancelled booking is never resumed or written over.
+CANCEL_MARK = JPATH[:-len(".json")] + ".cancelling"
+
+
+def _cancelled():
+    if os.path.exists(CANCEL_MARK):
+        return True
+    try:
+        with open(JPATH) as f:
+            return json.load(f).get("status") in ("cancelled", "cancelling")
+    except Exception:
+        return False
+
+
+if _cancelled():
+    print("job is cancelled; not resuming it", flush=True)
+    sys.exit(0)
+
 state = {}
 if os.path.exists(JPATH):
     try:
@@ -103,6 +122,8 @@ def flush(**kw):
 def _flush(**kw):
     state.update(kw)
     state["updatedAt"] = datetime.datetime.utcnow().isoformat() + "Z"
+    if _cancelled():
+        return      # 2026-12-04: never write a live status over a cancel
     tmp = JPATH + ".tmp"
     with open(tmp, "w") as f:
         json.dump(state, f)
@@ -373,6 +394,8 @@ while True:
     time.sleep(POLL)
 
 # -------------------------------------------- 3. hand over to the normal job
+if _cancelled():
+    sys.exit(0)     # 2026-12-04: a cancelled match is never assembled or published (cancel closes VAR itself)
 # VAR stays open until VAR_TAIL after the whistle even if the footage is ready
 # sooner; a detached timer closes it so delivery is not held back.
 if VAR_ENABLED and state["var"].get("state") == "on":

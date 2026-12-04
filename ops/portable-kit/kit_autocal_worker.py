@@ -12,7 +12,7 @@ with it (3% rule), which only means something if the measurement didn't start fr
 One set-up at a time (flock); a set-up whose analysis isn't done yet is left for the next run.
 
 2026-12-04 (Replay Cameras v2, contract P4/P5; docs/portable-cameras/calibration-2026-12-04.md):
-  * analyse = false: the set-up is skipped (no measuring; the app moves it on by itself).
+  * analyse = false: not measured; the worker posts {ok: false} so the app moves it on (it stayed in measuring before).
   * pitchMarks (the person's corner dots) with verdict "pass": the dots ARE the measurement. They are refitted with
     /opt/replay/onboard/pitch_fit.py (same model and lens profile as when they were placed) and posted at once,
     without waiting for the analysis and without auto-measuring. Dots with verdict "review" do not stop auto-measuring;
@@ -237,7 +237,10 @@ def handle(s):
     """one set-up. Raises only on unexpected errors; main() turns those into a posted error for this set-up."""
     sid = s["setupId"]
     if s.get("analyse") is False:
+        # Never measurable: answer it, or it stays in "measuring" for good. The API moves an unanalysed game on to
+        # where it belongs (approved) and keeps its calibration; it no longer lists them (2026-12-04 fix).
         print(f"setup {sid}: analyse is off; not measured")
+        post(sid, {"ok": False, "error": "Analysis is off for this game, so the pitch isn't measured automatically."})
         return
     cam = str(s["cameraId"]).replace("camera", "cam")
     out = os.path.join(SESSIONS, f"kit-setup-{sid}")

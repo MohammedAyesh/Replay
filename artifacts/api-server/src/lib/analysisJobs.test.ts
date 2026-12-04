@@ -5,6 +5,8 @@ import {
   bunnyGuidFromUrl,
   bunnyTitleFor,
   canTransition,
+  claimPreparationOutcome,
+  preparationFailureOf,
   describeSource,
   describeSourceForWorker,
   durationToSeconds,
@@ -248,5 +250,35 @@ describe("queue position and worker liveness", () => {
     expect(isWorkerOnline(ago(30_000), NOW)).toBe(true);
     expect(isWorkerOnline(ago(10 * 60_000), NOW)).toBe(false);
     expect(isWorkerOnline(null, NOW)).toBe(false);
+  });
+});
+
+describe("a job whose worker payload can't be built", () => {
+  it("waits 5, 10, 20, 40 minutes, then at most an hour, from the first failure's clock", () => {
+    let previous = null as ReturnType<typeof preparationFailureOf>;
+    const gaps: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const outcome = claimPreparationOutcome(previous, "no H.264 or 4K playlist", NOW);
+      if (outcome.action !== "requeue") throw new Error("expected a requeue");
+      expect(outcome.error).toContain("no H.264 or 4K playlist");
+      expect(outcome.preparationFailure.since).toBe(previous?.since ?? NOW.toISOString());
+      gaps.push((outcome.notBefore.getTime() - NOW.getTime()) / 60_000);
+      previous = outcome.preparationFailure;
+    }
+    expect(gaps).toEqual([5, 10, 20, 40, 60, 60]);
+  });
+
+  it("fails only once preparation has been failing for 24 hours", () => {
+    const justUnder = { since: ago(24 * 60 * 60_000 - 1).toISOString(), count: 9 };
+    expect(claimPreparationOutcome(justUnder, "x", NOW).action).toBe("requeue");
+    const day = { since: ago(24 * 60 * 60_000).toISOString(), count: 9 };
+    expect(claimPreparationOutcome(day, "x", NOW)).toMatchObject({ action: "fail" });
+  });
+
+  it("reads the clock from params, ignoring anything malformed", () => {
+    expect(preparationFailureOf({ preparationFailure: { since: NOW.toISOString(), count: 2 } })).toEqual({ since: NOW.toISOString(), count: 2 });
+    expect(preparationFailureOf({ preparationFailure: { since: "soon" } })).toBeNull();
+    expect(preparationFailureOf({ gpu: "auto" })).toBeNull();
+    expect(preparationFailureOf(null)).toBeNull();
   });
 });

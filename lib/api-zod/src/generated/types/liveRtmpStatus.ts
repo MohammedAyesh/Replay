@@ -5,12 +5,12 @@
  * SoccerWatch API
  * OpenAPI spec version: 0.1.0
  */
-import type { LiveRtmpStatusCam } from './liveRtmpStatusCam';
 import type { LiveRtmpStatusState } from './liveRtmpStatusState';
 import type { LiveRtmpStatusVariant } from './liveRtmpStatusVariant';
 
 export interface LiveRtmpStatus {
-  cam: LiveRtmpStatusCam;
+  /** @pattern ^camera\d+$ */
+  cam: string;
   state: LiveRtmpStatusState;
   /** @nullable */
   variant?: LiveRtmpStatusVariant;
