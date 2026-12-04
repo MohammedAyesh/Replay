@@ -87,17 +87,19 @@ export async function kitRoleForRecording(recordingId: number, user: KitUser): P
   const videoGuid = normalizeUhdVideoGuid(sourceVideoGuidFromUrl(recording?.videoUrl));
   if (!videoGuid) return null;
   const compactGuid = videoGuid.replace(/-/g, "");
-  const [footageRequest] = await db.select({ id: footageRequestsTable.id })
+  const footageRequests = await db.select({ id: footageRequestsTable.id })
     .from(footageRequestsTable)
-    .where(inArray(sql`lower(${footageRequestsTable.videoId})`, [videoGuid, compactGuid]))
-    .limit(1);
-  if (!footageRequest) return null;
-  const [setup] = await db.select({ academyId: cameraSetupsTable.academyId })
+    .where(inArray(sql`lower(${footageRequestsTable.videoId})`, [videoGuid, compactGuid]));
+  if (footageRequests.length === 0) return null;
+  const setups = await db.select({ academyId: cameraSetupsTable.academyId })
     .from(cameraSetupsTable)
-    .where(eq(cameraSetupsTable.footageRequestId, footageRequest.id))
-    .orderBy(desc(cameraSetupsTable.id))
-    .limit(1);
-  return setup ? kitRole(user, { academyId: setup.academyId }) : null;
+    .where(inArray(cameraSetupsTable.footageRequestId, footageRequests.map((request) => request.id)))
+    .orderBy(desc(cameraSetupsTable.id));
+  for (const setup of setups) {
+    const role = await kitRole(user, { academyId: setup.academyId });
+    if (role) return role;
+  }
+  return null;
 }
 
 export function newKitToken(): string {

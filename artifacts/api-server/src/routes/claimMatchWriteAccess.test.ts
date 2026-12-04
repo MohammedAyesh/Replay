@@ -66,10 +66,15 @@ vi.mock("../lib/clerkUserBridge", () => ({
 }));
 
 import {
+  academiesTable,
+  academyMembersTable,
   db,
+  cameraKitsTable,
+  cameraSetupsTable,
   claimMatchIdentityBindingsTable,
   claimMatchProgressTable,
   fieldsTable,
+  footageRequestsTable,
   recordingSchedulesTable,
   recordingTrackingBundlesTable,
   recordingTrackingSegmentsTable,
@@ -88,8 +93,11 @@ let app: Express;
 let fieldId: number;
 let adminId: number;
 let playerId: number;
+let kitUserId: number;
 let recordingId: number;
 let bundleId: number;
+let academyId: number;
+let kitId: number;
 
 /**
  * A manifest carrying its own `summary`, so getClaimStateSegments never has to
@@ -142,10 +150,12 @@ function actAs(userId: number) {
 beforeAll(async () => {
   const { default: claimMatchRouter } = await import("./claimMatch");
   const { default: claimChainRouter } = await import("./claimChain");
+  const { default: claimGameRouter } = await import("./claimGame");
   app = express();
   app.use(express.json());
   app.use("/api", claimMatchRouter);
   app.use("/api", claimChainRouter);
+  app.use("/api", claimGameRouter);
 
   const [field] = await db.insert(fieldsTable).values({
     name: `${TAG} field`,
@@ -171,6 +181,49 @@ beforeAll(async () => {
   }).returning({ id: usersTable.id });
   playerId = player.id;
 
+  const [kitUser] = await db.insert(usersTable).values({
+    name: `${TAG} kit coach`,
+    email: `${TAG}-kit@test.local`,
+    isGuest: false,
+    profileComplete: true,
+    isAdmin: false,
+  }).returning({ id: usersTable.id });
+  kitUserId = kitUser.id;
+  const [academy] = await db.insert(academiesTable).values({
+    name: `${TAG} academy`,
+    fieldId,
+  }).returning({ id: academiesTable.id });
+  academyId = academy.id;
+  await db.insert(academyMembersTable).values({ userId: kitUserId, academyId, role: "coach" });
+
+  const videoId = "e1234567-1234-4234-8234-123456789abc";
+  const [kit] = await db.insert(cameraKitsTable).values({
+    academyId,
+    fieldId,
+    name: `${TAG} kit`,
+    cameraId: "claim-kit",
+    token: `${TAG}-kit-token`,
+  }).returning({ id: cameraKitsTable.id });
+  kitId = kit.id;
+  const [footageRequest] = await db.insert(footageRequestsTable).values({
+    fieldId,
+    academyId,
+    cameraId: "claim-kit",
+    requestedBy: kitUserId,
+    startLocal: "2026-08-31 18:00",
+    endLocal: "2026-08-31 18:10",
+    requestedSeconds: 600,
+    status: "ready",
+    videoId,
+  }).returning({ id: footageRequestsTable.id });
+  await db.insert(cameraSetupsTable).values({
+    kitId,
+    academyId,
+    mastHeightM: 4,
+    kind: "match",
+    footageRequestId: footageRequest.id,
+  });
+
   // Deliberately NO recording_schedules row for this field. The explicit
   // visibility toggle, not a schedule, controls imported recording access.
   const [recording] = await db.insert(recordingsTable).values({
@@ -179,7 +232,7 @@ beforeAll(async () => {
     date: "2026-08-31",
     timeSlot: "18:00",
     duration: "00:10:00",
-    videoUrl: "https://example.test/unscheduled.m3u8",
+    videoUrl: `https://example.test/vod/${videoId}/play.m3u8`,
     isVisible: false,
   }).returning({ id: recordingsTable.id });
   recordingId = recording.id;
@@ -204,7 +257,7 @@ beforeAll(async () => {
     trackCount: 1,
     crossingCount: 0,
   });
-});
+}, 30_000);
 
 beforeEach(async () => {
   await db.delete(claimMatchIdentityBindingsTable)
@@ -220,17 +273,24 @@ afterAll(async () => {
   await db.delete(recordingTrackingSegmentsTable)
     .where(eq(recordingTrackingSegmentsTable.bundleId, bundleId));
   await db.delete(recordingSchedulesTable).where(eq(recordingSchedulesTable.fieldId, fieldId));
+  await db.delete(cameraKitsTable).where(eq(cameraKitsTable.id, kitId));
+  await db.delete(footageRequestsTable).where(eq(footageRequestsTable.requestedBy, kitUserId));
   await db.delete(recordingsTable).where(eq(recordingsTable.id, recordingId));
+  await db.delete(academiesTable).where(eq(academiesTable.id, academyId));
   await db.delete(usersTable).where(eq(usersTable.id, adminId));
   await db.delete(usersTable).where(eq(usersTable.id, playerId));
+  await db.delete(usersTable).where(eq(usersTable.id, kitUserId));
   await db.delete(fieldsTable).where(eq(fieldsTable.id, fieldId));
 });
 
 describe("claim-match write access on an unscheduled recording", () => {
   it("lets an admin READ it (the bypass that always existed)", async () => {
     actAs(adminId);
+    const fetchPlaylist = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("#EXTM3U\n", { status: 200 }));
     const res = await request(app).get(`/api/recordings/${recordingId}/claim-match`);
     expect(res.status).toBe(200);
+    fetchPlaylist.mockRestore();
   });
 
   it("lets an admin CLAIM on it — this returned 404 before 2026-09-06", async () => {
@@ -259,6 +319,16 @@ describe("claim-match write access on an unscheduled recording", () => {
       .from(claimMatchProgressTable)
       .where(eq(claimMatchProgressTable.recordingId, recordingId));
     expect(stored).toHaveLength(0);
+  });
+
+  it("allows the kit user through find begin and game play, and refuses a stranger", async () => {
+    actAs(kitUserId);
+    await request(app).get(`/api/recordings/${recordingId}/claim-match/game`).expect(200);
+    await request(app).get(`/api/recordings/${recordingId}/claim-match/game/play`).expect(200);
+
+    actAs(playerId);
+    await request(app).get(`/api/recordings/${recordingId}/claim-match/game`).expect(403);
+    await request(app).get(`/api/recordings/${recordingId}/claim-match/game/play`).expect(403);
   });
 
   it("keeps an explicitly hidden recording unavailable even if a schedule matches", async () => {
