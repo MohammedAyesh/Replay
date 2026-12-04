@@ -1,6 +1,8 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   db,
+  academyAnnouncementsTable,
+  academyMembersTable,
   adClicksTable,
   adImpressionsTable,
   clipsTable,
@@ -36,6 +38,7 @@ export type AccountDeletionResult =
   | { status: "active_footage"; activeFootageRequests: number }
   | { status: "admin" }
   | { status: "field_owner" }
+  | { status: "academy_owner" }
   | { status: "last_admin" }
   | { status: "clerk_failure" }
   | { status: "database_failure" };
@@ -118,6 +121,24 @@ async function deleteUserAccountNow(
         .where(eq(fieldOwnersTable.userId, userId))
         .limit(1);
       if (fieldOwnership) return { status: "field_owner" };
+      // An academy must keep an owner: the last one hands it on before leaving.
+      const ownedAcademies = await db
+        .select({ academyId: academyMembersTable.academyId })
+        .from(academyMembersTable)
+        .where(and(eq(academyMembersTable.userId, userId), eq(academyMembersTable.role, "owner")));
+      if (ownedAcademies.length > 0) {
+        const academyIds = [...new Set(ownedAcademies.map((row) => row.academyId))];
+        const otherOwners = await db
+          .select({ academyId: academyMembersTable.academyId })
+          .from(academyMembersTable)
+          .where(and(
+            inArray(academyMembersTable.academyId, academyIds),
+            eq(academyMembersTable.role, "owner"),
+            ne(academyMembersTable.userId, userId),
+          ));
+        const kept = new Set(otherOwners.map((row) => row.academyId));
+        if (academyIds.some((id) => !kept.has(id))) return { status: "academy_owner" };
+      }
     }
 
     activeRequests = await db
@@ -232,8 +253,11 @@ async function deleteUserAccountNow(
       const unlocks = await tx.select({ id: statUnlocksTable.id })
         .from(statUnlocksTable)
         .where(eq(statUnlocksTable.userId, userId)).limit(1);
+      const announcements = await tx.select({ id: academyAnnouncementsTable.id })
+        .from(academyAnnouncementsTable)
+        .where(eq(academyAnnouncementsTable.createdBy, userId)).limit(1);
 
-      if ([ownedFootage, cancellationRequests, payments, marks, unlocks].some((rows) => rows.length > 0)) {
+      if ([ownedFootage, cancellationRequests, payments, marks, unlocks, announcements].some((rows) => rows.length > 0)) {
         let placeholderId: number | undefined;
         const [existingPlaceholder] = await tx
           .select({
@@ -306,6 +330,10 @@ async function deleteUserAccountNow(
         await tx.update(statUnlocksTable)
           .set({ userId: placeholderId })
           .where(eq(statUnlocksTable.userId, userId));
+        // An academy's announcements belong to the academy, not to whoever posted them.
+        await tx.update(academyAnnouncementsTable)
+          .set({ createdBy: placeholderId })
+          .where(eq(academyAnnouncementsTable.createdBy, userId));
       }
 
       // Keep ad analytics while removing the account foreign-key association.
@@ -403,6 +431,14 @@ export function accountDeletionHttpResponse(result: AccountDeletionResult): {
       return { statusCode: 403, body: { error: "Admins cannot delete their own account here", reason: "admin" } };
     case "field_owner":
       return { statusCode: 409, body: { error: "Field ownership must be transferred first", reason: "field_owner" } };
+    case "academy_owner":
+      return {
+        statusCode: 409,
+        body: {
+          error: "You are the only owner of an academy. Make someone else its owner before deleting your account.",
+          reason: "academy_owner",
+        },
+      };
     case "last_admin":
       return { statusCode: 409, body: { error: "The last active administrator cannot be deleted", reason: "last_admin" } };
     case "clerk_failure":
