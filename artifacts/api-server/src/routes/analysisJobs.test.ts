@@ -233,6 +233,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
       status: 500,
       method: "POST",
       route: "/api/worker/analysis/claim",
+      workerId: "w1",
       requestId: expect.stringMatching(/^[0-9a-f]{8}$/),
       elapsedMs: expect.any(Number),
       postgresCode: "XX000",
@@ -249,6 +250,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
     expect(entries[1]?.[0]).toMatchObject({
       status: 503,
       route: "/api/worker/analysis/claim",
+      workerId: "w1",
       postgresCode: null,
       error: expect.objectContaining({
         message: "Connection terminated unexpectedly",
@@ -259,7 +261,7 @@ it("logs structured diagnostics for claim 500 and 503 responses without logging 
       expect(JSON.stringify(fields)).not.toContain(KEY);
       expect(fields).not.toHaveProperty("headers");
       expect(fields).not.toHaveProperty("body");
-      expect(fields).not.toHaveProperty("workerId");
+      expect(fields).toHaveProperty("workerId", "w1");
     }
   } finally {
     executeSpy.mockRestore();
@@ -791,6 +793,35 @@ describe("claiming", () => {
     }
   });
 
+  it("returns a logged retryable 503 when the stale-job sweep hits a DB connection timeout", async () => {
+    const error = Object.assign(new Error("timeout acquiring a database connection"), { code: "ETIMEDOUT" });
+    const selectSpy = vi.spyOn(db, "select").mockImplementation(() => {
+      throw error;
+    });
+    const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
+    try {
+      const response = await asWorker("/api/worker/analysis/claim", "cloud-gpu").expect(503);
+      expect(response.body).toEqual({ error: "Database temporarily unavailable. Retry this request." });
+      expect(response.headers["retry-after"]).toBe("2");
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 503,
+          route: "/api/worker/analysis/claim",
+          workerId: "cloud-gpu",
+          error: expect.objectContaining({
+            message: "timeout acquiring a database connection",
+            code: "ETIMEDOUT",
+            stack: expect.stringContaining("timeout acquiring a database connection"),
+          }),
+        }),
+        "HTTP server error",
+      );
+    } finally {
+      selectSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
   it("records the worker as seen even when it takes nothing", async () => {
     await asWorker("/api/worker/analysis/claim", "w2").expect(200);
     const [worker] = await db.select().from(analysisWorkersTable).where(eq(analysisWorkersTable.id, "w2"));
@@ -983,18 +1014,34 @@ describe("heartbeat and cancellation", () => {
   });
 
   it("returns a clear 503 when the heartbeat database query fails", async () => {
+    const error = Object.assign(new Error("connection pool timed out"), { code: "ETIMEDOUT" });
     const selectSpy = vi.spyOn(db, "select").mockImplementation(() => {
-      throw new Error("simulated database outage");
+      throw error;
     });
+    const logSpy = vi.spyOn(logger, "error").mockImplementation(() => logger);
     try {
       const response = await request(app).post("/api/worker/analysis/1/heartbeat")
         .set("x-worker-key", KEY)
-        .send({ workerId: "w1", stage: "analysing" })
+        .send({ workerId: "cloud-gpu", stage: "analysing" })
         .expect(503);
       expect(response.body.error).toContain("database is unavailable");
       expect(response.body.error).toContain("heartbeat");
+      expect(response.headers["retry-after"]).toBe("2");
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 503,
+          route: "/api/worker/analysis/:id/heartbeat",
+          workerId: "cloud-gpu",
+          error: expect.objectContaining({
+            message: "connection pool timed out",
+            stack: expect.stringContaining("connection pool timed out"),
+          }),
+        }),
+        "HTTP server error",
+      );
     } finally {
       selectSpy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 

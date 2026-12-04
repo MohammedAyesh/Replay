@@ -36,6 +36,18 @@ describe("transient database connection retry", () => {
     expect(isTransientConnectionError(new Error("relation does not exist"))).toBe(false);
   });
 
+  it("recognises temporary PostgreSQL connection pressure and query timeouts", () => {
+    for (const error of [
+      Object.assign(new Error("too many clients already"), { code: "53300" }),
+      Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }),
+      new Error("timeout acquiring a database connection"),
+      new Error("remaining connection slots are reserved for non-replication superuser connections"),
+    ]) {
+      expect(isTransientConnectionError(error)).toBe(true);
+    }
+    expect(isTransientConnectionError(Object.assign(new Error("invalid input syntax"), { code: "22P02" }))).toBe(false);
+  });
+
   it("tells reads from writes", () => {
     expect(isReadOnlyQuery('select "id" from "footage_requests" where "status" in ($1, $2)')).toBe(true);
     expect(isReadOnlyQuery("with x as (select 1) select * from x")).toBe(true);

@@ -1167,11 +1167,12 @@ router.post("/worker/analysis/:id/heartbeat", async (req, res): Promise<void> =>
     res.json({ job: { id: updated.id, status: updated.status }, stop: false });
   } catch (error) {
     if (isMissingAnalysisSchema(error)) {
+      logHttpServerError({ logger, req, res, error, status: 503 });
       res.status(503).json({ error: schemaMissingMessage(error) });
       return;
     }
     if (isTransientConnectionError(error)) res.setHeader("Retry-After", "2");
-    logger.error({ err: error, jobId: id, workerId }, "Could not record analysis heartbeat");
+    logHttpServerError({ logger, req, res, error, status: 503 });
     res.status(503).json({
       error: "Could not record the worker heartbeat because the database is unavailable. Please retry.",
     });

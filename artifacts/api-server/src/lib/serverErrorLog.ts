@@ -9,6 +9,7 @@ type StructuredLogger = {
 type RequestDiagnostics = {
   startedAt?: bigint;
   requestId?: string;
+  serverErrorLogged?: boolean;
 };
 
 type ErrorDetails = {
@@ -77,8 +78,17 @@ function postgresCode(error: ErrorDetails | null): string | null {
 
 function routeName(req: Request): string {
   const matchedPath = req.route?.path;
-  if (typeof matchedPath !== "string") return req.baseUrl || "unmatched";
+  if (typeof matchedPath !== "string") return req.path || req.baseUrl || "unmatched";
   return `${req.baseUrl ?? ""}${matchedPath}`;
+}
+
+function workerIdForRequest(req: Request): string | null {
+  const requestPath = req.originalUrl.split("?")[0] ?? req.path;
+  if (!requestPath.startsWith("/api/worker/analysis/")) return null;
+  const value = req.body?.workerId ?? req.header("x-worker-id");
+  return typeof value === "string" && value.trim()
+    ? value.trim().slice(0, 120)
+    : null;
 }
 
 export function logHttpServerError(input: {
@@ -97,6 +107,9 @@ export function logHttpServerError(input: {
     status: input.status,
     method: input.req.method,
     route: routeName(input.req),
+    ...(input.req.originalUrl.split("?")[0]?.startsWith("/api/worker/analysis/")
+      ? { workerId: workerIdForRequest(input.req) }
+      : {}),
     requestId: diagnostics.requestId ?? randomUUID().slice(0, 8),
     elapsedMs: Number(process.hrtime.bigint() - startedAt) / 1e6,
     error: details,
@@ -107,4 +120,31 @@ export function logHttpServerError(input: {
       waitingCount: pool.waitingCount,
     },
   }, "HTTP server error");
+  diagnostics.serverErrorLogged = true;
+}
+
+/**
+ * Capture worker-analysis 500/503 responses that are sent by middleware
+ * without reaching either the route catch or the global Express error handler.
+ * When Express did not provide an Error object, say so rather than inventing
+ * an underlying stack. The response body and status are never modified.
+ */
+export function observeWorkerAnalysisErrorResponses(logger: StructuredLogger) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (req.path.startsWith("/api/worker/analysis/")) {
+      res.once("finish", () => {
+        const diagnostics = requestDiagnostics(res);
+        if ((res.statusCode === 500 || res.statusCode === 503) && !diagnostics.serverErrorLogged) {
+          logHttpServerError({
+            logger,
+            req,
+            res,
+            status: res.statusCode,
+            error: new Error(`Worker analysis request returned HTTP ${res.statusCode} without an Express error reaching its handler`),
+          });
+        }
+      });
+    }
+    next();
+  };
 }

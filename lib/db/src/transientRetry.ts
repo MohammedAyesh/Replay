@@ -29,6 +29,9 @@ const TRANSIENT_CODES = new Set([
   "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH",
   // Postgres: admin shutdown / crash shutdown / cannot connect now (class 08, connection exceptions, below)
   "57P01", "57P02", "57P03",
+  // Resource exhaustion and statement timeouts are temporary service
+  // availability failures for API callers; they must not be reported as 500s.
+  "53300", "53400", "57014",
 ]);
 
 const TRANSIENT_MESSAGES = [
@@ -41,6 +44,11 @@ const TRANSIENT_MESSAGES = [
   /the database system is (starting up|shutting down)/i,
   /server closed the connection unexpectedly/i,
   /econnreset/i,
+  /(?:connection|connect|pool|socket|statement|query).{0,100}(?:timed?\s*out|timeout|unavailable|closed|terminated|reset|refused)/i,
+  /(?:timed?\s*out|timeout).{0,100}(?:connection|connect|pool|socket|statement|query)/i,
+  /remaining connection slots are reserved/i,
+  /too many clients already/i,
+  /timeout acquiring (?:a )?(?:database )?connection/i,
 ];
 
 /** Whether an error (or anything in its `cause` chain) is a dropped or refused connection. */
