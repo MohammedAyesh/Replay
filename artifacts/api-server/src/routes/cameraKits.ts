@@ -632,7 +632,8 @@ function parseFit(body: unknown, imageWidth: number, imageHeight: number): Pitch
     verdict: b.verdict,
     rmsPx: num(b.rmsPx),
     fix: typeof b.fix === "string" && b.fix.trim() ? b.fix.trim().slice(0, 300) : null,
-    fixCode: typeof b.fixCode === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(b.fixCode) ? b.fixCode : null,
+    // vps1 codes look like "dot_off:2" (pitch_fit.py).
+    fixCode: typeof b.fixCode === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(b.fixCode) ? b.fixCode : null,
     lengthM: num(b.lengthM),
     widthM: num(b.widthM),
     pitchModel: b.pitchModel ?? null,
