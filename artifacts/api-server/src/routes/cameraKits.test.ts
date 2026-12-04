@@ -984,18 +984,66 @@ describe("Stop, measure again and the measuring queue", () => {
     expect(row.endLocal).toBe(setup.endLocal);
   });
 
-  it("keeps the game on its booking when the booking can't be cancelled", async () => {
+  it("keeps the game on its booking and stops normally when the booking can't be cancelled", async () => {
     const { setup, booking } = await recordingGame(20, 60);
     control.respond = (_path, opts) => opts.method === "DELETE"
       ? { ok: false, status: 500, body: { detail: "vps1 is busy" } }
       : undefined;
     const requestsBefore = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
-    const res = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(coachId)).expect(502);
-    expect(res.body.error).toContain("couldn't be stopped");
+    const res = await request(app).post(`/api/kits/setups/${setup.id}/stop`).set(auth(coachId)).expect(200);
+    expect(res.body.setup).toMatchObject({ status: "recording", footage: { id: booking.id } });
+    expect(res.body.setup.stoppedAt).toEqual(expect.any(String));
     const [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
-    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id, stoppedAt: null });
+    expect(row).toMatchObject({ status: "recording", footageRequestId: booking.id });
+    expect(row.stoppedAt).toBeInstanceOf(Date);
     const requestsAfter = await db.select({ id: footageRequestsTable.id }).from(footageRequestsTable);
     expect(requestsAfter.length).toBe(requestsBefore.length);
+  });
+
+  it("lands the kept booking as the game's private footage, never a shared owner request", async () => {
+    const { ensureKitField, stopSetupRecording } = await import("../lib/cameraKits");
+    const { ammanLocal, wallMinutes, wallString } = await import("../lib/venues/core");
+    const VIDEO = "cdcdcdcd-2222-4222-8222-222222222222";
+    // A personal camera: its booking has no academy, which is exactly when an owner request is
+    // shared automatically - unless it is a kit game.
+    const [personal] = await db.insert(cameraKitsTable).values({
+      name: `Personal stop kit ${tag}`, cameraId: "camera32", token: `stop-kit-p-${tag}`, ownerUserId: strangerId, claimedAt: at(-600),
+    }).returning();
+    const fieldId = await ensureKitField(personal);
+    const started = at(-20);
+    const startLocal = ammanLocal(started);
+    const endLocal = wallString(wallMinutes(startLocal) + 60);
+    const [booking] = await db.insert(footageRequestsTable).values({
+      fieldId, cameraId: personal.cameraId, requestedBy: strangerId, startLocal, endLocal,
+      requestedSeconds: 3600, status: "recording", vpsJobId: `stop-job-p-${tag}`,
+    }).returning();
+    const [setup] = await db.insert(cameraSetupsTable).values({
+      kitId: personal.id, mastHeightM: 5, placeName: "Park", status: "recording",
+      startedAt: started, endsAt: new Date(started.getTime() + 60 * 60_000), startLocal, endLocal, footageRequestId: booking.id,
+    }).returning();
+
+    control.respond = (_path, opts) => opts.method === "DELETE"
+      ? { ok: false, status: 502, body: { detail: "timed out" } }
+      : undefined;
+    const stopped = await stopSetupRecording(setup, personal, strangerId);
+    expect(stopped).toMatchObject({ status: "recording", footageRequestId: booking.id });
+
+    // vps1 finishes the full booked window anyway.
+    control.respond = (path, opts) => path === `/record-hq/camera32/${booking.vpsJobId}` && !opts.method
+      ? { ok: true, status: 200, body: { status: "done", videoId: VIDEO } }
+      : undefined;
+    const [current] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    await refreshOwnerRequest(current, "camera32");
+    const [done] = await db.select().from(footageRequestsTable).where(eq(footageRequestsTable.id, booking.id));
+    expect(done).toMatchObject({ status: "ready", videoId: VIDEO, requestedSeconds: 3600, shareToken: null, shareRevoked: true });
+    const [recording] = await db.select().from(recordingsTable).where(like(recordingsTable.videoUrl, `%/${VIDEO}/%`));
+    expect(recording.isVisible).toBe(false);
+    const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
+    expect(await canViewRecording(asReq(strangerId), recording.id)).toBe(true);
+    expect(await canViewRecording(asReq(coachId), recording.id)).toBe(false);
+    const [game] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, setup.id));
+    expect(game).toMatchObject({ status: "measuring", footageRequestId: booking.id });
+    expect(game.stoppedAt).toBeInstanceOf(Date);
   });
 
   it("won't measure again a game that isn't analysed", async () => {

@@ -293,14 +293,14 @@ export async function stopSetupRecording(setup: CameraSetup, kit: CameraKit, use
   if (request) {
     const result = await cancelFootageRequest(request, { message: "Stopped early from the camera set-up" });
     if ("error" in result) {
-      // The booking may still complete. Moving the game to a new pull now would leave that
-      // booking without its game, and it would land as an ordinary owner request.
-      logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking");
-      throw new KitError(
-        `The recording couldn't be stopped (${result.error}). It carries on until its booked end; try Stop again in a minute.`,
-        result.status === 409 ? 409 : 502,
-        "stop_failed",
-      );
+      // The cancel failed, timed out, or worked on vps1 without our hearing back. The booking
+      // stays the game's footage either way: moving the game to a new pull would leave that
+      // booking without its game, and it would land as an ordinary (shared) owner request. So
+      // note the Stop and let the booking finish as this game's private recording.
+      logger.warn({ setupId: setup.id, error: result.error }, "Could not cancel the set-up's booking; keeping it");
+      const [row] = await db.update(cameraSetupsTable).set({ stoppedAt: setup.stoppedAt ?? now, updatedAt: now })
+        .where(eq(cameraSetupsTable.id, setup.id)).returning();
+      return row;
     }
   }
   const booked = setup.endLocal ? wallMinutes(setup.endLocal) - wallMinutes(setup.startLocal) : Number.NaN;
