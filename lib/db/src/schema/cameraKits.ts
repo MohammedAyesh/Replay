@@ -98,6 +98,8 @@ export type PitchMarks = {
   verdict: "pass" | "review" | "fail";
   rmsPx: number | null;
   fix: string | null;
+  /** Optional stable machine code for `fix`, as vps1's pitch-fit sends it. */
+  fixCode?: string | null;
   at: string;
   source: "live" | "game";
 };

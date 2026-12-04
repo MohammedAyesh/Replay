@@ -431,6 +431,37 @@ describe("Replay Cameras v2: a camera someone owns", () => {
   const asReq = (id: number) => ({ headers: { "x-test-user": String(id) } }) as unknown as Request;
   const jpeg = () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
   const k = (path = "") => `/api/kits/${buyerKit.id}${path}`;
+  // MediaMTX fMP4 HLS, as the link relay serves it.
+  const MULTIVARIANT = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:9",
+    "#EXT-X-INDEPENDENT-SEGMENTS",
+    "",
+    '#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS="avc1.640028",RESOLUTION=1536x432,FRAME-RATE=20.000',
+    "main_stream.m3u8",
+    "",
+  ].join("\n");
+  const MEDIA = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:9",
+    "#EXT-X-TARGETDURATION:2",
+    "#EXT-X-MEDIA-SEQUENCE:17",
+    '#EXT-X-MAP:URI="7a1f_main_init.mp4"',
+    "#EXTINF:2.00000,",
+    "7a1f_main_seg17.mp4",
+    "#EXTINF:2.00000,",
+    "7a1f_main_seg18.mp4?session=relay-own",
+    "#EXTINF:2.00000,",
+    "https://cdn.example/abs_seg19.mp4",
+    "",
+  ].join("\n");
+  const asText = (res: unknown, done: (err: Error | null, body: string) => void) => {
+    const stream = res as NodeJS.ReadableStream;
+    let text = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk: string) => { text += chunk; });
+    stream.on("end", () => done(null, text));
+  };
   const g = (id: number, path = "") => `/api/kits/setups/${id}${path}`;
 
   beforeAll(async () => {
@@ -535,7 +566,8 @@ describe("Replay Cameras v2: a camera someone owns", () => {
 
     control.raw = (path) => {
       if (path.startsWith("/kit/camera21/snapshot")) return jpeg();
-      if (path.startsWith("/kit/camera21/preview/index.m3u8")) return new Response("#EXTM3U\n", { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
+      if (path.startsWith("/kit/camera21/preview/index.m3u8")) return new Response(MULTIVARIANT, { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
+      if (path.startsWith("/kit/camera21/preview/main_stream.m3u8")) return new Response(MEDIA, { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" } });
       if (path.startsWith("/kit/camera21/preview/")) return new Response("<b>not video</b>", { status: 200, headers: { "content-type": "text/html" } });
       return undefined;
     };
@@ -554,9 +586,39 @@ describe("Replay Cameras v2: a camera someone owns", () => {
       .expect((r) => expect(r.body).toEqual({ state: "ready", via: "link", message: null, stream: "sub" }));
     await request(app).post(k("/preview?stream=4k")).set(auth(buyerId)).expect(400);
 
-    const playlist = await request(app).get(k("/preview/index.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).expect(200);
+    const playlist = await request(app).get(k("/preview/index.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).buffer(true).parse(asText).expect(200);
     expect(playlist.headers["content-type"]).toMatch(/^application\/vnd\.apple\.mpegurl/);
+    expect(playlist.headers["cache-control"]).toBe("no-store");
     expect(control.rawCalls.at(-1)).toBe("/kit/camera21/preview/index.m3u8?stream=main&session=ab-12_cd");
+    // Safari drops the query on child playlists: every relative URI carries stream and session.
+    expect(playlist.body).toBe([
+      "#EXTM3U",
+      "#EXT-X-VERSION:9",
+      "#EXT-X-INDEPENDENT-SEGMENTS",
+      "",
+      '#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS="avc1.640028",RESOLUTION=1536x432,FRAME-RATE=20.000',
+      "main_stream.m3u8?stream=main&session=ab-12_cd",
+      "",
+    ].join("\n"));
+    const media = await request(app).get(k("/preview/main_stream.m3u8?stream=main&session=ab-12_cd")).set(auth(buyerId)).buffer(true).parse(asText).expect(200);
+    expect(media.body).toBe([
+      "#EXTM3U",
+      "#EXT-X-VERSION:9",
+      "#EXT-X-TARGETDURATION:2",
+      "#EXT-X-MEDIA-SEQUENCE:17",
+      '#EXT-X-MAP:URI="7a1f_main_init.mp4?stream=main&session=ab-12_cd"',
+      "#EXTINF:2.00000,",
+      "7a1f_main_seg17.mp4?stream=main&session=ab-12_cd",
+      "#EXTINF:2.00000,",
+      // A parameter the relay already set is kept.
+      "7a1f_main_seg18.mp4?session=relay-own&stream=main",
+      "#EXTINF:2.00000,",
+      "https://cdn.example/abs_seg19.mp4",
+      "",
+    ].join("\n"));
+    // No query on the request: the playlist goes out as the relay wrote it.
+    await request(app).get(k("/preview/main_stream.m3u8")).set(auth(buyerId)).buffer(true).parse(asText).expect(200)
+      .expect((r) => expect(r.body).toBe(MEDIA));
     const segment = await request(app).get(k("/preview/a1_seg12.mp4")).set(auth(buyerId)).expect(200);
     expect(segment.headers["content-type"]).toMatch(/^video\/mp4/);
     expect(segment.headers["x-content-type-options"]).toBe("nosniff");
@@ -724,9 +786,12 @@ describe("Replay Cameras v2: a camera someone owns", () => {
     expect(sent.mode).toBe("8k");
 
     // A failed fit says what to fix and keeps the dots that passed.
-    reply = { verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", lengthM: null, widthM: null, pitchModel: null };
+    reply = { verdict: "fail", rmsPx: 40, fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner", lengthM: null, widthM: null, pitchModel: null };
     await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
-      .expect((r) => expect(r.body).toMatchObject({ verdict: "fail", fix: "Move the far-right dot onto the corner flag." }));
+      .expect((r) => expect(r.body).toMatchObject({ verdict: "fail", fix: "Move the far-right dot onto the corner flag.", fixCode: "far_right_corner" }));
+    reply = { ...reply, fixCode: "<script>" };
+    await request(app).post(g(pitchGameId, "/pitch")).set(auth(buyerId)).send(body).expect(200)
+      .expect((r) => expect(r.body.fixCode).toBeNull());
     [row] = await db.select().from(cameraSetupsTable).where(eq(cameraSetupsTable.id, pitchGameId));
     expect(row.pitchMarks).toMatchObject({ verdict: "pass", imageWidth: 7680 });
     reply = { verdict: "maybe" };

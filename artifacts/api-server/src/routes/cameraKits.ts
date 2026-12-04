@@ -450,6 +450,33 @@ function previewState(body: unknown, stream: PreviewStream): PreviewState {
   return { state, via, message: typeof b.message === "string" ? b.message : null, stream: b.stream === "main" || b.stream === "sub" ? b.stream : stream };
 }
 
+/**
+ * Safari's own HLS player drops our query on child playlists and segments, so every
+ * relative URI in a playlist (lines, and URI="..." attributes such as EXT-X-MAP) gets the
+ * request's `stream` and `session`. Parameters a URI already has are kept; absolute URIs
+ * are left alone.
+ */
+export function rewritePreviewPlaylist(text: string, params: URLSearchParams): string {
+  if (![...params.keys()].length) return text;
+  const withParams = (uri: string): string => {
+    if (!uri || /^[a-z][a-z0-9+.-]*:/i.test(uri) || uri.startsWith("/") || uri.startsWith("#")) return uri;
+    const hashAt = uri.indexOf("#");
+    const hash = hashAt >= 0 ? uri.slice(hashAt) : "";
+    const bare = hashAt >= 0 ? uri.slice(0, hashAt) : uri;
+    const queryAt = bare.indexOf("?");
+    const path = queryAt >= 0 ? bare.slice(0, queryAt) : bare;
+    const query = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : "");
+    for (const [key, value] of params) if (!query.has(key)) query.set(key, value);
+    return `${path}?${query.toString()}${hash}`;
+  };
+  return text.split(/\r?\n/).map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return line;
+    if (trimmed.startsWith("#")) return line.replace(/URI="([^"]*)"/g, (_m, uri: string) => `URI="${withParams(uri)}"`);
+    return withParams(trimmed);
+  }).join("\n");
+}
+
 function previewContentType(file: string, upstream: string | null): string {
   const type = (upstream ?? "").split(";")[0].trim().toLowerCase();
   if (PREVIEW_TYPES.has(type)) return type;
@@ -505,6 +532,10 @@ router.get("/kits/:kitId/preview/:file", async (req, res): Promise<void> => {
     res.setHeader("Content-Type", previewContentType(file, upstream.headers.get("content-type")));
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    if (file.endsWith(".m3u8")) {
+      res.send(Buffer.from(rewritePreviewPlaylist(await upstream.text(), query), "utf8"));
+      return;
+    }
     res.send(Buffer.from(await upstream.arrayBuffer()));
   } catch {
     res.status(502).end();
@@ -579,6 +610,7 @@ function parseFit(body: unknown): PitchFitResult | null {
     verdict: b.verdict,
     rmsPx: num(b.rmsPx),
     fix: typeof b.fix === "string" && b.fix.trim() ? b.fix.trim().slice(0, 300) : null,
+    fixCode: typeof b.fixCode === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(b.fixCode) ? b.fixCode : null,
     lengthM: num(b.lengthM),
     widthM: num(b.widthM),
     pitchModel: b.pitchModel ?? null,

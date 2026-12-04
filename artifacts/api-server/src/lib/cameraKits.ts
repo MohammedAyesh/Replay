@@ -780,6 +780,8 @@ export type PitchFitResult = {
   verdict: "pass" | "review" | "fail";
   rmsPx: number | null;
   fix: string | null;
+  /** A stable machine code for `fix` (e.g. for the app's own translated wording); optional. */
+  fixCode?: string | null;
   lengthM: number | null;
   widthM: number | null;
   pitchModel: unknown;
@@ -803,6 +805,7 @@ export async function savePitchMarks(setup: CameraSetup, input: PitchFitInput, f
     verdict: fit.verdict,
     rmsPx: fit.rmsPx,
     fix: fit.verdict === "pass" ? null : fit.fix,
+    fixCode: fit.verdict === "pass" ? null : fit.fixCode ?? null,
     at: now.toISOString(),
     source: input.source,
   };
