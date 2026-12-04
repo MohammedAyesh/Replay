@@ -45,6 +45,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function ammanLocal(ms: number): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Amman", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
 function replyFor(jobId: string, reply: JobReply): void {
   replies.set(jobId, reply);
 }
@@ -353,6 +361,63 @@ describe("failed owner footage recovery", () => {
     const rejected = await request(app).post(`/api/admin/footage-requests/${cancelled.id}/recheck`).expect(409);
     expect(rejected.body.error).toMatch(/recent failed requests/);
     expect(pollCounts.get(cancelled.vpsJobId!)).toBeUndefined();
+  });
+
+  it("does not recover a failure whose window was booked again, so the time is never billed twice", async () => {
+    const row = await createFailedRequest();
+    // After the failure freed the slot, the owner booked the same window again and got it.
+    const [rebooked] = await db.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: "cam1",
+      requestedBy: ownerId,
+      startLocal: row.startLocal,
+      endLocal: row.endLocal,
+      requestedSeconds: 7200,
+      status: "ready",
+      vpsJobId: `rebooked-${tag}`,
+      readyAt: new Date(),
+      rateFils: 1000,
+      amountFils: 2000,
+      billableHours: 2,
+    }).returning();
+    requestIds.push(rebooked.id);
+    replyFor(row.vpsJobId!, { body: { status: "done", message: "ready", videoId: "late-recovery-video" } });
+
+    await runOwnerStatusSync();
+
+    const [after] = await db.select().from(footageRequestsTable).where(inArray(footageRequestsTable.id, [row.id]));
+    expect(after).toMatchObject({ status: "failed", amountFils: 0, videoId: null });
+    expect(h.queueAnalysis).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a stalled pull 90 minutes after the window ends in Amman, not three hours later", async () => {
+    // A window that ended two hours ago, Amman wall time.
+    const endMs = Math.floor((Date.now() - 2 * 60 * 60 * 1000) / (15 * 60 * 1000)) * 15 * 60 * 1000;
+    const jobId = `stalled-${tag}`;
+    const [row] = await db.insert(footageRequestsTable).values({
+      fieldId,
+      cameraId: "cam1",
+      requestedBy: ownerId,
+      startLocal: ammanLocal(endMs - 60 * 60 * 1000),
+      endLocal: ammanLocal(endMs),
+      requestedSeconds: 3600,
+      status: "scheduled",
+      vpsJobId: jobId,
+      rateFils: 1000,
+    }).returning();
+    requestIds.push(row.id);
+    replyFor(jobId, { body: { status: "scheduled", updatedAt: "2026-01-01T00:00:00Z" } });
+    const base = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(base);
+    try {
+      await runOwnerStatusSync();
+      clock.mockReturnValue(base + 46 * 60 * 1000);
+      await runOwnerStatusSync();
+    } finally {
+      clock.mockRestore();
+    }
+    const [after] = await db.select().from(footageRequestsTable).where(inArray(footageRequestsTable.id, [row.id]));
+    expect(after).toMatchObject({ status: "failed", message: "The camera pull stopped — not charged" });
   });
 
   it("keeps the admin re-check endpoint admin-only", async () => {

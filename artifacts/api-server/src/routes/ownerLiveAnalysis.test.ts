@@ -504,7 +504,10 @@ describe("analysing bookings during the match", () => {
     expect(new URL(recordPosts[0]!, "https://control.test").searchParams.get("ref")).toBe(`fr-${row.id}`);
   });
 
-  it("fails an unassigned request only after the 30-minute recovery window", async () => {
+  // A scheduled booking waiting to reach the camera server is no longer failed after
+  // 30 minutes (it keeps trying until its window ends: bookingMoney.test.ts); a
+  // queued pull still gives up 30 minutes after it was last handed over.
+  it("fails an unassigned queued pull only after the 30-minute recovery window", async () => {
     const start = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
     const day = start.toISOString().slice(0, 10);
     const [row] = await db.insert(footageRequestsTable).values({
@@ -514,10 +517,11 @@ describe("analysing bookings during the match", () => {
       startLocal: `${day} 22:00`,
       endLocal: `${day} 23:00`,
       requestedSeconds: 3600,
-      status: "scheduled",
+      status: "queued",
       vpsJobId: null,
       rateFils: 0,
       createdAt: new Date(Date.now() - 31 * 60 * 1000),
+      updatedAt: new Date(Date.now() - 31 * 60 * 1000),
     }).returning();
     requestIds.push(row.id);
 
