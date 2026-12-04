@@ -26,6 +26,7 @@ describe("deletionErrorMessage", () => {
     "upcoming_booking",
     "admin",
     "field_owner",
+    "academy_owner",
     "rate_limited",
     "clerk_failed",
     "data_failed",

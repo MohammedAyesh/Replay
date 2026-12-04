@@ -10,6 +10,7 @@ import { computeFollowBallPath } from "@/lib/follow-ball-compute";
 import {
   clipCropPath,
   clipWindowAround,
+  clipWindowToFractions,
   formatClock,
   nudgeClip,
   setClipEnd,
@@ -23,7 +24,7 @@ import { cn } from "@/lib/utils";
  * Clip (replay-cam-veo D61): from 8 s before to 4 s after where you are, each end movable by a
  * second or set to "now", saved to My clips as the follow camera's view or the whole pitch.
  */
-export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, durationS, videoId, recordingId, academyId, gameName, ballPath }: {
+export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, durationS, videoDurationS, videoId, recordingId, academyId, gameName, ballPath }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Where the video was when the dialog opened. */
@@ -31,6 +32,8 @@ export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, duration
   /** Where the video is now (for "Now"). */
   getPlayhead: () => number;
   durationS: number | null;
+  /** The loaded video's real length in seconds: clips are saved as fractions of it. */
+  videoDurationS: number | null;
   videoId: string;
   recordingId: number;
   academyId: number | null;
@@ -44,18 +47,24 @@ export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, duration
   const [win, setWin] = useState<ClipWindow>(() => clipWindowAround(playhead, durationS));
   const [name, setName] = useState("");
   const [view, setView] = useState<ClipView>(ballPath ? "follow" : "panorama");
+  const [noDuration, setNoDuration] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setWin(clipWindowAround(playhead, durationS));
     setName("");
     setView(ballPath ? "follow" : "panorama");
+    setNoDuration(false);
     create.reset();
     // Reset only when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const save = async () => {
+    // The platform stores a clip's ends as 0..1 fractions of the recording, never seconds.
+    const fractions = clipWindowToFractions(win, videoDurationS);
+    setNoDuration(!fractions);
+    if (!fractions) return;
     let cameraPath = null;
     if (view === "follow" && ballPath) {
       const length = durationS ?? Math.max(win.to + 60, 0);
@@ -68,8 +77,8 @@ export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, duration
           videoId,
           recordingId,
           title,
-          startTime: win.from,
-          endTime: win.to,
+          startTime: fractions.startTime,
+          endTime: fractions.endTime,
           cropPath: clipCropPath(view, win, cameraPath),
           visibility: "private",
           aspectRatio: "16:9",
@@ -150,7 +159,7 @@ export function ClipDialog({ open, onOpenChange, playhead, getPlayhead, duration
           />
         </div>
 
-        {create.isError && <p role="alert" className="text-sm text-[#FF5A3C]">{c.clips.saveFailed}</p>}
+        {(create.isError || noDuration) && <p role="alert" className="text-sm text-[#FF5A3C]">{c.clips.saveFailed}</p>}
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="outline" className="min-h-11 rounded-xl" onClick={() => onOpenChange(false)}>{c.cancel}</Button>
           <Button type="button" className="min-h-11 rounded-xl bg-floodlight font-bold text-void hover:bg-floodlight/90" disabled={create.isPending} onClick={() => void save()} data-testid="button-save-clip">

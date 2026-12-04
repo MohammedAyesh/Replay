@@ -71,6 +71,7 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
     const url = kitPreviewUrl(kitId, stream);
     let hls: Hls | null = null;
     const onPlaying = () => setPlaying(true);
+    const onNativeError = () => setInfo((s) => ({ ...s, state: "failed" }));
     video.addEventListener("playing", onPlaying);
     const mode = browserPlayMode(stream);
     if (mode !== "native" && Hls.isSupported()) {
@@ -91,6 +92,8 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
       hls.attachMedia(video);
       hlsRef.current = hls;
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      // Safari's own HLS: a playlist or segment it can't load shows as the video's error, not hls.js's.
+      video.addEventListener("error", onNativeError);
       video.src = url;
     } else {
       setInfo((s) => ({ ...s, state: "failed" }));
@@ -98,6 +101,7 @@ export function KitLivePreview({ kitId, className, onOutcome, qualityToggle = fa
     void video.play().catch(() => undefined);
     return () => {
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("error", onNativeError);
       hls?.destroy();
       hlsRef.current = null;
       video.removeAttribute("src");

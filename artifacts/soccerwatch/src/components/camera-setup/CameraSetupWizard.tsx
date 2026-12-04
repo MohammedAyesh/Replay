@@ -32,7 +32,7 @@ import { useTranslation } from "@/i18n";
 import { fetchLiveSource, type LiveSource } from "@/lib/liveSource";
 import { snapPointToHalfwayGuide, type HalfwayGuide } from "./geometry";
 import { HalfwayGuideLine, PitchModelPolylineOverlay, PitchModelSnapshotPreview } from "./FieldOverlay";
-import { buildMarkingPoints, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep, hasUsableQualityProfile, type WizardStep } from "./wizard-steps";
+import { buildMarkingPoints, calibrationInputsKey, CAMERA_SETUP_STEPS, getCameraSetupStep, getSavedCameraSetupStep, hasUsableQualityProfile, type WizardStep } from "./wizard-steps";
 
 type Role = "admin" | "owner";
 type PointName = "nearLeft" | "nearRight" | "farRight" | "farLeft" | "halfwayFar";
@@ -112,6 +112,8 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
   const [manualIndex, setManualIndex] = useState(0);
   const [dimensions, setDimensions] = useState<{ length: string | number; width: string | number; height: string | number; distance: string }>({ length: "", width: "", height: "", distance: "" });
   const [fitResult, setFitResult] = useState<CameraSetupFitResult | null>(null);
+  // calibrationInputsKey of the points and dimensions the shown fit was computed from.
+  const fitInputsRef = useRef<string | null>(null);
   const [modelResult, setModelResult] = useState<CameraSetupModelResult | null>(null);
   const [modelLoading, setModelLoading] = useState(false);
   const [modelError, setModelError] = useState("");
@@ -414,6 +416,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     const next = { ...markingPoints, [name]: { x: Math.max(0, Math.round(point.x)), y: Math.max(0, Math.round(point.y)) } };
     setPoints(next);
     setCalibrationDirty(true);
+    setFitResult(null);
     setSaveMessage("");
     if (shouldPersist) persist({ calibrationPoints: next });
   };
@@ -448,6 +451,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setDetectionWarnings([]);
     setDetectionComplete(false);
     setCalibrationDirty(true);
+    setFitResult(null);
     setSaveMessage("");
     setHalfwayGuide(null);
     try {
@@ -521,6 +525,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
     setSaveMessage("");
     const markingPoints = buildMarkingPoints(points);
     if (!markingPoints) return;
+    const inputsKey = calibrationInputsKey(points, dimensions);
     const data: CameraSetupFitInput = {
       snapshotId,
       imageWidth,
@@ -534,6 +539,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
       const result = admin
         ? await fitAdmin.mutateAsync({ cameraId, data })
         : await fitOwner.mutateAsync({ cameraId, data, params: { fieldId: resolvedFieldId! } });
+      fitInputsRef.current = inputsKey;
       setFitResult(result);
       setPointErrors(result.perPointErrorPx);
       setNotice("");
@@ -544,6 +550,11 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
 
   const saveCalibration = async () => {
     if (!cameraId || !fitResult) return;
+    if (fitInputsRef.current !== calibrationInputsKey(points, dimensions)) {
+      // The marks or dimensions changed after this fit: it must be recalculated, never saved.
+      setFitResult(null);
+      return;
+    }
     const markingPoints = buildMarkingPoints(points);
     if (!markingPoints) return;
     const data = {
@@ -848,7 +859,7 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
                   <div className="flex flex-wrap gap-2">
                       <button data-testid="button-detect-pitch-lines" type="button" disabled={captureAdmin.isPending || captureOwner.isPending || detectAdmin.isPending || detectOwner.isPending} onClick={() => void detectLines()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-floodlight px-4 text-sm font-bold text-void disabled:opacity-60"><Focus className="h-4 w-4" />{captureAdmin.isPending || captureOwner.isPending || detectAdmin.isPending || detectOwner.isPending ? c.detecting : c.detect}</button>
                       <button type="button" data-testid="button-mark-field-by-hand" disabled={captureAdmin.isPending || captureOwner.isPending} onClick={() => void captureFreshFrameForMarking()} className="min-h-11 rounded-xl border border-line px-4 text-sm font-bold hover:bg-raised disabled:opacity-60">{c.hand}</button>
-                  <button type="button" data-testid="button-clear-field-points" onClick={() => { setPoints({}); setManualIndex(0); setModelResult(null); setModelError(""); setLineSegments([]); setHalfwayGuide(null); setDetectionWarnings([]); setDetectionComplete(false); setPointErrors({}); setCalibrationDirty(true); setSaveMessage(""); persist({ calibrationPoints: null }); }} className="min-h-11 rounded-xl border border-line px-3 text-xs font-semibold text-muted-text hover:text-text">{c.removePoints}</button>
+                  <button type="button" data-testid="button-clear-field-points" onClick={() => { setPoints({}); setManualIndex(0); setModelResult(null); setModelError(""); setLineSegments([]); setHalfwayGuide(null); setDetectionWarnings([]); setDetectionComplete(false); setPointErrors({}); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); persist({ calibrationPoints: null }); }} className="min-h-11 rounded-xl border border-line px-3 text-xs font-semibold text-muted-text hover:text-text">{c.removePoints}</button>
                   </div>
                   <button type="button" data-testid="button-capture-fresh-snapshot" disabled={captureAdmin.isPending || captureOwner.isPending} onClick={() => void captureFreshFrameForMarking()} className="inline-flex min-h-10 items-center gap-2 self-start rounded-lg px-2 text-xs font-semibold text-muted-text hover:text-text disabled:opacity-60"><RotateCw className="h-3.5 w-3.5" />{c.snapshot}</button>
                 </div>
@@ -911,17 +922,17 @@ export function CameraSetupWizard({ role, initialCameraId, initialFieldId }: { r
               {step === "dimensions" && <div className="grid gap-5 lg:grid-cols-[1fr_300px]">
                 <div>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <DimensionField testId="input-field-length" label={c.length} value={dimensions.length} min={15} max={120} onChange={(value) => { setDimensions((current) => ({ ...current, length: value })); setCalibrationDirty(true); setSaveMessage(""); }} />
-                    <DimensionField testId="input-field-width" label={c.width} value={dimensions.width} min={10} max={90} onChange={(value) => { setDimensions((current) => ({ ...current, width: value })); setCalibrationDirty(true); setSaveMessage(""); }} />
-                    <DimensionField testId="input-camera-height" label={c.height} value={dimensions.height} min={1} max={20} onChange={(value) => { setDimensions((current) => ({ ...current, height: value })); setCalibrationDirty(true); setSaveMessage(""); }} />
-                    <label className="grid content-start gap-2 text-xs font-bold">{c.distance}<span className="text-[10px] font-normal text-muted-text">{c.optional}</span><span className="relative"><input data-testid="input-camera-distance" type="number" min="0" max="100" step="0.1" value={dimensions.distance} onChange={(event) => { setDimensions((current) => ({ ...current, distance: event.target.value })); setCalibrationDirty(true); setSaveMessage(""); }} className="min-h-12 w-full rounded-xl border border-line bg-raised px-4 pe-10 text-sm outline-none focus:border-turf/60" /><span className="absolute end-3 top-4 text-xs text-muted-text">{c.meters}</span></span></label>
+                    <DimensionField testId="input-field-length" label={c.length} value={dimensions.length} min={15} max={120} onChange={(value) => { setDimensions((current) => ({ ...current, length: value })); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); }} />
+                    <DimensionField testId="input-field-width" label={c.width} value={dimensions.width} min={10} max={90} onChange={(value) => { setDimensions((current) => ({ ...current, width: value })); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); }} />
+                    <DimensionField testId="input-camera-height" label={c.height} value={dimensions.height} min={1} max={20} onChange={(value) => { setDimensions((current) => ({ ...current, height: value })); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); }} />
+                    <label className="grid content-start gap-2 text-xs font-bold">{c.distance}<span className="text-[10px] font-normal text-muted-text">{c.optional}</span><span className="relative"><input data-testid="input-camera-distance" type="number" min="0" max="100" step="0.1" value={dimensions.distance} onChange={(event) => { setDimensions((current) => ({ ...current, distance: event.target.value })); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); }} className="min-h-12 w-full rounded-xl border border-line bg-raised px-4 pe-10 text-sm outline-none focus:border-turf/60" /><span className="absolute end-3 top-4 text-xs text-muted-text">{c.meters}</span></span></label>
                   </div>
                   {notice && <p className="mt-3 text-xs text-live">{notice}</p>}
                 </div>
                 <aside className="rounded-xl border border-line bg-raised p-4">
                   <h3 className="mb-3 flex items-center gap-2 text-xs font-bold"><Ruler className="h-4 w-4 text-turf" />{c.preset}</h3>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-1">
-                    {PRESETS.map(([name, length, width]) => <button key={name} type="button" data-testid={`button-field-size-${name}`} onClick={() => { setDimensions((value) => ({ ...value, length, width })); setCalibrationDirty(true); setSaveMessage(""); }} className={`flex min-h-11 items-center justify-between rounded-lg border px-3 text-start text-xs font-semibold transition-colors ${dimensions.length === length && dimensions.width === width ? "border-turf/40 bg-turf/10 text-turf" : "border-line bg-surface hover:border-turf/30"}`}><span>{name}</span><span className="font-mono text-muted-text">{length} × {width}</span></button>)}
+                    {PRESETS.map(([name, length, width]) => <button key={name} type="button" data-testid={`button-field-size-${name}`} onClick={() => { setDimensions((value) => ({ ...value, length, width })); setCalibrationDirty(true); setFitResult(null); setSaveMessage(""); }} className={`flex min-h-11 items-center justify-between rounded-lg border px-3 text-start text-xs font-semibold transition-colors ${dimensions.length === length && dimensions.width === width ? "border-turf/40 bg-turf/10 text-turf" : "border-line bg-surface hover:border-turf/30"}`}><span>{name}</span><span className="font-mono text-muted-text">{length} × {width}</span></button>)}
                   </div>
                   <div className="mt-3 flex items-start gap-2 rounded-lg border border-floodlight/20 bg-floodlight/5 p-3 text-[11px] leading-5 text-muted-text"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-floodlight" />{c.dimensionsHelp}</div>
                 </aside>

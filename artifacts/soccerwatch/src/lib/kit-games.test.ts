@@ -4,6 +4,7 @@ import {
   analysisPhase,
   clipCropPath,
   clipWindowAround,
+  clipWindowToFractions,
   formatClock,
   gameDurationSeconds,
   gamePhase,
@@ -17,6 +18,7 @@ import {
   shareActive,
   shareDaysLeft,
   stepIndex,
+  storedClipSeconds,
   type GameStateInput,
 } from "./kit-games";
 
@@ -138,6 +140,27 @@ describe("clip window", () => {
   it("sets an end to the playhead", () => {
     expect(setClipEnd({ from: 92, to: 104 }, "to", 110, 600)).toEqual({ from: 92, to: 110 });
     expect(setClipEnd({ from: 92, to: 104 }, "from", 120, 600)).toEqual({ from: 103, to: 104 });
+  });
+});
+
+describe("clip times are fractions of the recording", () => {
+  it("saves a window in seconds as 0..1 fractions of the real video length", () => {
+    expect(clipWindowToFractions({ from: 60, to: 72 }, 600)).toEqual({ startTime: 0.1, endTime: 0.12 });
+    expect(clipWindowToFractions({ from: 590, to: 610 }, 600)).toEqual({ startTime: 590 / 600, endTime: 1 });
+  });
+  it("refuses to save while the video length is unknown, or an empty window", () => {
+    expect(clipWindowToFractions({ from: 60, to: 72 }, null)).toBeNull();
+    expect(clipWindowToFractions({ from: 60, to: 72 }, 0)).toBeNull();
+    expect(clipWindowToFractions({ from: 60, to: 72 }, Number.NaN)).toBeNull();
+    expect(clipWindowToFractions({ from: 700, to: 712 }, 600)).toBeNull();
+  });
+  it("reads stored fractions back as seconds with the video length", () => {
+    expect(storedClipSeconds(0.1, 0.12, 600)).toEqual({ from: 60, to: 72 });
+    expect(storedClipSeconds(0.1, 0.12, null)).toBeNull();
+  });
+  it("reads clips saved in seconds before the fix as seconds", () => {
+    expect(storedClipSeconds(92, 104, 600)).toEqual({ from: 92, to: 104 });
+    expect(storedClipSeconds(92, 104, null)).toEqual({ from: 92, to: 104 });
   });
 });
 

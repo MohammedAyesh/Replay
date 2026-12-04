@@ -4,14 +4,20 @@ import { Loader2, Play, Scissors, Share2 } from "lucide-react";
 import { getListUserClipsQueryKey, getUserClipShareLink, recordShare, useListUserClips } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 import { useKitGamesCopy } from "@/i18n/kit-games-strings";
-import { formatClock } from "@/lib/kit-games";
+import { formatClock, storedClipSeconds } from "@/lib/kit-games";
 import { copyText } from "./ShareDialog";
 
 /**
  * The Clips tab: this person's clips of this game (the user-clips API, filtered to the game's
  * video), each playable in place and shareable with the clip's own public link.
  */
-export function GameClips({ videoId, enabled, onPlay }: { videoId: string; enabled: boolean; onPlay: (seconds: number) => void }) {
+export function GameClips({ videoId, videoDurationS, enabled, onPlay }: {
+  videoId: string;
+  /** The loaded video's length in seconds; a clip's stored ends are fractions of it. */
+  videoDurationS: number | null;
+  enabled: boolean;
+  onPlay: (seconds: number) => void;
+}) {
   const c = useKitGamesCopy();
   const { toast } = useToast();
   const q = useListUserClips({ query: { enabled, queryKey: getListUserClipsQueryKey() } });
@@ -54,13 +60,15 @@ export function GameClips({ videoId, enabled, onPlay }: { videoId: string; enabl
       ) : (
         <ul className="space-y-2">
           {clips.map((clip) => {
-            const from = formatClock(Number(clip.startTime));
-            const to = formatClock(Number(clip.endTime));
+            const at = storedClipSeconds(Number(clip.startTime), Number(clip.endTime), videoDurationS);
+            const from = at ? formatClock(at.from) : "–";
+            const to = at ? formatClock(at.to) : "–";
             return (
               <li key={clip.id} className="flex items-center gap-2 rounded-2xl border border-line bg-surface p-2">
                 <button
                   type="button"
-                  onClick={() => onPlay(Number(clip.startTime))}
+                  disabled={!at}
+                  onClick={() => { if (at) onPlay(at.from); }}
                   className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 text-start hover:bg-raised"
                   aria-label={`${clip.title} · ${c.clips.play(from, to)}`}
                 >
